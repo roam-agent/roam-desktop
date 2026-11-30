@@ -1,5 +1,5 @@
 /**
- * Profile form modal: creates and edits pi-plus profiles. Opened from the
+ * Profile form modal: creates and edits roam profiles. Opened from the
  * Settings panel and reused by the delete flow (with confirm).
  *
  * The form exposes five fields (name, provider, model IDs, API key, base URL)
@@ -468,7 +468,7 @@ export class ProfileForm {
 	}
 
 	private alert(message: string): void {
-		const { overlay, box, dismiss } = this.shell("pi-plus-desktop");
+		const { overlay, box, dismiss } = this.shell("roam-desktop");
 		box.append(el("div", "dialog-message", message));
 		const buttons = el("div", "dialog-buttons");
 		const ok = el("button", "dialog-btn dialog-btn-primary", "OK");

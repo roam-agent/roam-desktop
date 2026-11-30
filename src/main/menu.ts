@@ -1,6 +1,6 @@
 /**
  * Native application menu. Profile maintenance and theme management live in
- * the dedicated Settings window (opened via Pi+ > Settings… or Cmd+,), which
+ * the dedicated Settings window (opened via Roam > Settings… or Cmd+,), which
  * main creates directly; renderer-targeted actions (New Chat) are delegated
  * via the menu:action push channel to the main window's WebContents.
  */
@@ -26,10 +26,10 @@ export function buildApplicationMenu(
 		...(isMac
 			? ([
 					{
-						label: "Pi+",
+						label: "Roam",
 						submenu: [
 							// Custom About (not the role's native panel) so the SDK version can be shown too.
-						{ label: "About Pi+", click: () => openAbout() },
+						{ label: "About Roam", click: () => openAbout() },
 							{ type: "separator" },
 							{ label: "Settings…", accelerator: "Command+,", click: () => openSettings() },
 						{ label: "Packages…", accelerator: "CmdOrCtrl+Shift+P", click: () => openPackages() },
@@ -72,7 +72,7 @@ export function buildApplicationMenu(
 						{ label: "Settings", accelerator: "CmdOrCtrl+,", click: () => openSettings() },
 						{ label: "Packages", accelerator: "CmdOrCtrl+Shift+P", click: () => openPackages() },
 						{ type: "separator" },
-						{ label: "About Pi+", click: () => openAbout() },
+						{ label: "About Roam", click: () => openAbout() },
 					] as MenuItemConstructorOptions[])
 				: []),
 				{ type: "separator" },

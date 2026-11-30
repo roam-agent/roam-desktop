@@ -7,7 +7,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { WebContents } from "electron";
-import type { PlanReviewDialogChoice, PlusUIDialogHandlers } from "pi-plus-sdk";
+import type { PlanReviewDialogChoice, PlusUIDialogHandlers } from "@roam-agent/roam-sdk";
 import { IPC, type DialogKind, type DialogRequestDTO } from "../shared/ipc-types.ts";
 
 interface PendingDialog {

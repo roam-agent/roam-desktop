@@ -1,6 +1,6 @@
 /**
  * TodoStrip: the pinned todo glance above the status strip — a read-only view
- * of the active tab's task list (pi-plus-tasks store, agent-managed via
+ * of the active tab's task list (roam-tasks store, agent-managed via
  * TaskCreate/TaskUpdate). Sits above the attachment chips row (which in turn
  * sits above the composer toolbar / status line) inside #composer; visible
  * only while the active session has tasks, hidden

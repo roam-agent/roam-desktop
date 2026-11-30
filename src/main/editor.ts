@@ -156,7 +156,7 @@ export async function openInEditor(configured: string, text: string): Promise<st
 	// may have been installed/moved since it was picked.
 	const resolvedProgram = resolveProgram(program);
 	if (!resolvedProgram) throw new Error(`Editor program '${program}' was not found (command: '${command}'). Pick an editor under Settings → Editors.`);
-	const dir = mkdtempSync(join(tmpdir(), "pi-plus-edit-"));
+	const dir = mkdtempSync(join(tmpdir(), "roam-edit-"));
 	const file = join(dir, "prompt.md");
 	writeFileSync(file, text, "utf-8");
 	try {

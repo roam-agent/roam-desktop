@@ -1,5 +1,5 @@
 #!/bin/bash
-# Publishes pi-plus-desktop installation packs (macOS DMG + Windows MSI) as a
+# Publishes roam-desktop installation packs (macOS DMG + Windows MSI) as a
 # GitHub release, bumping the package version first and committing the bump
 # after a successful publish.
 #
@@ -19,8 +19,8 @@
 #      authenticated, no file: deps (dependencies must carry registry specs).
 #   2. npm version <bump> --no-git-tag-version (working tree only; skipped
 #      for keep).
-#   3. pack-macos.sh + pack-windows.sh → release/Pi+-<version>.dmg and
-#      release/Pi+-<version>-win-x64.msi.
+#   3. pack-macos.sh + pack-windows.sh → release/Roam-<version>.dmg and
+#      release/Roam-<version>-win-x64.msi.
 #   4. Push HEAD if the remote lacks it (gh tags the target server-side, so
 #      the commit must exist there), then gh release create v<version> with
 #      both artifacts + auto-generated notes.
@@ -30,7 +30,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-APP_NAME="${APP_NAME:-Pi+}"
+APP_NAME="${APP_NAME:-Roam}"
 RELEASE_DIR="$ROOT/release"
 
 cd "$ROOT"
@@ -94,7 +94,7 @@ is_version_only_bump() {
 FILE_DEPS="$(node -p "const d=require('$ROOT/package.json').dependencies||{};Object.entries(d).filter(([,s])=>String(s).startsWith('file:')).map(([n])=>n).join(' ')")"
 if [ -n "$FILE_DEPS" ]; then
 	echo "[publish] refusing to publish: file: (symlinked) dependencies in package.json: $FILE_DEPS" >&2
-	echo "[publish] production publishes need registry specs, e.g.: npm install --save pi-plus-sdk@^0.1.4" >&2
+	echo "[publish] production publishes need registry specs, e.g.: npm install --save @roam-agent/roam-sdk@^0.1.4" >&2
 	exit 1
 fi
 

@@ -3256,7 +3256,7 @@ mark.msg-search-mark-current {
 	resize: vertical;
 }
 
-/* About window (app menu → About Pi+): compact read-only version form. */
+/* About window (app menu → About Roam): compact read-only version form. */
 .about-page {
 	display: flex;
 	align-items: center;

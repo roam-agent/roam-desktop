@@ -1,11 +1,11 @@
 #!/bin/bash
-# Packs pi-plus-desktop into a per-machine Windows x64 MSI installer,
+# Packs roam-desktop into a per-machine Windows x64 MSI installer,
 # cross-packed on macOS (this dev machine) — no Windows host or wine required.
 # Needs the msitools linker: `brew install msitools` (provides wixl/msidump).
 #
 # Usage:
-#   devops/scripts/pack-windows.sh            # build + pack → release/Pi+-<version>-win-x64.msi
-#   APP_NAME="Pi+ Desktop" devops/scripts/pack-windows.sh
+#   devops/scripts/pack-windows.sh            # build + pack → release/Roam-<version>-win-x64.msi
+#   APP_NAME="Roam Desktop" devops/scripts/pack-windows.sh
 #
 # Output:
 #   release/<AppName>-<version>-win-x64.msi   (double-click: UAC → installs to
@@ -20,7 +20,7 @@
 # Unsigned (like the old zip): SmartScreen shows "More info → Run anyway".
 #
 # Production pack (registry-only package.json) → release/<AppName>-<version>-win-x64.msi.
-# Linked dependencies are allowed too: file: deps (a locally linked pi-plus-sdk)
+# Linked dependencies are allowed too: file: deps (a locally linked @roam-agent/roam-sdk)
 # make this a **dev pack** — the symlinks npm creates are materialized into real
 # copies of the local build (an MSI can only carry real files), and "-dev" is
 # appended to the package name. Note the dev MSI keeps the fixed UpgradeCode, so
@@ -29,14 +29,14 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-APP_NAME="${APP_NAME:-Pi+}"
-EXE_NAME="pi-plus" # keep the executable plus-free for shell safety
+APP_NAME="${APP_NAME:-Roam}"
+EXE_NAME="roam"
 VERSION="$(node -p "require('$ROOT/package.json').version")"
 DEV_SUFFIX="" # set to "-dev" when package.json carries file: deps
 MSI_VERSION="${VERSION%%[-+]*}" # semver prerelease/build tags are not MSI versions
 RELEASE_DIR="$ROOT/release"
 STAGE="$ROOT/dist/pack-win"
-WXS="$STAGE/pi-plus.wxs" # outside $APP_DIR so the harvest never includes it
+WXS="$STAGE/roam.wxs" # outside $APP_DIR so the harvest never includes it
 CACHE_DIR="$ROOT/.pack-cache"
 
 EV="$(cd "$ROOT" && node -p "require('electron/package.json').version")"

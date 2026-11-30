@@ -1,5 +1,5 @@
 /**
- * Profile management facade over pi-plus-sdk's profile API (bundled
+ * Profile management facade over @roam-agent/roam-sdk's profile API (bundled
  * pi-hub): profiles.json CRUD at ~/.pi/profiles.json plus per-profile
  * materialized agent dirs at ~/.pi/pi-hub/profiles/<name>/ (auth.json,
  * settings.json, models.json, shared links). The desktop no longer mirrors
@@ -16,15 +16,15 @@
 import "./sdk-shim.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import type { Profile, ProfilesData } from "pi-plus-sdk";
+import type { Profile, ProfilesData } from "@roam-agent/roam-sdk";
 import type { ProfileAuthStatusDTO, ProfileDTO, ProfilesDataDTO } from "../shared/ipc-types.ts";
 
 // Imported dynamically so the sdk-shim module (a static import above) installs
-// the global require before pi-plus-sdk's ESM bundle evaluates — static
+// the global require before @roam-agent/roam-sdk's ESM bundle evaluates — static
 // imports of externals would be hoisted above the shim by the bundler. Same
 // pattern as session-host.ts; the module-level await keeps ProfileStore
 // methods synchronous for the IPC handlers.
-const sdk = await import("pi-plus-sdk");
+const sdk = await import("@roam-agent/roam-sdk");
 const {
 	AGENT_DIR,
 	addProfile,

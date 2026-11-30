@@ -7,7 +7,7 @@
 // - `html` (the desktop's HTML diagram tool): the markup goes into a static
 //   sandboxed iframe — scripts/forms/popups stay blocked, only HTML/CSS/SVG
 //   render.
-// - legacy node-edge cards (SDK pi-plus-diagram, replayed transcripts): the
+// - legacy node-edge cards (SDK roam-diagram, replayed transcripts): the
 //   recomputed SVG is the body, with the tool's own ASCII filling the frame
 //   when no renderer was wired — same layout engine, so the two never
 //   disagree.

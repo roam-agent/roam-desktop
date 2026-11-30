@@ -1,10 +1,10 @@
 /**
- * App-level settings, backed by the same stores `pipi` uses (pi-plus-sdk) —
+ * App-level settings, backed by the same stores `pipi` uses (@roam-agent/roam-sdk) —
  * there is no private userData settings file anymore. The desktop-only chrome
  * keys (desktopTheme / sidebarWidth / sidebarCollapsed / filetreeCollapsed /
  * windowBounds / zoomFactor / defaultPermissionMode) live in the
- * `piPlus` block of the base agent settings.json (~/.pi/agent/settings.json,
- * via the SDK's generic readPiPlusSettings/updatePiPlusSettings), and the
+ * `roam` block of the base agent settings.json (~/.pi/agent/settings.json,
+ * via the SDK's generic readRoamSettings/updateRoamSettings), and the
  * external editor maps to the upstream `externalEditor` key of that same file
  * (SettingsManager + the SDK's setExternalEditorCommand pair), so the
  * composer's ✎ button launches exactly what pipi's Ctrl+G would. A legacy
@@ -16,16 +16,16 @@ import "./sdk-shim.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { app } from "electron";
-import type { SettingsManager } from "pi-plus-sdk";
+import type { SettingsManager } from "@roam-agent/roam-sdk";
 import type { PackageToolSettingDTO, PackageToolsSettingsDTO, PermissionMode, ThemeMode } from "../shared/ipc-types.ts";
 
 // Imported dynamically so the sdk-shim module above installs the global
-// require before pi-plus-sdk's ESM bundle evaluates (static external imports
+// require before @roam-agent/roam-sdk's ESM bundle evaluates (static external imports
 // would be hoisted above the shim by the bundler). Same pattern as
 // session-host.ts / profiles.ts; the module-level await keeps load()/save()
 // callable from synchronous IPC handlers' setup paths.
-const sdk = await import("pi-plus-sdk");
-const { getAgentDir, readPiPlusSettings, updatePiPlusSettings } = sdk;
+const sdk = await import("@roam-agent/roam-sdk");
+const { getAgentDir, readRoamSettings, updateRoamSettings } = sdk;
 
 const THEME_MODES: ThemeMode[] = ["system", "light", "dark"];
 const PERMISSION_MODES: PermissionMode[] = ["bypass", "acceptEdits", "auto", "plan"];
@@ -74,7 +74,7 @@ function asZoomFactor(value: unknown): number | undefined {
 	return Math.min(3, Math.max(0.5, value));
 }
 
-/** Validate one piPlus `packageTools` entry; anything malformed falls back to auto. */
+/** Validate one roam `packageTools` entry; anything malformed falls back to auto. */
 function asPackageToolSetting(value: unknown): PackageToolSettingDTO | undefined {
 	if (typeof value !== "object" || value === null) return undefined;
 	const { mode, path } = value as { mode?: unknown; path?: unknown };
@@ -82,7 +82,7 @@ function asPackageToolSetting(value: unknown): PackageToolSettingDTO | undefined
 	return { mode, path: typeof path === "string" ? path : "" };
 }
 
-/** Validate the whole piPlus `packageTools` block; partial/missing tools default to auto. */
+/** Validate the whole roam `packageTools` block; partial/missing tools default to auto. */
 function asPackageTools(value: unknown): PackageToolsSettingsDTO | undefined {
 	if (typeof value !== "object" || value === null) return undefined;
 	const { npm, git } = value as { npm?: unknown; git?: unknown };
@@ -258,7 +258,8 @@ export class AppSettings {
 	}
 
 	load(): void {
-		const block = readPiPlusSettings();
+		this.migratePiPlusBlock();
+		const block = readRoamSettings();
 		this._theme = asTheme(block.desktopTheme) ?? this._theme;
 		this._sidebarWidth = asWidth(block.sidebarWidth) ?? this._sidebarWidth;
 		this._filetreeWidth = asWidth(block.filetreeWidth) ?? this._filetreeWidth;
@@ -289,7 +290,7 @@ export class AppSettings {
 		if (Object.keys(patch).length > 0) {
 			// Sync + locked merge in the SDK store; a throw keeps the flags dirty
 			// so the next save retries.
-			updatePiPlusSettings(patch);
+			updateRoamSettings(patch);
 			this.dirty.theme = false;
 			this.dirty.sidebarWidth = false;
 			this.dirty.filetreeWidth = false;
@@ -314,6 +315,38 @@ export class AppSettings {
 	}
 
 	/**
+	 * One-time rename of the SDK's settings block: pre-rename builds persisted
+	 * the desktop chrome keys under `piPlus`, the roam SDK reads `roam`.
+	 * Existing `roam` keys win on conflict; the old block is removed once its
+	 * content is merged. Raw file access because the SDK only exposes the
+	 * `roam` block — failure leaves the file untouched for the next start.
+	 */
+	private migratePiPlusBlock(): void {
+		const filePath = path.join(getAgentDir(), "settings.json");
+		let doc: Record<string, unknown>;
+		try {
+			doc = JSON.parse(fs.readFileSync(filePath, "utf-8")) as Record<string, unknown>;
+		} catch {
+			return; // absent (fresh install) or unreadable (nothing safe to do)
+		}
+		const legacy = doc.piPlus;
+		if (typeof legacy !== "object" || legacy === null || Array.isArray(legacy)) return;
+		const roam = typeof doc.roam === "object" && doc.roam !== null && !Array.isArray(doc.roam) ? (doc.roam as Record<string, unknown>) : {};
+		for (const [key, value] of Object.entries(legacy as Record<string, unknown>)) {
+			if (!(key in roam)) roam[key] = value;
+		}
+		if (Object.keys(roam).length > 0) doc.roam = roam;
+		delete doc.piPlus;
+		try {
+			const tmp = `${filePath}.${process.pid}.migrate.tmp`;
+			fs.writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`, "utf-8");
+			fs.renameSync(tmp, filePath);
+		} catch (err) {
+			console.warn("[settings] could not migrate the piPlus settings block to roam", err);
+		}
+	}
+
+	/**
 	 * One-time import of the old userData/settings.json. SDK values win on
 	 * conflict; the legacy file is renamed .migrated once its content is on
 	 * disk. The editor part goes through the SettingsManager queue (async), so
@@ -332,7 +365,7 @@ export class AppSettings {
 			}
 			return; // absent (normal) or corrupt (nothing worth migrating)
 		}
-		const block = readPiPlusSettings();
+		const block = readRoamSettings();
 		const patch: Record<string, unknown> = {};
 		const legacyTheme = asTheme(legacy.theme);
 		if (legacyTheme !== undefined && asTheme(block.desktopTheme) === undefined) patch.desktopTheme = legacyTheme;
@@ -347,7 +380,7 @@ export class AppSettings {
 		const legacyMode = asPermissionMode(legacy.defaultPermissionMode);
 		if (legacyMode !== undefined && asPermissionMode(block.defaultPermissionMode) === undefined) patch.defaultPermissionMode = legacyMode;
 		if (Object.keys(patch).length > 0) {
-			updatePiPlusSettings(patch);
+			updateRoamSettings(patch);
 			this._theme = patch.desktopTheme as ThemeMode ?? this._theme;
 			this._sidebarWidth = patch.sidebarWidth as number ?? this._sidebarWidth;
 			this._filetreeWidth = patch.filetreeWidth as number ?? this._filetreeWidth;

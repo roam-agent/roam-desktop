@@ -1,4 +1,4 @@
-// pi-plus-sdk re-exports the pi-plus-tasks store at runtime
+// @roam-agent/roam-sdk re-exports the roam-tasks store at runtime
 // (packages/plus-api/src/api.ts re-exports subscribeToTasks / Task /
 // TaskListListener / TaskStatus / TaskStore from plus/src/extensions/tasks/store.ts),
 // but the hand-authored packages/plus-api/api.d.ts — copied verbatim to
@@ -8,7 +8,7 @@
 // Remove this file once the SDK's api.d.ts carries these declarations.
 export {};
 
-declare module "pi-plus-sdk" {
+declare module "@roam-agent/roam-sdk" {
 	export type TaskStatus = "pending" | "in_progress" | "completed";
 
 	export interface Task {

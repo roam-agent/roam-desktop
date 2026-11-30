@@ -1,6 +1,6 @@
 // McpStore — SDK-backed facade for the Settings → MCP pane.
 //
-// Everything the pane needs is already an API on pi-plus-sdk (listMcpServers,
+// Everything the pane needs is already an API on @roam-agent/roam-sdk (listMcpServers,
 // addMcpServer, updateMcpServer, removeMcpServer, checkMcpServers,
 // loginMcpServer, logoutMcpServer, listMcpCredentials, getMcpConfigPaths,
 // validateMcpServer); this file only shapes those into IPC-safe DTOs and
@@ -30,8 +30,8 @@ import type {
 } from "../shared/ipc-types.ts";
 
 // The SDK surface is loaded dynamically (after the shim above has installed the
-// pi-plus resolution) and kept as one module namespace.
-const sdk = await import("pi-plus-sdk");
+// roam resolution) and kept as one module namespace.
+const sdk = await import("@roam-agent/roam-sdk");
 
 type LoadedMcpConfig = ReturnType<typeof sdk.listMcpServers>;
 type McpServerEntry = LoadedMcpConfig["servers"][number];

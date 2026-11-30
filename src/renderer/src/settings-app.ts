@@ -284,9 +284,9 @@ function init(): void {
 	);
 
 	// ---- Compaction pane ----
-	// Mirrors the pi-plus TUI /settings compaction rows. One file — the base
+	// Mirrors the roam TUI /settings compaction rows. One file — the base
 	// ~/.pi/agent/settings.json — in two blocks: the on/off flag is upstream's
-	// `compaction.enabled`, threshold/floor/cap live in the piPlus block.
+	// `compaction.enabled`, threshold/floor/cap live in the roam block.
 	const compactionPane = el("div", "settings-pane");
 	compactionPane.append(el("div", "settings-section-title", "Compaction"));
 
@@ -332,7 +332,7 @@ function init(): void {
 
 	compactionPane.append(
 		settingRow("Auto-compact", enabledInput, "Compact automatically as the context fills up. Stored under compaction.enabled in ~/.pi/agent/settings.json — shared with pipi sessions."),
-		settingRow("Compact when context reaches", thresholdSelect, "Percent of the model's context window that triggers auto-compaction. Saved in the same file's piPlus block."),
+		settingRow("Compact when context reaches", thresholdSelect, "Percent of the model's context window that triggers auto-compaction. Saved in the same file's roam block."),
 		settingRow("Context floor", floorSelect, "Minimum tokens kept available after a compaction — also the hard reserve compaction targets."),
 		settingRow("Context window cap", capSelect, "Treat larger model windows as this many tokens. Applies to pipi sessions too."),
 	);

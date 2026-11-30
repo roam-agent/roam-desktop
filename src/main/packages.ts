@@ -9,7 +9,7 @@ import path from "node:path";
 import { existsSync } from "node:fs";
 import type { PackageDTO, PackageProgressDTO } from "../shared/ipc-types.ts";
 
-const sdk = await import("pi-plus-sdk");
+const sdk = await import("@roam-agent/roam-sdk");
 
 /**
  * Local-path sources are stored relative to the process cwd; the desktop main
@@ -71,9 +71,9 @@ interface ToolSetting {
 	path: string;
 }
 
-/** Read the piPlus `packageTools` block the settings layer persists (defensive parse). */
+/** Read the roam `packageTools` block the settings layer persists (defensive parse). */
 function toolSettings(): Record<"npm" | "git", ToolSetting> {
-	const block = sdk.readPiPlusSettings().packageTools as { npm?: unknown; git?: unknown } | undefined;
+	const block = sdk.readRoamSettings().packageTools as { npm?: unknown; git?: unknown } | undefined;
 	const parse = (value: unknown): ToolSetting => {
 		if (typeof value === "object" && value !== null) {
 			const { mode, path: toolPath } = value as { mode?: unknown; path?: unknown };

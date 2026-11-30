@@ -15,7 +15,7 @@ import { resolve as resolvePath } from "node:path";
 import type { WebContents } from "electron";
 import "./sdk-shim.ts";
 import { createHtmlDiagramTool } from "./diagram-tool.ts";
-import type { AgentSession, AgentSessionEvent, InlineExtension, PermissionModeState, AgentSessionRuntime, SessionInfo, SettingsManager, SlashCommandInfo } from "pi-plus-sdk";
+import type { AgentSession, AgentSessionEvent, InlineExtension, PermissionModeState, AgentSessionRuntime, SessionInfo, SettingsManager, SlashCommandInfo } from "@roam-agent/roam-sdk";
 import { composePromptText } from "../shared/attachments.ts";
 import {
 	IPC,
@@ -41,10 +41,10 @@ import type { ProfileStore } from "./profiles.ts";
 import { sanitizeBranchSnapshot, sanitizeEvent, setDiagramSvgRenderer } from "./session-sanitize.ts";
 
 // Imported dynamically so the sdk-shim module (a static import above) installs
-// the global require before pi-plus-sdk's ESM bundle evaluates — static imports
+// the global require before @roam-agent/roam-sdk's ESM bundle evaluates — static imports
 // of externals would be hoisted above the shim by the bundler.
-const sdk = await import("pi-plus-sdk");
-type SdkTask = import("pi-plus-sdk").Task;
+const sdk = await import("@roam-agent/roam-sdk");
+type SdkTask = import("@roam-agent/roam-sdk").Task;
 const {
 	createPermissionsExtension,
 	createPlusAgentSessionRuntime,
@@ -64,7 +64,7 @@ const {
 const renderDiagramSvg = (sdk as { renderDiagramSvg?: (spec: never) => string }).renderDiagramSvg;
 if (typeof renderDiagramSvg === "function") setDiagramSvgRenderer(renderDiagramSvg);
 
-// The published pi-plus-sdk runtime (api.js bundles the newer coding-agent
+// The published @roam-agent/roam-sdk runtime (api.js bundles the newer coding-agent
 // sources) has these members, but its type surface re-exports the published
 // @earendil-works/pi-coding-agent d.ts, which lags behind. Declaring the
 // shape locally keeps both the registry install and a linked ../pi build
@@ -107,7 +107,7 @@ interface TabHandle {
 	runtime: AgentSessionRuntime | null;
 	/** Re-attached on every rebind; the old AgentSession object is dead. */
 	unsubscribe: (() => void) | null;
-	/** Pinned todo subscription (pi-plus-tasks store); re-attached on rebind. */
+	/** Pinned todo subscription (roam-tasks store); re-attached on rebind. */
 	taskUnsub: (() => void) | null;
 	lastStreaming: boolean;
 	/** Last meta pushed, so refreshMeta() can skip unchanged payloads. */
@@ -116,7 +116,7 @@ interface TabHandle {
 	 *  (message_update): the context estimate walks the whole transcript, so it
 	 *  is re-queried at most once per META_STREAM_THROTTLE_MS while streaming. */
 	lastMetaRefreshAt: number;
-	/** Tool-permission mode holder shared with the pi-plus-permissions
+	/** Tool-permission mode holder shared with the roam-permissions
 	 *  extension (the live truth for the gate; survives session replacement). */
 	permission: PermissionModeState;
 	/** Waiters parked by submitPrompt while the session compacts; released on
@@ -263,7 +263,7 @@ export class SessionHost {
 				// draw_diagram is overridden with the desktop's HTML diagram tool:
 				// customTools are applied after extension tools in the session
 				// registry, so this same-named tool replaces the SDK's
-				// pi-plus-diagram node-edge tool (extensionFactories could not shadow
+				// roam-diagram node-edge tool (extensionFactories could not shadow
 				// it — across extensions the first registration wins, and the SDK
 				// factories load first). See diagram-tool.ts.
 				customTools: [createHtmlDiagramTool()],
@@ -439,7 +439,7 @@ export class SessionHost {
 		}
 	}
 
-	/** Push the pinned todo glance for a tab (pi-plus-tasks store subscription). */
+	/** Push the pinned todo glance for a tab (roam-tasks store subscription). */
 	private pushTasks(tab: TabHandle, tasks: SdkTask[]): void {
 		const webContents = this.getWebContents(tab.tabId);
 		if (!webContents || webContents.isDestroyed()) return;
@@ -859,7 +859,7 @@ export class SessionHost {
 	}
 
 	/**
-	 * Switch the tab's tool-permission mode. The pi-plus-permissions extension
+	 * Switch the tab's tool-permission mode. The roam-permissions extension
 	 * shares this holder, so no runtime is required; the meta refresh is a
 	 * no-op until the session exists (the EnsureResult carries the mode).
 	 */
@@ -980,7 +980,7 @@ export class SessionHost {
 	async getCompactionSettings(): Promise<CompactionSettingsDTO> {
 		return {
 			enabled: this.compactionSettings().getCompactionEnabled(),
-			// Threshold/floor/cap are the piPlus block of the base agent
+			// Threshold/floor/cap are the roam block of the base agent
 			// settings.json (~/.pi/agent) — the same store pipi's /settings
 			// rows edit, read by every session regardless of profile.
 			thresholdPercent: getAutoCompactThresholdPercent(),

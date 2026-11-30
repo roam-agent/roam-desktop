@@ -66,13 +66,13 @@ const IMAGE_MIME_BY_EXT: Record<string, string> = {
 // The SDK performs a version check meant for the CLI; skip it in the desktop host.
 process.env.PI_SKIP_VERSION_CHECK = "1";
 
-// pi-plus-sdk and its bundled deps target Node >= 22.19; Electron <= 38 ships
+// @roam-agent/roam-sdk and its bundled deps target Node >= 22.19; Electron <= 38 ships
 // Node 22.18 and would fail at runtime inside the SDK or pi-hub-style code.
 {
 	const [major, minor] = process.versions.node.split(".").map(Number);
 	if (major !== undefined && minor !== undefined && (major < 22 || (major === 22 && minor < 19))) {
 		dialog.showErrorBox(
-			"pi-plus-desktop",
+			"roam-desktop",
 			`This app requires Electron with Node.js >= 22.19 ( Electron >= 39 ); found Node ${process.versions.node}.`,
 		);
 		app.exit(1);
@@ -101,7 +101,7 @@ let mainWindow: BrowserWindow | null = null;
 let settingsWindow: BrowserWindow | null = null;
 /** Packages maintenance window (app menu → Packages…); independent of Settings. */
 let packagesWindow: BrowserWindow | null = null;
-/** About window (app menu → About Pi+); version info only, no IPC. */
+/** About window (app menu → About Roam); version info only, no IPC. */
 let aboutWindow: BrowserWindow | null = null;
 
 // Sub windows are modal to the main window: while any of them is open the
@@ -124,11 +124,11 @@ app.on("browser-window-focus", (_event, win) => {
 	sub.focus();
 });
 
-// pi-plus-sdk's own version, for the About form. The package exports its
+// @roam-agent/roam-sdk's own version, for the About form. The package exports its
 // package.json subpath; the desktop version comes from app.getVersion().
 const sdkVersion = (() => {
 	try {
-		return (createRequire(import.meta.url)("pi-plus-sdk/package.json") as { version?: string }).version ?? "unknown";
+		return (createRequire(import.meta.url)("@roam-agent/roam-sdk/package.json") as { version?: string }).version ?? "unknown";
 	} catch {
 		return "unknown";
 	}
@@ -256,7 +256,7 @@ function createWindow(): void {
 		...rect,
 		minWidth: 720,
 		minHeight: 480,
-		title: "pi-plus",
+		title: "Roam",
 		icon: appIcon(),
 		webPreferences: { ...webPreferences, zoomFactor: settings.zoomFactor },
 	});
@@ -339,7 +339,7 @@ function openPackagesWindow(): void {
 	});
 }
 
-/** About window (app menu → About Pi+): a small version form, fed via the loadFile query. */
+/** About window (app menu → About Roam): a small version form, fed via the loadFile query. */
 function openAboutWindow(): void {
 	if (aboutWindow && !aboutWindow.isDestroyed()) {
 		aboutWindow.focus();
@@ -350,7 +350,7 @@ function openAboutWindow(): void {
 		height: 280,
 		resizable: false,
 		maximizable: false,
-		title: "About Pi+",
+		title: "About Roam",
 		icon: appIcon(),
 		webPreferences,
 	});

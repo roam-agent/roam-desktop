@@ -17,7 +17,7 @@ export interface TabDescriptor {
 	permissionMode: PermissionMode;
 }
 
-/** Tool-call permission mode, mirroring the SDK's pi-plus-permissions modes. */
+/** Tool-call permission mode, mirroring the SDK's roam-permissions modes. */
 export type PermissionMode = "bypass" | "acceptEdits" | "auto" | "plan";
 
 /** Content blocks with image payloads replaced by placeholders. */
@@ -30,7 +30,7 @@ export type ContentBlockDTO =
 /**
  * Display payload for the draw_diagram tool. Two shapes ride this DTO:
  * the desktop's HTML diagram tool (`html` — rendered in a static sandboxed
- * iframe) and the legacy SDK pi-plus-diagram node-edge cards (replayed
+ * iframe) and the legacy SDK roam-diagram node-edge cards (replayed
  * transcripts: layout-computed `svg`, box-drawing `ascii`, node/edge counts).
  * `htmlPath` is the standalone HTML file path when the tool wrote one.
  */
@@ -197,7 +197,7 @@ export interface PromptResultDTO {
 	queuedText?: string;
 }
 
-/** One agent task from the pi-plus-tasks store, as pushed for the pinned todo
+/** One agent task from the roam-tasks store, as pushed for the pinned todo
  *  glance (read-only; description/blocks stay main-side). */
 export interface TaskDTO {
 	id: string;
@@ -219,7 +219,7 @@ export interface SessionListItemDTO {
 	firstMessage: string;
 }
 
-/** pi-plus profile shape (pi-hub `Profile`), with the token masked on read. */
+/** roam profile shape (pi-hub `Profile`), with the token masked on read. */
 export interface ProfileDTO {
 	provider?: string;
 	model?: string;
@@ -414,8 +414,8 @@ export interface PackageToolsSettingsDTO {
 }
 
 /**
- * Desktop chrome preferences, stored in the piPlus block of the base agent
- * settings.json (~/.pi/agent/settings.json) via pi-plus-sdk; `editor` is the
+ * Desktop chrome preferences, stored in the roam block of the base agent
+ * settings.json (~/.pi/agent/settings.json) via @roam-agent/roam-sdk; `editor` is the
  * upstream `externalEditor` key of that same file (shared with pipi's Ctrl+G).
  */
 // ---------------------------------------------------------------------------
@@ -520,7 +520,7 @@ export interface AppSettingsDTO {
  * Compaction settings, all in ~/.pi/agent/settings.json (shared with pipi):
  * `enabled` is the upstream `compaction.enabled` key (reached through the
  * default profile's layered SettingsManager, which routes it to the base
- * file), threshold/floor/cap live in the piPlus block. `windowCapTokens`
+ * file), threshold/floor/cap live in the roam block. `windowCapTokens`
  * null = no cap.
  */
 export interface CompactionSettingsDTO {
@@ -685,7 +685,7 @@ export interface PiApi {
 	/** Manual compaction (waits for the current turn). Throws while compacting. */
 	compact(tabId: string, customInstructions?: string): Promise<CompactResultDTO>;
 	abortCompaction(tabId: string): Promise<void>;
-	/** Global per-agent-dir setting — affects other pi/pi-plus sessions too. */
+	/** Global per-agent-dir setting — affects other pi/roam sessions too. */
 	setAutoCompaction(tabId: string, enabled: boolean): Promise<boolean>;
 	/** In-place clone (new transcript file, same history); returns a fresh snapshot. */
 	clone(tabId: string): Promise<EnsureResult>;

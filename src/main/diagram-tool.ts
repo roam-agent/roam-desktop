@@ -1,5 +1,5 @@
 // The desktop's draw_diagram override: a session customTool that replaces the
-// SDK's pi-plus-diagram node-edge tool (customTools are applied after
+// SDK's roam-diagram node-edge tool (customTools are applied after
 // extension tools in the session registry, so the same name wins — the
 // extension factory list itself cannot shadow it, first registration wins
 // there). The model authors free-form HTML/SVG; the chat renders the result
@@ -15,7 +15,7 @@ import { dirname, resolve } from "node:path";
 // assignable to CreateAgentSessionOptions.customTools (ToolDefinition's
 // renderer slots are contravariant in the params type, so the plain generic
 // never is). SDK value import stays dynamic: static ones hoist above the shim.
-const { defineTool } = await import("pi-plus-sdk");
+const { defineTool } = await import("@roam-agent/roam-sdk");
 
 /** Upper bound for one diagram's markup; guards transcript bloat. */
 const MAX_HTML_BYTES = 256 * 1024;

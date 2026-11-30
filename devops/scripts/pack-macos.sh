@@ -1,17 +1,17 @@
 #!/bin/bash
-# Packs pi-plus-desktop into a macOS .app bundle and a .dmg installer.
+# Packs roam-desktop into a macOS .app bundle and a .dmg installer.
 # Uses the project's own Electron binary — no extra packaging tools required.
 #
 # Usage:
-#   devops/scripts/pack-macos.sh            # build + pack → release/Pi+-<version>.dmg
-#   APP_NAME="Pi+ Desktop" devops/scripts/pack-macos.sh
+#   devops/scripts/pack-macos.sh            # build + pack → release/Roam-<version>.dmg
+#   APP_NAME="Roam Desktop" devops/scripts/pack-macos.sh
 #
 # Output:
 #   release/<AppName>-<version>.dmg   (drag-to-Applications installer; the
 #   .app bundle exists only in dist/pack/ staging and is removed afterwards)
 #
 # Registry-only package.json → a production pack: release/<AppName>-<version>.dmg.
-# file: deps (a locally linked pi-plus-sdk) → a **dev pack**: the linked packages
+# file: deps (a locally linked @roam-agent/roam-sdk) → a **dev pack**: the linked packages
 # are materialized (symlinks replaced by real copies of the local build) so the
 # bundle is self-contained, and "-dev" is appended to the app name, so the dev
 # artifact never masquerades as (or collides with) a production install. This
@@ -19,9 +19,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-APP_NAME="${APP_NAME:-Pi+}"
-EXE_NAME="pi-plus" # keep the executable plus-free for shell safety
-BUNDLE_ID="works.earendil.pi-plus-desktop"
+APP_NAME="${APP_NAME:-Roam}"
+EXE_NAME="roam"
+BUNDLE_ID="io.github.roam-agent.roam-desktop"
 VERSION="$(node -p "require('$ROOT/package.json').version")"
 DEV_SUFFIX="" # set to "-dev" when package.json carries file: deps
 RELEASE_DIR="$ROOT/release"
@@ -35,7 +35,7 @@ echo "[pack] version $VERSION, app '$APP_NAME'"
 #    this a dev pack — real copies of the local builds are frozen into the
 #    payload (step 3b) and the package name gains a "-dev" suffix. For a
 #    production pack, restore registry specs first (npm install --save
-#    pi-plus-sdk@^0.1.4, or .claude/scripts/unlink-pi-local.sh).
+#    @roam-agent/roam-sdk@^0.1.4, or .claude/scripts/unlink-pi-local.sh).
 FILE_DEPS="$(node -p "const d=require('$ROOT/package.json').dependencies||{};Object.entries(d).filter(([,s])=>String(s).startsWith('file:')).map(([n])=>n).join(' ')")"
 if [ -n "$FILE_DEPS" ]; then
 	DEV_SUFFIX="-dev"

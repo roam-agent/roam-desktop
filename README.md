@@ -1,25 +1,25 @@
 <div align="center">
-  <img src="assets/icon.png" width="128" alt="Pi+ icon" />
-  <h1>pi-plus-desktop</h1>
-  <p>Desktop app for <a href="https://github.com/pi-plus-org/pi-plus">pi-plus</a> — multi-tab AI agent sessions with profile management, built on Electron and embedding <code>pi-plus-sdk</code> directly in the main process (no CLI subprocess).</p>
+  <img src="assets/icon.png" width="128" alt="Roam icon" />
+  <h1>roam-desktop</h1>
+  <p>Desktop app for <a href="https://github.com/roam-agent/roam-sdk">roam</a> — multi-tab AI agent sessions with profile management, built on Electron and embedding <code>@roam-agent/roam-sdk</code> directly in the main process (no CLI subprocess).</p>
   <p>
-    <a href="https://github.com/pi-plus-org/pi-plus-desktop/releases/latest"><img src="https://img.shields.io/github/v/release/pi-plus-org/pi-plus-desktop?label=release" alt="Latest release" /></a>
+    <a href="https://github.com/roam-agent/roam-desktop/releases/latest"><img src="https://img.shields.io/github/v/release/roam-agent/roam-desktop?label=release" alt="Latest release" /></a>
   </p>
-  <img src="assets/demo.gif" width="820" alt="Pi+ demo: asking the agent to create and run hello.py — streaming reply, thinking block, write-tool diff and bash output" />
+  <img src="assets/demo.gif" width="820" alt="Roam demo: asking the agent to create and run hello.py — streaming reply, thinking block, write-tool diff and bash output" />
 </div>
 
 ## Installation
 
-1. **Download** the package for your platform from the [GitHub releases page](https://github.com/pi-plus-org/pi-plus-desktop/releases/latest):
-   - **macOS**: `Pi+-<version>.dmg` — open it and drag **Pi+** into `/Applications`. The build is ad-hoc signed and not notarized, so on first launch use **right-click → Open** (or allow it under System Settings → Privacy & Security).
-   - **Windows (x64)**: `Pi+-<version>-win-x64.msi` — run the installer (accept the UAC prompt): it installs to `C:\Program Files\Pi+` and adds a Start-menu shortcut; uninstall via Settings → Apps. New versions replace the old one in place. The build is unsigned, so SmartScreen may intervene on first run — **More info → Run anyway**.
-2. **Authenticate** — add a provider token under Settings → Profiles (⌘, / Ctrl+,). Pi+ uses the same `~/.pi/agent` directory as the pi CLI and creates it on first use; an existing setup (and its sessions and profiles) is picked up as-is. On Windows that's `%USERPROFILE%\.pi\agent`.
+1. **Download** the package for your platform from the [GitHub releases page](https://github.com/roam-agent/roam-desktop/releases/latest):
+   - **macOS**: `Roam-<version>.dmg` — open it and drag **Roam** into `/Applications`. The build is ad-hoc signed and not notarized, so on first launch use **right-click → Open** (or allow it under System Settings → Privacy & Security).
+   - **Windows (x64)**: `Roam-<version>-win-x64.msi` — run the installer (accept the UAC prompt): it installs to `C:\Program Files\Roam` and adds a Start-menu shortcut; uninstall via Settings → Apps. New versions replace the old one in place. The build is unsigned, so SmartScreen may intervene on first run — **More info → Run anyway**.
+2. **Authenticate** — add a provider token under Settings → Profiles (⌘, / Ctrl+,). Roam uses the same `~/.pi/agent` directory as the pi CLI and creates it on first use; an existing setup (and its sessions and profiles) is picked up as-is. On Windows that's `%USERPROFILE%\.pi\agent`.
 
 ## Usage
 
 ### Starting a chat
 
-On launch you land on the **Pi+** screen — type what you want to work on and press Enter (or click **New chat**, or press ⌘N/Ctrl+N anywhere). The first chat asks for a **working folder**: the session's CWD is where the agent reads and edits files. Every tab is one agent session; the + button at the end of the tab bar opens another, and tabs are switched with ⌘⇧[ / ⌘⇧] (Ctrl on Windows/Linux). Drafts and pending attachments are kept per-tab and park/restore as you switch.
+On launch you land on the **Roam** screen — type what you want to work on and press Enter (or click **New chat**, or press ⌘N/Ctrl+N anywhere). The first chat asks for a **working folder**: the session's CWD is where the agent reads and edits files. Every tab is one agent session; the + button at the end of the tab bar opens another, and tabs are switched with ⌘⇧[ / ⌘⇧] (Ctrl on Windows/Linux). Drafts and pending attachments are kept per-tab and park/restore as you switch.
 
 ### The chat box
 
@@ -66,7 +66,7 @@ Every button that has a shortcut shows the chord in its hover tooltip.
 
 - **Multiple tabs**, one agent session per tab
 - **Session history sidebar** managed through SDK APIs (`SessionManager.listAll` / `search` / `deleteSession`): flat list ordered by last activity (newest first), a search box matching titles and full transcript content via the SDK, streaming indicator per open session, the active tab's session highlighted, click activates an already-open tab (or resumes into a new one); transcripts are not deletable from the UI; drag the panel's right edge to resize it (double-click restores the default; the width is persisted), reload the list with the header ⟳ button or ⌘R/Ctrl+R, and hide or show it with the header « button or ⌘B/Ctrl+B (hidden, only a » button remains at the window's edge)
-- **Profile management** delegated to `pi-plus-sdk`'s pi-hub profile API (profiles in `~/.pi/profiles.json`), via the native app menu and a per-tab profile badge
+- **Profile management** delegated to `@roam-agent/roam-sdk`'s pi-hub profile API (profiles in `~/.pi/profiles.json`), via the native app menu and a per-tab profile badge
 - Full streaming chat UI: markdown rendering, collapsible thinking blocks, tool execution rows, compaction and retry notices
 - **Session capabilities** per tab, driven by SDK APIs — a "⋯" menu right of the paperclip in the composer: rename, clone (in-place branch with full history), change folder (`/cd`), fork from message, rewind, create/improve `AGENTS.md` (`/init`)
 - **Chat box**: a fixed 3-line rounded input (long drafts scroll inside) whose bottom strip carries the paperclip, the "⋯" session menu and the ✎ external-editor button on the left and a round Send (↑, Esc = Stop while streaming) on the right; the chatbox and its status line are per-tab — drafts and pending attachments park and restore as you switch tabs

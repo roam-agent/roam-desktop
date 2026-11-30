@@ -16,7 +16,7 @@ export class NewChatForm {
 
 		const title = document.createElement("div");
 		title.className = "newchat-title";
-		title.textContent = "Pi+";
+		title.textContent = "Roam";
 
 		const card = document.createElement("div");
 		card.className = "newchat-card";

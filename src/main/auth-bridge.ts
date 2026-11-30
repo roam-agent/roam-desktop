@@ -1,5 +1,5 @@
 /**
- * Bridges pi-plus-sdk's interactive provider login (loginProvider's
+ * Bridges @roam-agent/roam-sdk's interactive provider login (loginProvider's
  * AuthInteraction) to the Settings window. The SDK prompts here are forwarded
  * as authPrompt pushes and answered via auth:respond; auth URLs and
  * device-code verification pages are opened from the main process so
@@ -12,12 +12,12 @@
 import "./sdk-shim.ts";
 import { randomUUID } from "node:crypto";
 import { shell, type WebContents } from "electron";
-import type { AuthEvent, AuthInteraction, AuthPrompt } from "pi-plus-sdk";
+import type { AuthEvent, AuthInteraction, AuthPrompt } from "@roam-agent/roam-sdk";
 import { IPC, type AuthNotifyDTO, type AuthPromptDTO } from "../shared/ipc-types.ts";
 import type { ProfileStore } from "./profiles.ts";
 
 // Same shim-first dynamic import as profiles.ts / session-host.ts.
-const sdk = await import("pi-plus-sdk");
+const sdk = await import("@roam-agent/roam-sdk");
 const { loginProvider } = sdk;
 
 interface PendingPrompt {

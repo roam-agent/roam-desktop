@@ -1,7 +1,7 @@
 /**
- * about-app.ts — standalone About window (app menu → About Pi+).
+ * about-app.ts — standalone About window (app menu → About Roam).
  *
- * A small read-only version form: desktop app version, pi-plus-sdk version
+ * A small read-only version form: desktop app version, @roam-agent/roam-sdk version
  * and the Electron/Node runtimes. The main process passes the values in the
  * loadFile query string, so this page needs no preload bridge or IPC.
  */
@@ -18,13 +18,13 @@ const params = new URLSearchParams(location.search);
 
 const fields: Array<[string, string]> = [
 	["Desktop version", params.get("desktop") ?? "—"],
-	["pi-plus-sdk version", params.get("sdk") ?? "—"],
+	["@roam-agent/roam-sdk version", params.get("sdk") ?? "—"],
 	["Electron", params.get("electron") ?? "—"],
 	["Node.js", params.get("node") ?? "—"],
 ];
 
 const form = el("form", "about-form");
-form.append(el("h1", "about-title", "Pi+ Desktop"));
+form.append(el("h1", "about-title", "Roam Desktop"));
 for (const [label, value] of fields) {
 	const row = el("label", "about-row");
 	const input = document.createElement("input");

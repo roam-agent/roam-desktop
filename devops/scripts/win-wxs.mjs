@@ -35,7 +35,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-const MANUFACTURER = "Pi+";
+const MANUFACTURER = "Roam";
 // Stable across releases — replaces the old product on every version bump.
 // NEVER change (MSI UpgradeCode identity).
 const UPGRADE_CODE = "3df5d9a0-4cea-472c-a173-2fe92abf16eb";
@@ -59,7 +59,7 @@ for (const need of ["stage", "out", "icon", "name", "msi-version"]) {
 const STAGE = resolve(args.stage);
 const NAME = args.name;
 const MSI_VERSION = args["msi-version"];
-const EXE_FILE = args.exe || "pi-plus.exe"; // app exe at the stage root
+const EXE_FILE = args.exe || "roam.exe"; // app exe at the stage root
 if (!/^\d+\.\d+\.\d+$/.test(MSI_VERSION)) die(`msi-version must be numeric major.minor.build, got '${MSI_VERSION}'`);
 try {
   readFileSync(resolve(args.icon)); // fail fast on a bad icon path

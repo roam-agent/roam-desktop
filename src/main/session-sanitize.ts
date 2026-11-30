@@ -9,7 +9,7 @@ import type { ChatMessageDTO, ContentBlockDTO, DiagramCardDTO, SanitizedEvent, U
 
 /**
  * Structural stand-in for the SDK's AgentMessage union (the type itself is not
- * exported from pi-plus-sdk's type surface). All access is defensive because
+ * exported from @roam-agent/roam-sdk's type surface). All access is defensive because
  * tool results and custom messages carry open-ended payloads.
  */
 type AnyAgentMessage = { role: string; content?: unknown; [key: string]: unknown };
@@ -23,7 +23,7 @@ const DIAGRAM_HTML_LIMIT = 262144;
 
 /**
  * SVG renderer injected by session-host once the SDK is loaded (this module
- * cannot statically import pi-plus-sdk — the bundler hoists it above the
+ * cannot statically import @roam-agent/roam-sdk — the bundler hoists it above the
  * sdk-shim). Undefined until wired: embeds then ride with ASCII only.
  */
 let diagramSvgRenderer: ((spec: unknown) => string) | undefined;
@@ -35,7 +35,7 @@ export function setDiagramSvgRenderer(fn: (spec: never) => string): void {
  * Lift a draw_diagram result's `details` into an embeddable figure payload.
  * Two shapes arrive here: the desktop's HTML diagram tool ({title?, html,
  * htmlPath?} — rendered in a static sandboxed iframe) and the legacy SDK
- * pi-plus-diagram node-edge cards ({spec, ascii, htmlPath}, replayed
+ * roam-diagram node-edge cards ({spec, ascii, htmlPath}, replayed
  * transcripts), whose layout is recomputed to inline SVG with the ASCII as
  * fallback for when no renderer is wired or the spec fails to lay out.
  */

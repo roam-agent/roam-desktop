@@ -269,7 +269,7 @@ function init(): void {
 			row.append(input, toolStatusEls[tool]);
 			pkgToolRows.append(row);
 
-			// Persist the setting main-side (piPlus block), then re-probe with the
+			// Persist the setting main-side (roam block), then re-probe with the
 			// new config so the status row and Add-dialog gating reflect it.
 			const save = (next: { mode: "auto" | "manual"; path: string }): void => {
 				pkgToolSettings = { ...pkgToolSettings, [tool]: next } as PackageToolsSettingsDTO;

@@ -1,7 +1,7 @@
 /**
  * Remembers the main window's geometry and page zoom across launches.
  *
- * Both values are desktop chrome, so they live in the `piPlus` block of
+ * Both values are desktop chrome, so they live in the `roam` block of
  * ~/.pi/agent/settings.json next to the panel widths/folds (AppSettings).
  *
  * Two details shape the design:
