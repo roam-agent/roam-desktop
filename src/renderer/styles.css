@@ -1117,6 +1117,51 @@ iframe.diagram-embed-html {
 	text-decoration: underline;
 }
 
+/* preview_image inline figure: the image scales down to the message width,
+ * never forcing a horizontal scroll; a checkerboard-free plain backdrop keeps
+ * transparent PNGs readable on either theme via the border. */
+.image-embed {
+	margin: 6px 0 2px;
+	max-width: 100%;
+}
+
+.image-embed-img {
+	display: block;
+	max-width: 100%;
+	max-height: 480px;
+	border: 1px solid var(--border, #d0d0d0);
+	border-radius: 6px;
+	object-fit: contain;
+}
+
+.image-embed-cap {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 8px;
+	margin-top: 3px;
+	font-size: 11px;
+	color: var(--text-dim);
+}
+
+.image-embed-meta {
+	margin-left: auto;
+}
+
+.image-open {
+	font: inherit;
+	font-size: 11px;
+	color: var(--accent);
+	background: none;
+	border: none;
+	padding: 2px 4px;
+	cursor: pointer;
+}
+
+.image-open:hover {
+	text-decoration: underline;
+}
+
 .diagram-ascii {
 	margin: 0;
 	font-size: 12px;

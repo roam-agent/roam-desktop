@@ -15,6 +15,7 @@ import { resolve as resolvePath } from "node:path";
 import type { WebContents } from "electron";
 import "./sdk-shim.ts";
 import { createHtmlDiagramTool } from "./diagram-tool.ts";
+import { createImagePreviewTool } from "./image-tool.ts";
 import type { AgentSession, AgentSessionEvent, InlineExtension, PermissionModeState, AgentSessionRuntime, SessionInfo, SettingsManager, SlashCommandInfo } from "@roam-agent/roam-sdk";
 import { composePromptText } from "../shared/attachments.ts";
 import {
@@ -265,8 +266,10 @@ export class SessionHost {
 				// registry, so this same-named tool replaces the SDK's
 				// roam-diagram node-edge tool (extensionFactories could not shadow
 				// it — across extensions the first registration wins, and the SDK
-				// factories load first). See diagram-tool.ts.
-				customTools: [createHtmlDiagramTool()],
+				// factories load first). See diagram-tool.ts. preview_image is a
+				// desktop-only addition on the same wiring: inline image figures
+				// (see image-tool.ts).
+				customTools: [createHtmlDiagramTool(), createImagePreviewTool()],
 				// Permission gate: reads (and the /permissions command writes) the
 				// tab's live mode holder; host-side switches push meta back.
 				extensionFactories: [

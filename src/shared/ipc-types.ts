@@ -46,6 +46,23 @@ export interface DiagramCardDTO {
 	htmlPath?: string;
 }
 
+/**
+ * Image payload of a preview_image result (see main/image-tool.ts): the
+ * image rides the transcript as base64 so the inline figure replays even
+ * after the source file is gone. The tool caps the raw bytes, so the payload
+ * is never truncated downstream (a cut base64 string would be a broken image).
+ */
+export interface ImageCardDTO {
+	title?: string;
+	mimeType: string;
+	/** Base64 image bytes (no data: prefix). */
+	data: string;
+	/** Absolute source file path when the image came from disk (caption's Open button). */
+	path?: string;
+	/** Source URL when the image was fetched. */
+	url?: string;
+}
+
 export interface ChatMessageDTO {
 	role: "system" | "user" | "assistant" | "toolResult" | "custom" | "bashExecution";
 	content: string | ContentBlockDTO[];
@@ -63,6 +80,9 @@ export interface ChatMessageDTO {
 	 *  or legacy spec + ASCII + optional htmlPath); the renderer shows a visual
 	 *  figure instead of the JSON/ASCII blob. */
 	diagram?: DiagramCardDTO;
+	/** Image lifted from the preview_image tool result's `details` (base64 in
+	 *  the transcript); the renderer shows an inline figure instead of a tool row. */
+	image?: ImageCardDTO;
 	customType?: string;
 	display?: boolean;
 	/** bashExecution (composer "!" mode): the command, captured output, and the
@@ -328,7 +348,7 @@ export type SanitizedEvent =
 	| { type: "message_end"; message: ChatMessageDTO }
 	| { type: "tool_execution_start"; toolCallId: string; toolName: string; argsPreview: string }
 	| { type: "tool_execution_update"; toolCallId: string; partialResultPreview: string }
-	| { type: "tool_execution_end"; toolCallId: string; resultPreview: string; isError: boolean; diagram?: DiagramCardDTO }
+	| { type: "tool_execution_end"; toolCallId: string; resultPreview: string; isError: boolean; diagram?: DiagramCardDTO; image?: ImageCardDTO }
 	| { type: "agent_start" }
 	| { type: "agent_end"; willRetry: boolean }
 	| { type: "agent_settled" }

@@ -9,6 +9,7 @@ import type { ChatMessageDTO, ContentBlockDTO } from "../../shared/ipc-types.ts"
 import { thumbSrc } from "./image-thumb.ts";
 import { renderDiffView, renderAddedFile } from "./diff-view.ts";
 import { renderDiagramEmbed } from "./diagram-view.ts";
+import { renderImageEmbed } from "./image-view.ts";
 import { renderMarkdownToHtml, enhanceCodeBlocks, escapeHtml } from "./markdown.ts";
 import { notify } from "./dialogs.ts";
 import { store, type ChatItem, type TabState, type ToolBlock } from "./store.ts";
@@ -347,6 +348,12 @@ function renderAssistantBlocks(
 					container.append(renderDiagramEmbed(tool.diagram));
 					break;
 				}
+				// Same inline treatment for a finished preview_image: the figure
+				// replaces the tool row once the result carries the image payload.
+				if (tool?.image && status !== "error") {
+					container.append(renderImageEmbed(tool.image));
+					break;
+				}
 				container.append(
 					renderToolRow(tab, block.id, block.name, toolFold ? toolFold.isOpen(block.id, block.name) : false, toolFold?.onToggle)
 				);
@@ -417,6 +424,12 @@ function renderToolResultItem(tab: TabState, message: ChatMessageDTO): HTMLEleme
 	// same inline figure as the live path.
 	if (!message.isError && message.diagram) {
 		row.append(renderDiagramEmbed(message.diagram));
+		return row;
+	}
+	// Resumed preview_image transcript without the assistant toolCall alongside:
+	// same inline figure as the live path.
+	if (!message.isError && message.image) {
+		row.append(renderImageEmbed(message.image));
 		return row;
 	}
 	const label = el("div", "toolresult-label", `${message.isError ? "✗" : "✓"} ${name}`);

@@ -5,7 +5,7 @@
  * traffic ~two orders of magnitude smaller.
  */
 
-import type { ChatMessageDTO, ContentBlockDTO, DiagramCardDTO, SanitizedEvent, UpdateDTO } from "../shared/ipc-types.ts";
+import type { ChatMessageDTO, ContentBlockDTO, DiagramCardDTO, ImageCardDTO, SanitizedEvent, UpdateDTO } from "../shared/ipc-types.ts";
 
 /**
  * Structural stand-in for the SDK's AgentMessage union (the type itself is not
@@ -65,6 +65,27 @@ function diagramCardFromDetails(details: unknown): DiagramCardDTO | undefined {
 			/* malformed spec — the card falls back to ASCII */
 		}
 	}
+	return card;
+}
+
+/**
+ * Lift a preview_image result's `details` ({title?, mimeType, data, path?,
+ * url?} — see main/image-tool.ts) into the inline-figure payload. Shape-
+ * detected like the diagram card (no tool-name gate): an image/* mimeType
+ * plus non-empty base64 data is what the desktop's own tool emits, and no
+ * other in-tree tool produces that combination. The base64 is passed through
+ * verbatim — truncating it would only corrupt the image; the tool enforces
+ * the size cap at the source.
+ */
+function imageCardFromDetails(details: unknown): ImageCardDTO | undefined {
+	if (!details || typeof details !== "object") return undefined;
+	const d = details as Record<string, unknown>;
+	if (typeof d.mimeType !== "string" || !d.mimeType.startsWith("image/")) return undefined;
+	if (typeof d.data !== "string" || !d.data) return undefined;
+	const card: ImageCardDTO = { mimeType: d.mimeType, data: d.data };
+	if (typeof d.title === "string" && d.title) card.title = truncate(d.title, 200);
+	if (typeof d.path === "string" && d.path) card.path = d.path;
+	if (typeof d.url === "string" && d.url) card.url = d.url;
 	return card;
 }
 
@@ -173,6 +194,8 @@ export function messageToDTO(message: AnyAgentMessage): ChatMessageDTO {
 		}
 		const diagram = diagramCardFromDetails(details);
 		if (diagram) dto.diagram = diagram;
+		const image = imageCardFromDetails(details);
+		if (image) dto.image = image;
 	}
 	// "!" bash-mode record: the executor's fields ride beside the role.
 	if (dto.role === "bashExecution") {
@@ -279,14 +302,17 @@ export function sanitizeEvent(event: Record<string, unknown>): SanitizedEvent | 
 				partialResultPreview: previewResult(event.partialResult),
 			};
 
-		case "tool_execution_end":
+		case "tool_execution_end": {
+			const details = (event.result as Record<string, unknown> | undefined)?.details;
 			return {
 				type: "tool_execution_end",
 				toolCallId: String(event.toolCallId ?? ""),
 				resultPreview: previewResult(event.result),
 				isError: event.isError === true,
-				diagram: diagramCardFromDetails((event.result as Record<string, unknown> | undefined)?.details),
+				diagram: diagramCardFromDetails(details),
+				image: imageCardFromDetails(details),
 			};
+		}
 
 		case "compaction_start":
 			return { type: "compaction_start", reason: String(event.reason ?? "manual") };

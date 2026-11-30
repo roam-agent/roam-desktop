@@ -10,6 +10,7 @@ import type {
 	ChatMessageDTO,
 	ContentBlockDTO,
 	DiagramCardDTO,
+	ImageCardDTO,
 	EnsureResult,
 	PermissionMode,
 	PromptResultDTO,
@@ -31,6 +32,9 @@ export interface ToolBlock {
 	/** draw_diagram result figure (from tool_execution_end.diagram): the row
 	 *  renders the visual card instead of the JSON/ASCII previews. */
 	diagram?: DiagramCardDTO;
+	/** preview_image result figure (from tool_execution_end.image): the row
+	 *  renders the inline image instead of the JSON/ASCII previews. */
+	image?: ImageCardDTO;
 }
 
 /**
@@ -214,6 +218,7 @@ function rebuildToolBlocks(tab: TabState): void {
 			status: message.isError ? "error" : "done",
 			...(text.trim() ? { resultPreview: capToolResultCard(text) } : {}),
 			...(message.diagram ? { diagram: message.diagram } : {}),
+			...(message.image ? { image: message.image } : {}),
 		});
 	}
 }
@@ -586,6 +591,7 @@ class Store {
 						const text = toolResultText(event.message);
 						if (text.trim()) tool.resultPreview = capToolResultCard(text);
 						if (event.message.diagram) tool.diagram = event.message.diagram;
+						if (event.message.image) tool.image = event.message.image;
 					}
 				}
 				this.finalizeStream(tab);
@@ -621,6 +627,7 @@ class Store {
 					tool.status = event.isError ? "error" : "done";
 					tool.resultPreview = event.resultPreview;
 					if (event.diagram) tool.diagram = event.diagram;
+					if (event.image) tool.image = event.image;
 					this.emit({ type: "chat", tabId });
 				}
 				break;
