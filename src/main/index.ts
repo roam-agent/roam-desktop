@@ -110,18 +110,27 @@ let aboutWindow: BrowserWindow | null = null;
 // the sub window. `lastFocusedSub` remembers which sub window held focus
 // most recently so the bounce returns to the right one.
 let lastFocusedSub: BrowserWindow | null = null;
+
+/** The sub window focus/close should return to: the last-focused one, else any live one. */
+function activeSubWindow(): BrowserWindow | undefined {
+	return [lastFocusedSub, settingsWindow, packagesWindow, aboutWindow].find(
+		(w): w is BrowserWindow => !!w && !w.isDestroyed(),
+	);
+}
+
+function focusSubWindow(sub: BrowserWindow): void {
+	if (sub.isMinimized()) sub.restore();
+	sub.focus();
+}
+
 app.on("browser-window-focus", (_event, win) => {
 	if (win === settingsWindow || win === packagesWindow || win === aboutWindow) {
 		lastFocusedSub = win;
 		return;
 	}
 	if (win !== mainWindow || !mainWindow || mainWindow.isDestroyed()) return;
-	const sub = [lastFocusedSub, settingsWindow, packagesWindow, aboutWindow].find(
-		(w): w is BrowserWindow => !!w && !w.isDestroyed(),
-	);
-	if (!sub) return;
-	if (sub.isMinimized()) sub.restore();
-	sub.focus();
+	const sub = activeSubWindow();
+	if (sub) focusSubWindow(sub);
 });
 
 // @roam-agent/roam-sdk's own version, for the About form. The package exports its
@@ -265,6 +274,17 @@ function createWindow(): void {
 	guardNavigation(mainWindow);
 	installContextMenu(mainWindow);
 	mainWindow.loadFile(path.join(__dirname, "renderer/index.html"));
+	// Modal again: the main window cannot be closed while a sub window is
+	// open — the close attempt is refused and the sub window takes the focus
+	// so the refusal is visible. App quit (⌘Q) is exempt via `quitting`:
+	// teardown must never be blocked.
+	mainWindow.on("close", (event) => {
+		if (quitting) return;
+		const sub = activeSubWindow();
+		if (!sub) return;
+		event.preventDefault();
+		focusSubWindow(sub);
+	});
 	mainWindow.on("closed", () => {
 		mainWindow = null;
 	});
