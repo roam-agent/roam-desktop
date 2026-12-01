@@ -66,6 +66,63 @@ export function enhanceCodeBlocks(root: HTMLElement): void {
 	}
 }
 
+/**
+ * Inline code snippets (`<code>` not inside a `<pre>`) get a copy button too:
+ * a single floating button that appears next to whichever snippet is hovered
+ * (a per-snippet button would break the text flow). Installed once at app
+ * init; delegates via a document-level mouseover, so per-token re-renders of
+ * the chat need no wiring.
+ */
+export function installInlineCodeCopy(): void {
+	const btn = document.createElement("button");
+	btn.type = "button";
+	btn.className = "code-copy-inline";
+	btn.textContent = "Copy";
+	btn.title = "Copy code";
+	btn.hidden = true;
+	document.body.append(btn);
+	let target: HTMLElement | null = null;
+	let hideTimer: ReturnType<typeof setTimeout> | undefined;
+	const hide = (): void => {
+		hideTimer = setTimeout(() => {
+			btn.hidden = true;
+			target = null;
+		}, 120);
+	};
+	const show = (code: HTMLElement): void => {
+		clearTimeout(hideTimer);
+		if (target !== code) {
+			target = code;
+			btn.textContent = "Copy";
+		}
+		const r = code.getBoundingClientRect();
+		btn.hidden = false; // unhide first: offsetWidth/Height are 0 while hidden
+		btn.style.left = `${Math.max(4, r.right - btn.offsetWidth)}px`;
+		btn.style.top = `${r.top - btn.offsetHeight - 2}px`; // 2px above the snippet
+	};
+	document.addEventListener("mouseover", (e) => {
+		const el = e.target as HTMLElement | null;
+		if (el === btn) {
+			clearTimeout(hideTimer);
+			return;
+		}
+		const code = el?.closest?.(".md code");
+		// Only true inline snippets: fenced blocks have their own button.
+		if (code instanceof HTMLElement && !code.closest("pre")) show(code);
+		else if (!btn.hidden) hide();
+	});
+	btn.addEventListener("mouseleave", hide);
+	btn.addEventListener("click", () => {
+		if (!target) return;
+		void copyText(target.textContent ?? "").then((ok) => {
+			btn.textContent = ok ? "Copied" : "Copy failed";
+			setTimeout(() => {
+				btn.textContent = "Copy";
+			}, 1200);
+		});
+	});
+}
+
 /** Inline rendering for one-line previews (sidebar, notices). */
 export function escapeHtml(text: string): string {
 	const div = document.createElement("div");

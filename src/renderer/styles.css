@@ -830,6 +830,28 @@ body {
 	border-color: var(--text-dim);
 }
 
+/* Floating copy button for inline code snippets (markdown.ts
+   installInlineCodeCopy): one shared button, fixed-positioned above the
+   hovered snippet. */
+.code-copy-inline {
+	position: fixed;
+	z-index: 60;
+	padding: 1px 7px;
+	font-size: 11px;
+	line-height: 1.5;
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	background: var(--bg);
+	color: var(--text-dim);
+	cursor: pointer;
+	box-shadow: 0 2px 6px rgb(0 0 0 / 12%);
+}
+
+.code-copy-inline:hover {
+	color: var(--text);
+	border-color: var(--text-dim);
+}
+
 .md ul,
 .md ol {
 	margin: 0 0 10px;
