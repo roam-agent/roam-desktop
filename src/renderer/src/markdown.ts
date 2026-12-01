@@ -17,7 +17,7 @@ export function renderMarkdownToHtml(text: string): string {
 /** Clipboard write with a selection-based fallback: the async Clipboard API
  *  can reject for an unfocused document, so keep execCommand as the safety
  *  net instead of surfacing a failure. */
-export async function copyText(text: string): Promise<boolean> {
+async function copyText(text: string): Promise<boolean> {
 	try {
 		await navigator.clipboard.writeText(text);
 		return true;

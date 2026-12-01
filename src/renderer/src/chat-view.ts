@@ -10,7 +10,7 @@ import { thumbSrc } from "./image-thumb.ts";
 import { renderDiffView, renderAddedFile } from "./diff-view.ts";
 import { renderDiagramEmbed } from "./diagram-view.ts";
 import { renderImageEmbed } from "./image-view.ts";
-import { renderMarkdownToHtml, enhanceCodeBlocks, escapeHtml, copyText } from "./markdown.ts";
+import { renderMarkdownToHtml, enhanceCodeBlocks, escapeHtml } from "./markdown.ts";
 import { notify } from "./dialogs.ts";
 import { store, type ChatItem, type TabState, type ToolBlock } from "./store.ts";
 
@@ -366,24 +366,6 @@ function renderAssistantBlocks(
 	}
 }
 
-/** Hover-revealed copy button on a message row: copies `text` with a
- *  transient "Copied"/"Copy failed" label (same feedback as code blocks). */
-function renderCopyButton(text: string, label = "Copy"): HTMLButtonElement {
-	const btn = el("button", "msg-copy", label) as HTMLButtonElement;
-	btn.type = "button";
-	btn.title = "Copy message";
-	btn.addEventListener("click", (e) => {
-		e.stopPropagation();
-		void copyText(text).then((ok) => {
-			btn.textContent = ok ? "Copied" : "Copy failed";
-			setTimeout(() => {
-				btn.textContent = label;
-			}, 1200);
-		});
-	});
-	return btn;
-}
-
 function renderAssistantItem(
 	tab: TabState,
 	message: ChatMessageDTO,
@@ -394,14 +376,6 @@ function renderAssistantItem(
 	const body = el("div", "msg-assistant-body");
 	renderAssistantBlocks(tab, assistantContent(message), body, thinking, toolFold);
 	row.append(body);
-	// Hover copy button: the message's visible text (thinking/tool calls stay
-	// out — they have their own rows). Nothing to copy → no button.
-	const text = assistantContent(message)
-		.filter((b): b is Extract<ContentBlockDTO, { type: "text" }> => b.type === "text")
-		.map((b) => b.text)
-		.join("\n\n")
-		.trim();
-	if (text) row.append(renderCopyButton(text));
 	if (message.errorMessage) row.append(el("div", "msg-error", message.errorMessage));
 	return row;
 }
