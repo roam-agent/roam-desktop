@@ -660,8 +660,8 @@ export class Composer {
 	// Merged status pieces: queue (steer) + last-exchange usage
 	// ------------------------------------------------------------------
 
-	/** Toggle the active tab's agent work blocks and repaint the chat. */
-	private toggleBlocks(): void {
+	/** Toggle the active tab's agent work blocks and repaint the chat (◫ chip / ⌘⇧H). */
+	toggleBlocks(): void {
 		const tab = store.active;
 		if (!tab) return;
 		tab.showBlocks = !tab.showBlocks;
@@ -1500,8 +1500,8 @@ export class Composer {
 		const blocksHidden = active ? !active.showBlocks : false;
 		this.blocksBtn.textContent = blocksHidden ? "◪ Blocks hidden" : "◫ Blocks";
 		this.blocksBtn.title = blocksHidden
-			? "Thinking and tool blocks are hidden — click to show them"
-			: "Hide thinking and tool blocks (a spinner shows while the agent runs)";
+			? "Thinking and tool blocks are hidden — click to show them (⌘⇧H)"
+			: "Hide thinking and tool blocks ⌘⇧H (a spinner shows while the agent runs)";
 		this.blocksBtn.classList.toggle("composer-chip-off", blocksHidden);
 		this.blocksBtn.disabled = !active;
 		const usage = active?.meta?.contextUsage;

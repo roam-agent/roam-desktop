@@ -762,6 +762,10 @@ body {
 	display: inline-block;
 }
 
+.msg-assistant {
+	position: relative; /* anchor for the hover copy button */
+}
+
 .msg-assistant-body {
 	line-height: 1.55;
 	word-break: break-word;
@@ -826,6 +830,34 @@ body {
 }
 
 .code-copy:hover {
+	color: var(--text);
+	border-color: var(--text-dim);
+}
+
+/* Hover-revealed copy button on assistant message rows (chat-view.ts
+   renderCopyButton): top-right of the row, same look as .code-copy. */
+.msg-copy {
+	position: absolute;
+	top: 0;
+	right: 0;
+	padding: 2px 8px;
+	font-size: 11px;
+	line-height: 1.5;
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	background: var(--bg);
+	color: var(--text-dim);
+	cursor: pointer;
+	opacity: 0;
+	transition: opacity 0.12s;
+}
+
+.msg-assistant:hover .msg-copy,
+.msg-copy:focus-visible {
+	opacity: 1;
+}
+
+.msg-copy:hover {
 	color: var(--text);
 	border-color: var(--text-dim);
 }

@@ -479,6 +479,9 @@ function init(): void {
 			case "toggle-filetree":
 				fileTreeRef?.toggle();
 				break;
+			case "toggle-blocks":
+				composerRef?.toggleBlocks();
+				break;
 			case "edit-externally":
 				// ⌘⌥E only acts while the chat box is focused — pressed anywhere
 				// else (search bar, file tree, history panel) it is a no-op.

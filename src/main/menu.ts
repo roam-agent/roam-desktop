@@ -92,6 +92,9 @@ export function buildApplicationMenu(
 				{ label: "Next Tab", accelerator: "CmdOrCtrl+Shift+]", click: () => send({ action: "next-tab" }) },
 				{ label: "Toggle History", accelerator: "CmdOrCtrl+B", click: () => send({ action: "toggle-sidebar" }) },
 			{ label: "Toggle File Tree", accelerator: "CmdOrCtrl+Alt+B", click: () => send({ action: "toggle-filetree" }) },
+				// ⌘⇧H shows/hides the agent's work blocks (thinking + tool rows)
+				// in the chat — the same toggle as the composer's ◫ Blocks chip.
+				{ label: "Toggle Blocks", accelerator: "CmdOrCtrl+Shift+H", click: () => send({ action: "toggle-blocks" }) },
 				{ label: "Reload History", accelerator: "CmdOrCtrl+R", click: () => send({ action: "reload-history" }) },
 				{ label: "Edit Draft in External Editor", accelerator: "CmdOrCtrl+Alt+E", click: () => send({ action: "edit-externally" }) },
 				// ⌘⌥C jumps the caret into the chat box from anywhere in the window
