@@ -309,7 +309,7 @@ class Store {
 			ready: false,
 			streaming: false,
 			compacting: false,
-			showBlocks: true,
+			showBlocks: false,
 			queue: { steering: [], followUp: [] },
 			tasks: [],
 			model: "",

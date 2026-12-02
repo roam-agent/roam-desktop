@@ -75,6 +75,39 @@ async function closeTab(tabId: string): Promise<void> {
 	store.removeTab(tabId);
 }
 
+/** Sidebar row ✕: confirm, then delete the transcript via the SDK. A session
+ *  that is open in an idle tab gets that tab closed first; a session whose
+ *  turn is still RUNNING may not be deleted at all — the main-side host
+ *  keeps refusing live transcripts as a safety net either way. */
+async function deleteHistorySession(item: SessionListItemDTO): Promise<void> {
+	const tabId = store.liveSessions.get(item.id);
+	const tab = tabId ? store.tabs.get(tabId) : undefined;
+	if (tab?.streaming || tab?.compacting) {
+		dialogs.notify("This session is still running — stop the agent before deleting it.", "error");
+		return;
+	}
+	const title = (item.name || item.firstMessage || "(empty session)").replace(/\s+/g, " ").trim();
+	const ok = await dialogs.confirmLocal(
+		"Delete session?",
+		tabId
+			? `Delete "${title}"?\nThe open tab will be closed and the transcript removed permanently — this cannot be undone.`
+			: `Delete "${title}"?\nThe transcript file is removed permanently — this cannot be undone.`
+	);
+	if (!ok) return;
+	if (tabId) {
+		await closeTab(tabId);
+		// The tab must actually be gone before the transcript is deleted.
+		if (store.tabs.has(tabId)) return;
+	}
+	try {
+		await window.pi.deleteSession(item.path);
+	} catch (err) {
+		dialogs.notify(`Delete failed: ${String((err as Error).message ?? err)}`, "error");
+		return;
+	}
+	await sidebarRef?.refresh();
+}
+
 // ── Packages changed: restart open sessions ─────────────────────────────
 // Extensions load and bind at session creation, so a package install/remove/
 // update only reaches sessions started afterwards. Offer to restart every
@@ -325,7 +358,7 @@ function init(): void {
 			fileTreeRef?.applyCollapsed(s.filetreeCollapsed);
 		})
 		.catch(() => undefined);
-	const sidebar = new Sidebar($("#sidebar"), (item) => void resumeSession(item));
+	const sidebar = new Sidebar($("#sidebar"), (item) => void resumeSession(item), (item) => void deleteHistorySession(item));
 	sidebarRef = sidebar;
 	const fileTree = new FileTree($("#filetree"));
 	fileTreeRef = fileTree;

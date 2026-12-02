@@ -178,6 +178,16 @@ body {
 	overscroll-behavior: contain;
 }
 
+/* Dynamic region below the pinned chrome (header/search/resizer are built
+   once and never re-rendered, so the search box keeps focus while typing).
+   Carries the flex chain down to .sidebar-list. */
+.sidebar-content {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+
 /* Collapsed: the panel chrome (background + border) is gone and only the
    expand button remains, floating over the chat's top-left corner (just
    below the tab bar, so it never covers a tab). The 0-width grid track is
@@ -451,6 +461,31 @@ body {
 
 .sidebar-item-cwd {
 	font-style: italic;
+}
+
+/* Per-row transcript delete: hidden until the row is hovered (mirrors
+   .tab-close), so the list stays calm when the pointer is elsewhere. */
+.sidebar-delete {
+	background: none;
+	border: none;
+	color: var(--text-dim);
+	cursor: pointer;
+	font-size: 12px;
+	line-height: 1;
+	padding: 0 2px;
+	border-radius: 4px;
+	flex: 0 0 auto;
+	align-self: center;
+	opacity: 0;
+}
+
+.sidebar-item:hover .sidebar-delete,
+.sidebar-delete:focus-visible {
+	opacity: 1;
+}
+
+.sidebar-delete:hover {
+	color: var(--danger);
 }
 
 /* Row of the session in the active tab: tinted selection + accent bar. */

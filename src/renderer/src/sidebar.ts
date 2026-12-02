@@ -5,7 +5,8 @@
  * The search box runs the SDK's content search (titles + transcript text).
  * Header buttons: ⟳ reload (⌘/Ctrl+R via the menu) and ⟨/⟩ collapse
  * (⌘/Ctrl+B); the right edge drags to resize. Click resumes (or activates the
- * open tab); transcripts are not deletable from the UI.
+ * open tab); each row carries a hover-revealed ✕ that asks the host to delete
+ * the transcript (confirmed + live-tab-guarded in main.ts).
  */
 
 import type { SessionListItemDTO } from "../../shared/ipc-types.ts";
@@ -44,14 +45,19 @@ export class Sidebar {
 	private root: HTMLElement;
 	private searchInput: HTMLInputElement;
 	private resizer: HTMLElement;
+	private header: HTMLElement;
+	private rail: HTMLElement;
+	private content: HTMLElement;
 	private query = "";
 	private searchTimer: ReturnType<typeof setTimeout> | null = null;
 	private refreshTimer: ReturnType<typeof setTimeout> | null = null;
 	private onResume: (item: SessionListItemDTO) => void;
+	private onDelete: ((item: SessionListItemDTO) => void) | undefined;
 
-	constructor(root: HTMLElement, onResume: (item: SessionListItemDTO) => void) {
+	constructor(root: HTMLElement, onResume: (item: SessionListItemDTO) => void, onDelete?: (item: SessionListItemDTO) => void) {
 		this.root = root;
 		this.onResume = onResume;
+		this.onDelete = onDelete;
 		this.searchInput = el("input", "sidebar-search") as HTMLInputElement;
 		this.searchInput.type = "search";
 		this.searchInput.placeholder = "Search titles & content…";
@@ -61,6 +67,33 @@ export class Sidebar {
 			this.scheduleSearch();
 		});
 		this.resizer = this.createResizer();
+		// The chrome (header / search / resizer) is built once and only ever
+		// re-attached after a collapse/expand cycle — render() must NOT rebuild
+		// it, because detaching the focused search input kills its focus (the
+		// debounced search re-renders after every typing pause).
+		this.header = this.createHeader();
+		this.rail = this.createRail();
+		this.content = el("div", "sidebar-content");
+	}
+
+	private createHeader(): HTMLElement {
+		const header = el("div", "sidebar-header");
+		header.append(el("span", "sidebar-header-title", "History"));
+		const refreshBtn = el("button", "sidebar-refresh", "⟳");
+		refreshBtn.title = "Reload history (⌘R)";
+		refreshBtn.addEventListener("click", () => void this.refresh());
+		const collapseBtn = el("button", "sidebar-refresh", "«");
+		collapseBtn.title = "Hide history (⌘B)";
+		collapseBtn.addEventListener("click", () => this.toggle());
+		header.append(refreshBtn, collapseBtn);
+		return header;
+	}
+
+	private createRail(): HTMLElement {
+		const expand = el("button", "sidebar-expand", "»");
+		expand.title = "Show history (⌘B)";
+		expand.addEventListener("click", () => this.toggle());
+		return expand;
 	}
 
 	/** Drag handle on the panel's right edge; live-adjusts #app's grid column
@@ -180,37 +213,31 @@ export class Sidebar {
 	}
 
 	render(): void {
-		this.root.replaceChildren();
-
-		// Collapsed: a thin rail with just the expand affordance.
+		// Collapsed: a thin rail with just the expand affordance. Idempotent so
+		// session-event refreshes never churn the DOM (or the focus) while folded.
 		if (this.root.classList.contains("sidebar-collapsed")) {
-			const expand = el("button", "sidebar-expand", "»");
-			expand.title = "Show history (⌘B)";
-			expand.addEventListener("click", () => this.toggle());
-			this.root.append(expand);
+			if (this.root.firstElementChild !== this.rail) this.root.replaceChildren(this.rail);
 			return;
 		}
 
-		const header = el("div", "sidebar-header");
-		header.append(el("span", "sidebar-header-title", "History"));
-		const refreshBtn = el("button", "sidebar-refresh", "⟳");
-		refreshBtn.title = "Reload history (⌘R)";
-		refreshBtn.addEventListener("click", () => void this.refresh());
-		const collapseBtn = el("button", "sidebar-refresh", "«");
-		collapseBtn.title = "Hide history (⌘B)";
-		collapseBtn.addEventListener("click", () => this.toggle());
-		header.append(refreshBtn, collapseBtn);
+		// Re-attach the static chrome only when it is missing (first paint or
+		// coming back from the collapsed rail) — never while it is already live.
+		if (this.searchInput.parentElement !== this.root) {
+			this.root.replaceChildren(this.header, this.searchInput, this.resizer, this.content);
+		}
 
-		this.root.append(header, this.searchInput, this.resizer);
-
+		// Only the dynamic region below the chrome is rebuilt; the list's
+		// scroll position survives a refresh.
+		const previousList = this.content.firstElementChild;
+		const scrollTop = previousList?.classList.contains("sidebar-list") ? previousList.scrollTop : 0;
 		if (store.history.length === 0) {
-			this.root.append(el("div", "sidebar-empty", this.query.trim() ? "No matches" : "No sessions yet"));
+			this.content.replaceChildren(el("div", "sidebar-empty", this.query.trim() ? "No matches" : "No sessions yet"));
 			return;
 		}
-
 		const list = el("div", "sidebar-list");
 		for (const item of store.history) list.append(this.renderItem(item));
-		this.root.append(list);
+		this.content.replaceChildren(list);
+		list.scrollTop = scrollTop;
 	}
 
 	private renderItem(item: SessionListItemDTO): HTMLElement {
@@ -237,6 +264,16 @@ export class Sidebar {
 		meta.append(" · ", cwdSpan);
 		body.append(meta);
 		row.append(body);
+
+		// Delete affordance: hover-revealed ✕ (CSS), must never reach the row's
+		// resume click. The confirm + live-tab refusal live in the onDelete host.
+		const del = el("button", "sidebar-delete", "✕");
+		del.title = "Delete session";
+		del.addEventListener("click", (e) => {
+			e.stopPropagation();
+			this.onDelete?.(item);
+		});
+		row.append(del);
 
 		row.title = `${item.cwd}\n${new Date(item.modified).toLocaleString()}`;
 		row.addEventListener("click", () => this.onResume(item));
