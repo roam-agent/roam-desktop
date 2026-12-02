@@ -442,8 +442,14 @@ function renderToolResultItem(tab: TabState, message: ChatMessageDTO): HTMLEleme
 export class ChatView {
 	private containers = new Map<string, HTMLElement>();
 	private root: HTMLElement;
-	/** Node holding the live streaming content for fast delta updates. */
-	private streamNode: HTMLElement | null = null;
+	/**
+	 * Node holding each tab's live streaming content for fast delta updates.
+	 * One entry per tab, keyed by tab id on purpose: tabs stream concurrently,
+	 * so a single shared reference was nulled by whatever tab last re-rendered
+	 * its list (renderTab) and the tab it pointed at kept an orphaned tail —
+	 * with work blocks hidden that was a frozen "Running…" row per cycle.
+	 */
+	private streamNodes = new Map<string, HTMLElement>();
 	/**
 	 * Per-tab state of the one expandable thinking block. The stream re-renders on
 	 * every delta and refreshTools re-renders the whole list, so the block is
@@ -579,7 +585,8 @@ export class ChatView {
 		// as scrolled-up whenever a single event adds more than the threshold.
 		const stick = this.nearEnd(node.parentElement);
 		node.replaceChildren();
-		this.streamNode = null;
+		// replaceChildren already detached this tab's tail; forget the stale node.
+		this.streamNodes.delete(tab.tabId);
 		// The stream tail owns the latest-thinking slot when it is thinking;
 		// otherwise it belongs to the last finalized thinking block — but only
 		// while that block is still the newest exchange: once the next user message
@@ -755,21 +762,24 @@ export class ChatView {
 		// With work blocks hidden the tail still needs a home while the turn
 		// runs (the "Running…" indicator), even before any block arrives.
 		const indicatorOnly = !tab.showBlocks && tab.streaming;
-		if (this.streamNode?.parentElement === node && tab.streamBlocks.size === 0 && !indicatorOnly) {
-			this.streamNode.remove();
-			this.streamNode = null;
+		const current = this.streamNodes.get(tab.tabId);
+		if (current?.parentElement === node && tab.streamBlocks.size === 0 && !indicatorOnly) {
+			current.remove();
+			this.streamNodes.delete(tab.tabId);
 			this.updateJumpEnd();
 			return;
 		}
 		if (tab.streamBlocks.size === 0 && !indicatorOnly) return;
 
-		if (!this.streamNode || this.streamNode.parentElement !== node) {
-			if (this.streamNode) this.streamNode.remove();
-			this.streamNode = el("div", "msg msg-assistant msg-streaming");
-			node.append(this.streamNode);
+		let streamNode = current;
+		if (!streamNode || streamNode.parentElement !== node) {
+			if (streamNode) streamNode.remove();
+			streamNode = el("div", "msg msg-assistant msg-streaming");
+			node.append(streamNode);
+			this.streamNodes.set(tab.tabId, streamNode);
 		}
 		// The live tail is the row *after* the last finalized item.
-		this.streamNode.dataset.chatIndex = String(tab.items.length);
+		streamNode.dataset.chatIndex = String(tab.items.length);
 		const body = el("div", "msg-assistant-body");
 		const blocks = [...tab.streamBlocks.entries()].sort((a, b) => a[0] - b[0]).map(([, block]) => block);
 		// Hidden blocks still occupy indexes, so the visible set may be empty
@@ -789,7 +799,7 @@ export class ChatView {
 				this.toolFoldFor(tab, this.lastWriteEditToolCallId(tab))
 			);
 		}
-		this.streamNode.replaceChildren(body);
+		streamNode.replaceChildren(body);
 		this.scrollToEnd(tab, false, stick);
 		this.updateJumpEnd();
 	}
@@ -797,11 +807,11 @@ export class ChatView {
 	removeTab(tabId: string): void {
 		this.containers.get(tabId)?.remove();
 		this.containers.delete(tabId);
+		this.streamNodes.delete(tabId);
 		this.thinkingSlots.delete(tabId);
 		this.toolFoldOverrides.delete(tabId);
 		this.scrollMemory.delete(tabId);
 		if (this.shownTabId === tabId) this.shownTabId = undefined;
-		if (this.streamNode && !this.streamNode.isConnected) this.streamNode = null;
 		this.updateJumpEnd();
 	}
 

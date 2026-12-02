@@ -16,7 +16,7 @@ import { clampSidebarWidth, Sidebar } from "./sidebar.ts";
 import { store, type TabState } from "./store.ts";
 import { TabsBar } from "./tabs.ts";
 import { installTooltip } from "./tooltip.ts";
-import { installInlineCodeCopy } from "./markdown.ts";
+import { installInlineCodeCopy, installSelectionCopy } from "./markdown.ts";
 import { TodoStrip } from "./todo-strip.ts";
 
 const $ = <T extends HTMLElement>(selector: string): T => {
@@ -312,6 +312,7 @@ const tabActions: TabActions = {
 function init(): void {
 	installTooltip();
 	installInlineCodeCopy();
+	installSelectionCopy();
 	// Drag-resized history width (CSS clamps 180–520px live in the Sidebar) and
 	// the panels' remembered fold state, replayed as soon as the settings land
 	// (both panels ignore a replay once the user has toggled by hand).

@@ -18,6 +18,7 @@
     "test:paste": "node scripts/test-composer-paste.mjs",
     "test:bash": "node scripts/test-bash-mode.mjs",
     "test:scroll": "node scripts/test-tab-scroll.mjs",
+    "test:tail": "node scripts/test-stream-tail.mjs",
     "test:search": "node scripts/test-message-search.mjs",
     "test:attachments": "node scripts/test-composer-attachments.mjs",
     "test:windows": "node scripts/test-window-state.mjs",
