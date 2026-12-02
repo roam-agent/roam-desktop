@@ -1109,6 +1109,27 @@ body {
 	color: var(--accent);
 }
 
+/* Target file of an edit/write card (the args JSON it replaced is now the
+   diff view in the body): dim mono path that ellipsizes instead of pushing
+   the status label off the header. */
+.tool-path {
+	color: var(--text-dim);
+	font-family: var(--mono);
+	font-size: 11px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
+}
+
+/* The diff view inside a tool card body: the card border already frames it,
+   so drop the standalone frame's outer margin/border. */
+.tool-body .diff-view {
+	margin: 0 0 8px;
+	border: none;
+	max-height: 420px;
+}
+
 /* draw_diagram figure (renderDiagramEmbed): the diagram is embedded inline in
    the assistant response, not a card. Visual SVG (white page from the SDK
    renderer, so give it an opaque frame), ASCII fallback, small caption with

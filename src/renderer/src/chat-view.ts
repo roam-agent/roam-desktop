@@ -78,6 +78,13 @@ function renderToolRow(
 	const header = el("div", "tool-header");
 	header.append(el("span", "tool-icon", status === "running" ? "▸" : status === "error" ? "✗" : "✓"));
 	header.append(el("span", "tool-name", name));
+	// edit/write cards name their target file in the header (the args JSON
+	// that used to carry it is replaced by the diff view below).
+	if (name === "edit" || name === "write") {
+		const args = findToolCallArgs(tab, toolCallId);
+		const path = typeof args?.file_path === "string" ? args.file_path : typeof args?.path === "string" ? args.path : "";
+		if (path) header.append(el("span", "tool-path", path));
+	}
 	header.append(el("span", "tool-status", status === "running" ? "running…" : status));
 	row.append(header);
 	// The row folds by default; the header is the toggle. A chevron in the
@@ -96,9 +103,27 @@ function renderToolRow(
 	};
 
 	const body = el("div", "tool-body");
-	const args = tool?.argsPreview ?? "";
-	if (args) body.append(el("pre", "tool-pre tool-args", args));
-	if (tool?.resultPreview) body.append(el("pre", "tool-pre tool-result", tool.resultPreview));
+	// edit/write render git-diff style instead of the raw JSON args + result
+	// text. While the call runs (no diff yet, args still a preview string) or
+	// when it failed, the plain previews stay — the error text matters there.
+	let diffShown = false;
+	if (tool && tool.status !== "error") {
+		if (name === "edit" && tool.diff) {
+			body.append(renderDiffView(tool.diff));
+			diffShown = true;
+		} else if (name === "write") {
+			const args = findToolCallArgs(tab, toolCallId);
+			if (typeof args?.content === "string" && args.content.trim() !== "") {
+				body.append(renderAddedFile(args.content));
+				diffShown = true;
+			}
+		}
+	}
+	if (!diffShown) {
+		const args = tool?.argsPreview ?? "";
+		if (args) body.append(el("pre", "tool-pre tool-args", args));
+		if (tool?.resultPreview) body.append(el("pre", "tool-pre tool-result", tool.resultPreview));
+	}
 	if (body.childElementCount > 0) {
 		wireToggle();
 		row.append(body);
@@ -257,11 +282,19 @@ function lastThinkingIndex(blocks: ContentBlockDTO[]): number {
 }
 
 /**
- * The "Blocks" toggle hides ALL agent work — thinking blocks and every tool
- * card / tool result (bash, read, edit, write, task, memory, MCP…). Text,
- * user-visible rows (user messages, notices, composer-run bash) stay on
- * screen so the transcript still reads as a conversation.
+ * The "Blocks" toggle hides the agent's work — thinking blocks and tool
+ * cards / tool results (bash, read, task, memory, MCP…). Text, user-visible
+ * rows (user messages, notices, composer-run bash) stay on screen so the
+ * transcript still reads as a conversation — and edit/write calls stay too:
+ * the file changes are the most valuable signal in a folded transcript, so
+ * their diff cards never hide.
  */
+
+/** With blocks hidden, an edit/write toolCall (and its orphan result) still
+ *  renders — everything else about the agent's work folds away. */
+function isFileChangeBlock(block: ContentBlockDTO): boolean {
+	return block.type === "toolCall" && (block.name === "edit" || block.name === "write");
+}
 
 /** Row shown in place of hidden work blocks while a turn is streaming. */
 function renderRunningIndicator(): HTMLElement {
@@ -306,10 +339,11 @@ function renderAssistantBlocks(
 	toolFold?: ToolFold
 ): void {
 	for (const [i, block] of content.entries()) {
-		// The Blocks toggle strips thinking and every tool card from the
-		// transcript; text and everything else still renders.
+		// The Blocks toggle strips thinking and tool cards from the transcript,
+		// except edit/write cards (file changes stay visible).
 		if (!tab.showBlocks) {
-			if (block.type === "thinking" || block.type === "toolCall") continue;
+			if (block.type === "thinking") continue;
+			if (block.type === "toolCall" && !isFileChangeBlock(block)) continue;
 		}
 		switch (block.type) {
 			case "text": {
@@ -710,9 +744,10 @@ export class ChatView {
 				if (item.message.toolCallId && toolBlockFor(tab, item.message.toolCallId)) {
 					return el("div", "msg-toolresult-suppressed");
 				}
-				// Hidden work blocks: every tool result row goes away with the
-				// tool cards (read/edit/write contents, task updates, MCP output…).
-				if (!tab.showBlocks) {
+				// Hidden work blocks: tool result rows go away with the tool cards
+				// (read contents, task updates, MCP output…) — except edit/write
+				// results, which render their diff even in the folded transcript.
+				if (!tab.showBlocks && item.message.toolName !== "edit" && item.message.toolName !== "write") {
 					return el("div", "msg-toolresult-suppressed");
 				}
 				return renderToolResultItem(tab, item.message);
@@ -784,9 +819,10 @@ export class ChatView {
 		const blocks = [...tab.streamBlocks.entries()].sort((a, b) => a[0] - b[0]).map(([, block]) => block);
 		// Hidden blocks still occupy indexes, so the visible set may be empty
 		// even mid-thought — that empty tail is exactly the spinner moment.
+		// edit/write cards count as visible: they render even with blocks hidden.
 		const visibleCount = tab.showBlocks
 			? blocks.length
-			: blocks.filter((b) => b.type !== "thinking" && b.type !== "toolCall").length;
+			: blocks.filter((b) => (b.type !== "thinking" && b.type !== "toolCall") || isFileChangeBlock(b)).length;
 		if (visibleCount === 0) {
 			body.append(renderRunningIndicator());
 		} else {

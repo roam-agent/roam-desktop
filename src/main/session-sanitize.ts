@@ -89,6 +89,20 @@ function imageCardFromDetails(details: unknown): ImageCardDTO | undefined {
 	return card;
 }
 
+/**
+ * Lift a tool result's unified diff (edit's `details.diff`) into a DTO field.
+ * Shared by the toolResult message DTO and the `tool_execution_end` event —
+ * the carded tool row renders git-diff style from the ToolBlock, so the diff
+ * must reach the renderer on the event too, not only on the transcript
+ * message. Capped so a giant edit can't bloat IPC.
+ */
+function toolDiffFromDetails(details: unknown): string | undefined {
+	if (!details || typeof details !== "object") return undefined;
+	const diff = (details as { diff?: unknown }).diff;
+	if (typeof diff !== "string" || !diff) return undefined;
+	return diff.length > TOOL_DIFF_LIMIT ? `${diff.slice(0, TOOL_DIFF_LIMIT)}\n… [diff truncated]` : diff;
+}
+
 function truncate(text: string, limit: number): string {
 	if (text.length <= limit) return text;
 	return `${text.slice(0, limit)}… [truncated ${text.length - limit} chars]`;
@@ -189,9 +203,8 @@ export function messageToDTO(message: AnyAgentMessage): ChatMessageDTO {
 	// since snapshots go through this same function).
 	if (dto.role === "toolResult") {
 		const details = m.details as Record<string, unknown> | undefined;
-		if (typeof details?.diff === "string") {
-			dto.diff = details.diff.length > TOOL_DIFF_LIMIT ? `${details.diff.slice(0, TOOL_DIFF_LIMIT)}\n… [diff truncated]` : details.diff;
-		}
+		const diff = toolDiffFromDetails(details);
+		if (diff) dto.diff = diff;
 		const diagram = diagramCardFromDetails(details);
 		if (diagram) dto.diagram = diagram;
 		const image = imageCardFromDetails(details);
@@ -311,6 +324,7 @@ export function sanitizeEvent(event: Record<string, unknown>): SanitizedEvent | 
 				isError: event.isError === true,
 				diagram: diagramCardFromDetails(details),
 				image: imageCardFromDetails(details),
+				diff: toolDiffFromDetails(details),
 			};
 		}
 

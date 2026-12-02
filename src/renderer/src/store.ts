@@ -35,6 +35,10 @@ export interface ToolBlock {
 	/** preview_image result figure (from tool_execution_end.image): the row
 	 *  renders the inline image instead of the JSON/ASCII previews. */
 	image?: ImageCardDTO;
+	/** edit result unified diff (from tool_execution_end.diff, upgraded by the
+	 *  toolResult message): the card renders git-diff style instead of the raw
+	 *  JSON args + result text. */
+	diff?: string;
 }
 
 /**
@@ -219,6 +223,7 @@ function rebuildToolBlocks(tab: TabState): void {
 			...(text.trim() ? { resultPreview: capToolResultCard(text) } : {}),
 			...(message.diagram ? { diagram: message.diagram } : {}),
 			...(message.image ? { image: message.image } : {}),
+			...(message.diff ? { diff: message.diff } : {}),
 		});
 	}
 }
@@ -592,6 +597,7 @@ class Store {
 						if (text.trim()) tool.resultPreview = capToolResultCard(text);
 						if (event.message.diagram) tool.diagram = event.message.diagram;
 						if (event.message.image) tool.image = event.message.image;
+						if (event.message.diff) tool.diff = event.message.diff;
 					}
 				}
 				this.finalizeStream(tab);
@@ -628,6 +634,7 @@ class Store {
 					tool.resultPreview = event.resultPreview;
 					if (event.diagram) tool.diagram = event.diagram;
 					if (event.image) tool.image = event.image;
+					if (event.diff) tool.diff = event.diff;
 					this.emit({ type: "chat", tabId });
 				}
 				break;

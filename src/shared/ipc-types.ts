@@ -348,7 +348,7 @@ export type SanitizedEvent =
 	| { type: "message_end"; message: ChatMessageDTO }
 	| { type: "tool_execution_start"; toolCallId: string; toolName: string; argsPreview: string }
 	| { type: "tool_execution_update"; toolCallId: string; partialResultPreview: string }
-	| { type: "tool_execution_end"; toolCallId: string; resultPreview: string; isError: boolean; diagram?: DiagramCardDTO; image?: ImageCardDTO }
+	| { type: "tool_execution_end"; toolCallId: string; resultPreview: string; isError: boolean; diagram?: DiagramCardDTO; image?: ImageCardDTO; diff?: string }
 	| { type: "agent_start" }
 	| { type: "agent_end"; willRetry: boolean }
 	| { type: "agent_settled" }
