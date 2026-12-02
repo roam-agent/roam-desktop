@@ -5,6 +5,9 @@
 	--bg-tabbar: #17191d;
 	--bg-input: #23262b;
 	--bg-hover: #2a2d33;
+	/* Inline code / fenced block fill: must sit LIGHTER than --bg in dark
+	   mode so snippets read as raised chips, not holes in the page. */
+	--bg-code: #2b2f36;
 	--border: #2e3238;
 	--text: #d7dae0;
 	--text-dim: #8a8f98;
@@ -778,7 +781,7 @@ body {
 }
 
 .md pre {
-	background: var(--bg-sidebar);
+	background: var(--bg-code);
 	border: 1px solid var(--border);
 	border-radius: 6px;
 	padding: 10px 12px;
@@ -787,7 +790,7 @@ body {
 }
 
 .md code {
-	background: var(--bg-sidebar);
+	background: var(--bg-code);
 	border-radius: 4px;
 	padding: 1px 5px;
 	font-size: 13px;
@@ -2948,6 +2951,7 @@ iframe.diagram-embed-html {
 		--bg-tabbar: #eaeef2;
 		--bg-input: #f6f8fa;
 		--bg-hover: #e4e8ee;
+		--bg-code: #eff1f5;
 		--border: #d3d9e0;
 		--text: #1f2328;
 		--text-dim: #656d76;
