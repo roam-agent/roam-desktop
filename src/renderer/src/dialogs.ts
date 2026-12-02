@@ -25,6 +25,173 @@ interface BridgeDialogEntry {
 	overlay: HTMLElement;
 }
 
+/**
+ * cleanup hooks bound to an overlay's lifetime (keyboard listeners), plus an
+ * "activate" hook run when the overlay becomes visible (focus the option list /
+ * input) — a dialog raised in a background tab only becomes focusable once its
+ * tab is shown.
+ */
+const overlayCleanups = new WeakMap<HTMLElement, (() => void)[]>();
+const overlayActivators = new WeakMap<HTMLElement, () => void>();
+
+function onOverlayClose(overlay: HTMLElement, fn: () => void): void {
+	const hooks = overlayCleanups.get(overlay) ?? [];
+	hooks.push(fn);
+	overlayCleanups.set(overlay, hooks);
+}
+
+function closeOverlay(overlay: HTMLElement): void {
+	for (const fn of overlayCleanups.get(overlay) ?? []) fn();
+	overlayCleanups.delete(overlay);
+	overlayActivators.delete(overlay);
+	overlay.remove();
+}
+
+function activateOverlay(overlay: HTMLElement): void {
+	overlayActivators.get(overlay)?.();
+}
+
+/** ask_user's convention for the preferred option: a label ending in "(Recommended)". */
+const RECOMMENDED_RE = /\(\s*recommended\s*\)/i;
+
+function isRecommended(label: string): boolean {
+	return RECOMMENDED_RE.test(label);
+}
+
+/** Recommended options lead the list; the rest keep their relative order ("Other" stays last). */
+function recommendedFirst<T extends { label: string }>(items: T[]): T[] {
+	const recommended = items.filter((item) => isRecommended(item.label));
+	if (!recommended.length) return items;
+	return [...recommended, ...items.filter((item) => !isRecommended(item.label))];
+}
+
+/** Pointer targets a dialog drag must never start on (controls, and text the user may select). */
+const DRAG_IGNORE = "button, input, textarea, select, a, [contenteditable='true'], .dialog-plan-body";
+/** How much of the box must stay on screen, so a drag can never lose it. */
+const DRAG_VISIBLE = 48;
+
+/**
+ * Drag the box by any non-interactive part of it (title, padding, message).
+ * Offsets live in a CSS transform so the flex centering is untouched; the drag
+ * is clamped to leave DRAG_VISIBLE px of the box on screen. Document-level
+ * move/up (not pointer capture) so a synthetic or captured-less pointer works
+ * and a fast drag that leaves the box keeps tracking.
+ */
+function installDialogDrag(box: HTMLElement, overlay: HTMLElement): void {
+	const offset = { x: 0, y: 0 };
+	let drag: { pointerId: number; startX: number; startY: number; baseX: number; baseY: number; minX: number; maxX: number; minY: number; maxY: number } | null = null;
+	const clamp = (value: number, min: number, max: number) => (min > max ? value : Math.min(max, Math.max(min, value)));
+	const apply = () => {
+		box.style.transform = offset.x || offset.y ? `translate(${offset.x}px, ${offset.y}px)` : "";
+	};
+	const stop = () => {
+		if (!drag) return;
+		drag = null;
+		box.classList.remove("dialog-dragging");
+		document.removeEventListener("pointermove", onMove);
+		document.removeEventListener("pointerup", onUp);
+		document.removeEventListener("pointercancel", onUp);
+	};
+	const onMove = (event: PointerEvent) => {
+		if (!drag || event.pointerId !== drag.pointerId) return;
+		offset.x = clamp(drag.baseX + event.clientX - drag.startX, drag.minX, drag.maxX);
+		offset.y = clamp(drag.baseY + event.clientY - drag.startY, drag.minY, drag.maxY);
+		apply();
+	};
+	const onUp = (event: PointerEvent) => {
+		if (!drag || event.pointerId !== drag.pointerId) return;
+		stop();
+	};
+	box.addEventListener("pointerdown", (event) => {
+		if (event.button !== 0 || drag) return;
+		if ((event.target as HTMLElement | null)?.closest(DRAG_IGNORE)) return;
+		const rect = box.getBoundingClientRect();
+		drag = {
+			pointerId: event.pointerId,
+			startX: event.clientX,
+			startY: event.clientY,
+			baseX: offset.x,
+			baseY: offset.y,
+			minX: offset.x - (rect.left - DRAG_VISIBLE),
+			maxX: offset.x + (window.innerWidth - DRAG_VISIBLE - rect.right),
+			minY: offset.y - (rect.top - DRAG_VISIBLE),
+			maxY: offset.y + (window.innerHeight - DRAG_VISIBLE - rect.bottom),
+		};
+		box.classList.add("dialog-dragging");
+		document.addEventListener("pointermove", onMove);
+		document.addEventListener("pointerup", onUp);
+		document.addEventListener("pointercancel", onUp);
+		event.preventDefault();
+	});
+	onOverlayClose(overlay, stop);
+}
+
+interface DialogOption {
+	label: string;
+	disabled?: boolean;
+	choose: () => void;
+}
+
+/**
+ * Keyboard-navigable option list: recommended options first, the first enabled
+ * row preselected (the recommended one, given that ordering), ↑/↓ walking the
+ * highlight (wrapping, skipping disabled rows) and Enter choosing it. The
+ * keydown listener is document-level and capture-phase so it still answers
+ * after a click blurs the rows to <body>, but it is guarded to the *visible*
+ * overlay — a dialog parked in a background tab must not respond to keys.
+ */
+function renderOptionList(box: HTMLElement, overlay: HTMLElement, options: DialogOption[]): void {
+	const rows: HTMLButtonElement[] = [];
+	// Preselected row: the recommended option, which recommendedFirst() puts first.
+	let active = 0;
+	for (const option of recommendedFirst(options)) {
+		const btn = el("button", "dialog-option", option.label) as HTMLButtonElement;
+		if (option.disabled) btn.disabled = true;
+		if (isRecommended(option.label)) btn.classList.add("dialog-option-recommended");
+		btn.addEventListener("click", option.choose);
+		btn.addEventListener("mouseenter", () => {
+			select(rows.indexOf(btn));
+		});
+		rows.push(btn);
+		box.append(btn);
+	}
+	active = Math.max(0, rows.findIndex((row) => !row.disabled));
+	function select(index: number): void {
+		if (index < 0 || index >= rows.length || rows[index]?.disabled) return;
+		active = index;
+		rows.forEach((row, i) => row.classList.toggle("dialog-option-active", i === index));
+	}
+	const move = (delta: number) => {
+		if (!rows.length) return;
+		for (let step = 1; step <= rows.length; step++) {
+			const next = (active + delta * step + rows.length) % rows.length;
+			if (!rows[next]?.disabled) {
+				select(next);
+				return;
+			}
+		}
+	};
+	const onKeyDown = (event: KeyboardEvent) => {
+		if (event.defaultPrevented) return;
+		if (!overlay.isConnected || overlay.style.display === "none") return;
+		const target = event.target as HTMLElement | null;
+		if (target?.closest("input, textarea, [contenteditable='true']")) return;
+		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+			event.preventDefault();
+			move(event.key === "ArrowDown" ? 1 : -1);
+		} else if (event.key === "Enter") {
+			// Cancel/other buttons own their Enter; only the list takes it.
+			if (target?.closest("button:not(.dialog-option), a")) return;
+			event.preventDefault();
+			rows[active]?.click();
+		}
+	};
+	select(active);
+	document.addEventListener("keydown", onKeyDown, true);
+	onOverlayClose(overlay, () => document.removeEventListener("keydown", onKeyDown, true));
+	overlayActivators.set(overlay, () => rows[active]?.focus());
+}
+
 export class Dialogs {
 	private root: HTMLElement;
 	private getActiveTabId: () => string;
@@ -63,13 +230,12 @@ export class Dialogs {
 
 	/** Option list; resolves the chosen id, or undefined on cancel. */
 	selectLocal(title: string, items: { id: string; label: string; disabled?: boolean }[]): Promise<string | undefined> {
-		return this.showLocal<string>((box, finish) => {
-			for (const item of items) {
-				const btn = el("button", "dialog-option", item.label);
-				if (item.disabled) (btn as HTMLButtonElement).disabled = true;
-				btn.addEventListener("click", () => finish(item.id));
-				box.append(btn);
-			}
+		return this.showLocal<string>((box, finish, _accept, overlay) => {
+			renderOptionList(
+				box,
+				overlay,
+				items.map((item) => ({ label: item.label, disabled: item.disabled, choose: () => finish(item.id) }))
+			);
 			const cancel = el("button", "dialog-btn", "Cancel");
 			cancel.addEventListener("click", () => finish(undefined));
 			box.append(cancel);
@@ -90,27 +256,35 @@ export class Dialogs {
 		}, title).then((value) => value === true);
 	}
 
-	private showLocal<T>(render: (box: HTMLElement, finish: (value: T | undefined) => void, accept: (fn: () => void) => void) => void, title: string): Promise<T | undefined> {
+	private showLocal<T>(
+		render: (box: HTMLElement, finish: (value: T | undefined) => void, accept: (fn: () => void) => void, overlay: HTMLElement) => void,
+		title: string
+	): Promise<T | undefined> {
 		return new Promise((resolve) => {
 			// Two locals shouldn't stack; bridge dialogs live in their own overlays.
 			this.cancelLocal?.();
 			let settled = false;
-			let overlay: HTMLElement;
+			const overlay = el("div", "dialog-overlay");
 			const finish = (value: T | undefined) => {
 				if (settled) return;
 				settled = true;
 				this.cancelLocal = null;
-				overlay.remove();
+				closeOverlay(overlay);
 				resolve(value);
 			};
 			this.cancelLocal = () => finish(undefined);
-			overlay = el("div", "dialog-overlay");
 			const box = el("div", "dialog-box");
 			box.append(el("div", "dialog-title", title));
+			installDialogDrag(box, overlay);
 			let onAccept: (() => void) | null = null;
-			render(box, finish, (fn) => {
-				onAccept = fn;
-			});
+			render(
+				box,
+				finish,
+				(fn) => {
+					onAccept = fn;
+				},
+				overlay
+			);
 			box.addEventListener("keydown", (e) => {
 				if (e.key === "Enter" && onAccept) {
 					e.preventDefault();
@@ -122,6 +296,7 @@ export class Dialogs {
 			});
 			overlay.append(box);
 			this.root.append(overlay);
+			activateOverlay(overlay);
 		});
 	}
 
@@ -130,14 +305,18 @@ export class Dialogs {
 		for (const [id, entry] of this.bridge) {
 			entry.overlay.style.display = id === tabId ? "" : "none";
 		}
-		if (this.bridge.has(tabId)) this.cancelLocal?.();
+		const shown = this.bridge.get(tabId);
+		if (shown) {
+			this.cancelLocal?.();
+			activateOverlay(shown.overlay);
+		}
 	}
 
 	/** Drop a closed tab's overlay; the main process already settled its promise. */
 	removeTab(tabId: string): void {
 		const entry = this.bridge.get(tabId);
 		if (!entry) return;
-		entry.overlay.remove();
+		closeOverlay(entry.overlay);
 		this.bridge.delete(tabId);
 	}
 
@@ -151,7 +330,7 @@ export class Dialogs {
 		// Dialogs from OTHER tabs are untouched — they wait for their tab to be shown.
 		const existing = this.bridge.get(request.tabId);
 		if (existing) {
-			existing.overlay.remove();
+			closeOverlay(existing.overlay);
 			this.bridge.delete(request.tabId);
 			window.pi.respondDialog(existing.requestId, undefined);
 		}
@@ -165,9 +344,10 @@ export class Dialogs {
 		if (!isActive) overlay.style.display = "none";
 		const box = el("div", "dialog-box");
 		box.append(el("div", "dialog-title", request.title));
+		installDialogDrag(box, overlay);
 
 		const finish = (value: unknown) => {
-			overlay.remove();
+			closeOverlay(overlay);
 			if (this.bridge.get(request.tabId)?.requestId === request.requestId) {
 				this.bridge.delete(request.tabId);
 			}
@@ -176,11 +356,11 @@ export class Dialogs {
 
 		switch (request.kind) {
 			case "select": {
-				for (const option of request.options ?? []) {
-					const btn = el("button", "dialog-option", option);
-					btn.addEventListener("click", () => finish(option));
-					box.append(btn);
-				}
+				renderOptionList(
+					box,
+					overlay,
+					(request.options ?? []).map((option) => ({ label: option, choose: () => finish(option) }))
+				);
 				break;
 			}
 			case "confirm": {
@@ -243,6 +423,7 @@ export class Dialogs {
 					}
 				});
 				setTimeout(() => input.focus(), 0);
+				overlayActivators.set(overlay, () => input.focus());
 				break;
 			}
 		}
@@ -253,6 +434,7 @@ export class Dialogs {
 		overlay.append(box);
 		this.root.append(overlay);
 		this.bridge.set(request.tabId, { requestId: request.requestId, overlay });
+		if (isActive) activateOverlay(overlay);
 	}
 
 	notify(message: string, type?: string, durationMs = 4000): void {

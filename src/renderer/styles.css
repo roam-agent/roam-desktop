@@ -1771,6 +1771,12 @@ iframe.diagram-embed-html {
 	overflow-y: auto;
 }
 
+/* Dragged by any non-interactive part of the box (see dialogs.ts:installDialogDrag). */
+.dialog-box.dialog-dragging {
+	cursor: grabbing;
+	user-select: none;
+}
+
 /* Wider variant for content-heavy dialogs (plan review). */
 .dialog-box-wide {
 	width: min(720px, 92vw);
@@ -2485,6 +2491,11 @@ iframe.diagram-embed-html {
 .dialog-title {
 	font-weight: 600;
 	margin-bottom: 12px;
+	cursor: grab;
+}
+
+.dialog-dragging .dialog-title {
+	cursor: grabbing;
 }
 
 .dialog-message {
@@ -2509,6 +2520,18 @@ iframe.diagram-embed-html {
 
 .dialog-option:hover {
 	border-color: var(--accent);
+}
+
+/* Keyboard highlight: preselected (recommended) option and ↑/↓ cursor. */
+.dialog-option.dialog-option-active,
+.dialog-option.dialog-option-active:hover {
+	border-color: var(--accent);
+	background: color-mix(in srgb, var(--accent) 16%, var(--bg-input));
+	outline: none;
+}
+
+.dialog-option.dialog-option-recommended {
+	font-weight: 600;
 }
 
 .dialog-option:disabled {
