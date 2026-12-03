@@ -26,11 +26,11 @@ function toolBlockFor(tab: TabState, toolCallId: string): ToolBlock | undefined 
 }
 
 /**
- * Fold policy for agent tool rows. write/edit rows follow the thinking-block
- * rule (the newest of the current turn unfolds while it streams, everything
- * folds when the turn settles); bash and read rows fold by default. Manual
- * toggles persist per toolCallId (ChatView keeps the override map) so
- * re-renders don't undo a user choice.
+ * Fold policy for agent tool rows. Tools in AUTO_OPEN_TOOLS follow the
+ * thinking-block rule (the newest of the current turn unfolds while it
+ * streams, everything folds when the turn settles); every other tool row
+ * folds by default. Manual toggles persist per toolCallId (ChatView keeps
+ * the override map) so re-renders don't undo a user choice.
  */
 interface ToolFold {
 	isOpen: (toolCallId: string, name: string) => boolean;
@@ -322,6 +322,16 @@ const HIDDEN_BLOCKS: ReadonlyArray<{ type: string; exceptToolNames?: readonly st
 /** Tool names whose rows survive the Blocks toggle — derived from HIDDEN_BLOCKS. */
 const FOLD_EXEMPT_TOOLS: readonly string[] = HIDDEN_BLOCKS.flatMap((rule) => rule.exceptToolNames ?? []);
 
+/**
+ * Tool-row auto-fold policy: every agent tool row renders folded unless its
+ * tool is listed here — listed tools follow the thinking-block rule instead:
+ * the newest call of the current turn (the live stream tail counts) opens
+ * while the turn streams and folds when it settles, so bash/read/MCP rows
+ * never pop open on their own. Manual toggles always win
+ * (`toolFoldOverrides`), and a settled turn's rows never reopen.
+ */
+const AUTO_OPEN_TOOLS: readonly string[] = ["edit", "write"];
+
 /** Whether the Blocks toggle folds this block away (HIDDEN_BLOCKS + exemptions). */
 function blockHiddenWhenFolded(tab: TabState, block: ContentBlockDTO): boolean {
 	const rule = HIDDEN_BLOCKS.find((r) => r.type === block.type);
@@ -564,19 +574,19 @@ export class ChatView {
 	 *  toolCallId — survives the full re-renders that chat events trigger. */
 	private toolFoldOverrides = new Map<string, Map<string, boolean>>();
 
-	/** Fold policy handed to assistant renders. Bash/read rows stay folded
-	 *  always (running or not, streaming or settled) — only a manual toggle
-	 *  opens them. write/edit rows follow the thinking block: the newest of
-	 *  the current turn unfolds while it streams (including while the call
-	 *  runs) and folds when the turn settles. */
-	private toolFoldFor(tab: TabState, lastWriteEditToolCallId: string | null): ToolFold {
+	/** Fold policy handed to assistant renders. Only AUTO_OPEN_TOOLS rows
+	 *  auto-open: the newest of the current turn unfolds while it streams
+	 *  (including while the call runs) and folds when the turn settles.
+	 *  Every other tool row stays folded always (running or not, streaming
+	 *  or settled) — only a manual toggle opens it. */
+	private toolFoldFor(tab: TabState, lastAutoOpenToolCallId: string | null): ToolFold {
 		return {
 			isOpen: (toolCallId, name) => {
 				const override = this.toolFoldOverrides.get(tab.tabId)?.get(toolCallId);
 				if (override !== undefined) return override;
 				if (!tab.streaming) return false;
-				if (name !== "write" && name !== "edit") return false;
-				return toolCallId === lastWriteEditToolCallId;
+				if (!AUTO_OPEN_TOOLS.includes(name)) return false;
+				return toolCallId === lastAutoOpenToolCallId;
 			},
 			onToggle: (toolCallId, open) => {
 				let overrides = this.toolFoldOverrides.get(tab.tabId);
@@ -744,7 +754,7 @@ export class ChatView {
 			if (!openOn) this.releaseSlot(tab.tabId);
 		}
 		// Prune manual tool-fold overrides whose tool calls left the transcript.
-		const lastWriteEditId = this.lastWriteEditToolCallId(tab);
+		const lastAutoOpenId = this.lastAutoOpenToolCallId(tab);
 		const toolOverrides = this.toolFoldOverrides.get(tab.tabId);
 		if (toolOverrides && toolOverrides.size > 0) {
 			const live = new Set<string>();
@@ -766,7 +776,7 @@ export class ChatView {
 				tab,
 				item,
 				i,
-				lastWriteEditId,
+				lastAutoOpenId,
 				openOn && openOn.item === i ? openOn.thinking : undefined
 			);
 			// Addressable row index for the in-session message search
@@ -829,14 +839,14 @@ export class ChatView {
 		tab: TabState,
 		item: TabState["items"][number],
 		index: number,
-		lastWriteEditToolCallId: string | null,
+		lastAutoOpenToolCallId: string | null,
 		thinking?: LatestThinking
 	): HTMLElement {
 		switch (item.kind) {
 			case "user":
 				return renderUserItem(item);
 			case "assistant":
-				return renderAssistantItem(tab, item.message, thinking, this.toolFoldFor(tab, lastWriteEditToolCallId));
+				return renderAssistantItem(tab, item.message, thinking, this.toolFoldFor(tab, lastAutoOpenToolCallId));
 			case "toolResult":
 				// Carded tools already show their result inside the expandable tool
 				// row — store.ts seeds that card from the transcript (rebuildToolBlocks)
@@ -867,14 +877,15 @@ export class ChatView {
 	}
 
 	/** Refresh tool rows only (status/result updates). */
-	/** The newest write/edit toolCall of the current turn (after the last user
-	 *  message) — the live stream tail counts too. Only this row auto-opens
-	 *  while the turn streams (mirroring the thinking slot); scanning stops at
-	 *  the last user item so a settled turn's write/edit rows never reopen. */
-	private lastWriteEditToolCallId(tab: TabState): string | null {
+	/** The newest AUTO_OPEN_TOOLS toolCall of the current turn (after the
+	 *  last user message) — the live stream tail counts too. Only this row
+	 *  auto-opens while the turn streams (mirroring the thinking slot);
+	 *  scanning stops at the last user item so a settled turn's rows never
+	 *  reopen. */
+	private lastAutoOpenToolCallId(tab: TabState): string | null {
 		const tail = [...tab.streamBlocks.entries()].sort((a, b) => b[0] - a[0]);
 		for (const [, block] of tail) {
-			if (block.type === "toolCall" && (block.name === "write" || block.name === "edit")) return block.id;
+			if (block.type === "toolCall" && AUTO_OPEN_TOOLS.includes(block.name)) return block.id;
 		}
 		for (let i = tab.items.length - 1; i >= 0; i--) {
 			const item = tab.items[i];
@@ -883,7 +894,7 @@ export class ChatView {
 			const blocks = assistantContent(item.message);
 			for (let j = blocks.length - 1; j >= 0; j--) {
 				const b = blocks[j];
-				if (b?.type === "toolCall" && (b.name === "write" || b.name === "edit")) return b.id;
+				if (b?.type === "toolCall" && AUTO_OPEN_TOOLS.includes(b.name)) return b.id;
 			}
 		}
 		return null;
@@ -939,7 +950,7 @@ export class ChatView {
 				blocks,
 				body,
 				thinkingIndex >= 0 ? this.resolveThinking(tab.tabId, blocks, thinkingIndex, tab.streaming) : undefined,
-				this.toolFoldFor(tab, this.lastWriteEditToolCallId(tab))
+				this.toolFoldFor(tab, this.lastAutoOpenToolCallId(tab))
 			);
 		}
 		streamNode.replaceChildren(body);
