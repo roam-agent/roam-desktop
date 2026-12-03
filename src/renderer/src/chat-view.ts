@@ -539,6 +539,22 @@ export class ChatView {
 	 */
 	private scrollMemory = new Map<string, { top: number; stick: boolean }>();
 	/**
+	 * Whether the pane is pinned to the shown tab's bottom, and the exact
+	 * scrollTop that pin established. Renders pin against the scrollHeight they
+	 * can measure synchronously, but some height arrives later — attachment
+	 * thumbnails get their src from an async IPC, diagram iframes fit
+	 * themselves on load, sidebar/window resizes reflow every row — and with
+	 * overflow-anchor off nothing compensates, so the tab used to drift off
+	 * its end mid-conversation (the jump bubble appearing over a chat nobody
+	 * scrolled). A ResizeObserver on each container re-sticks while the pin
+	 * holds; `pinnedTop` is the discriminator — pure growth leaves scrollTop
+	 * exactly at the pinned offset, while any user scroll moves it, even
+	 * before the scroll event lands.
+	 */
+	private pinnedToEnd = true;
+	private pinnedTop = 0;
+	private resizeObserver: ResizeObserver;
+	/**
 	 * Pinned "jump to end" bubble, floated over the bottom-right corner of the
 	 * scroll pane (first child of #chat, sticky-bottom) while the active tab is
 	 * scrolled up. Clicking it parks the tab at its transcript end.
@@ -580,9 +596,30 @@ export class ChatView {
 			this.updateJumpEnd();
 		});
 		root.append(this.jumpEndBtn);
-		// Manual wheel/scrollbar moves change the distance-to-end without any
-		// render running, so visibility also follows the pane's own scroll.
-		root.addEventListener("scroll", () => this.updateJumpEnd(), { passive: true });
+		// Re-stick a bottom-pinned pane when content grows after the render
+		// that pinned it (see pinnedToEnd). Containers are observed as they
+		// are created; hidden containers have no box and never fire.
+		this.resizeObserver = new ResizeObserver(() => this.restickPinned());
+		// The scroll listener only ever RE-ARMS the pin (user landed at the
+		// end); it must never clear it. Scroll events dispatch a beat late and
+		// read the geometry of that later beat, so a stale event from the
+		// render's own scrollTop assignment can observe post-growth geometry
+		// (image/iframe height that arrived in the same beat) and would
+		// mistake it for a user scroll-up. Un-pinning is instead decided by
+		// restickPinned (scrollTop moved off pinnedTop = user) and by
+		// scrollToEnd's decline branch (renders measure geometry synchronously
+		// at mutation time).
+		root.addEventListener(
+			"scroll",
+			() => {
+				if (this.nearEnd(root)) {
+					this.pinnedToEnd = true;
+					this.pinnedTop = root.scrollHeight - root.clientHeight;
+				}
+				this.updateJumpEnd();
+			},
+			{ passive: true }
+		);
 		this.updateJumpEnd();
 	}
 
@@ -599,6 +636,7 @@ export class ChatView {
 			node = el("div", "chat-container");
 			node.dataset.tabId = tab.tabId;
 			this.containers.set(tab.tabId, node);
+			this.resizeObserver.observe(node);
 			this.root.append(node);
 			// Keep the sticky jump-to-end bubble the last child of the pane.
 			this.root.append(this.jumpEndBtn);
@@ -841,7 +879,11 @@ export class ChatView {
 	}
 
 	removeTab(tabId: string): void {
-		this.containers.get(tabId)?.remove();
+		const node = this.containers.get(tabId);
+		if (node) {
+			this.resizeObserver.unobserve(node);
+			node.remove();
+		}
 		this.containers.delete(tabId);
 		this.streamNodes.delete(tabId);
 		this.thinkingSlots.delete(tabId);
@@ -877,6 +919,7 @@ export class ChatView {
 		if (saved && !saved.stick) {
 			// The user was reading mid-transcript: put them back there (the
 			// bubble may need to appear for the restored mid-history position).
+			this.pinnedToEnd = false;
 			pane.scrollTop = saved.top;
 		} else {
 			// First visit or bottom-pinned: end of this tab's own history, never
@@ -901,7 +944,45 @@ export class ChatView {
 		const pane = node.parentElement;
 		if (!pane) return;
 		const nearBottom = wasNearBottom ?? this.nearEnd(pane);
-		if (force || nearBottom) pane.scrollTop = pane.scrollHeight;
+		if (force || nearBottom) {
+			pane.scrollTop = pane.scrollHeight;
+			this.pinnedToEnd = true;
+			this.pinnedTop = pane.scrollHeight - pane.clientHeight;
+		} else {
+			this.pinnedToEnd = false;
+		}
+		this.updateJumpEnd();
+	}
+
+	/**
+	 * Re-stick after asynchronous content growth. A render pins against the
+	 * scrollHeight it can measure synchronously; when height arrives later
+	 * (thumbnail IPC resolves, diagram iframe fits, reflow), a pinned pane
+	 * must follow — but only if scrollTop still sits exactly at the pinned
+	 * offset: any user scroll moves it, so a reader who scrolled up is never
+	 * yanked back down.
+	 */
+	private restickPinned(): void {
+		if (!this.pinnedToEnd) return;
+		if (!this.shownTabId || store.activeTabId !== this.shownTabId) return;
+		const pane = this.root;
+		const max = pane.scrollHeight - pane.clientHeight;
+		if (max - pane.scrollTop < 2) {
+			// Still at the end (content may have shrunk and clamped scrollTop):
+			// refresh the pin so a later growth is recognized as pure growth.
+			this.pinnedTop = max;
+			return;
+		}
+		// ~1px tolerance: subpixel layout clamps scrollTop to a fractional
+		// offset that can sit just below the integer scrollHeight-clientHeight
+		// we recorded. Real scroll gestures move far more than that.
+		if (Math.abs(pane.scrollTop - this.pinnedTop) > 1.5) {
+			// scrollTop moved since the pin: that was the user, not growth.
+			this.pinnedToEnd = false;
+			return;
+		}
+		pane.scrollTop = pane.scrollHeight;
+		this.pinnedTop = pane.scrollHeight - pane.clientHeight;
 		this.updateJumpEnd();
 	}
 }
