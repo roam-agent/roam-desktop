@@ -43,7 +43,9 @@ export function clampSidebarWidth(px: number): number {
 
 export class Sidebar {
 	private root: HTMLElement;
+	private searchWrap: HTMLElement;
 	private searchInput: HTMLInputElement;
+	private searchClear: HTMLButtonElement;
 	private resizer: HTMLElement;
 	private header: HTMLElement;
 	private rail: HTMLElement;
@@ -58,14 +60,28 @@ export class Sidebar {
 		this.root = root;
 		this.onResume = onResume;
 		this.onDelete = onDelete;
+		// type="text", not "search": Chromium clears a search field on Esc and
+		// draws its own clear affordance — here Esc must NEVER wipe the query
+		// (clearing is the ✕ button's job, and the keydown guard below keeps it
+		// that way even if the type ever flips back).
 		this.searchInput = el("input", "sidebar-search") as HTMLInputElement;
-		this.searchInput.type = "search";
+		this.searchInput.type = "text";
 		this.searchInput.placeholder = "Search titles & content…";
 		this.searchInput.title = "Search history (⌘⇧F)";
 		this.searchInput.addEventListener("input", () => {
 			this.query = this.searchInput.value;
+			this.syncClearButton();
 			this.scheduleSearch();
 		});
+		this.searchInput.addEventListener("keydown", (e) => {
+			if (e.key === "Escape") e.preventDefault();
+		});
+		this.searchClear = el("button", "sidebar-search-clear", "✕") as HTMLButtonElement;
+		this.searchClear.title = "Clear search";
+		this.searchClear.addEventListener("click", () => this.clearSearch());
+		this.searchWrap = el("div", "sidebar-search-wrap");
+		this.searchWrap.append(this.searchInput, this.searchClear);
+		this.syncClearButton();
 		this.resizer = this.createResizer();
 		// The chrome (header / search / resizer) is built once and only ever
 		// re-attached after a collapse/expand cycle — render() must NOT rebuild
@@ -190,6 +206,24 @@ export class Sidebar {
 		this.searchInput.select();
 	}
 
+	/** ✕ in the search box: wipe the query and reload the unfiltered list. */
+	private clearSearch(): void {
+		if (this.searchTimer) {
+			clearTimeout(this.searchTimer);
+			this.searchTimer = null;
+		}
+		this.query = "";
+		this.searchInput.value = "";
+		this.syncClearButton();
+		this.searchInput.focus();
+		void this.refresh();
+	}
+
+	/** The ✕ only shows while there is something to clear. */
+	private syncClearButton(): void {
+		this.searchClear.classList.toggle("sidebar-search-clear-off", this.searchInput.value === "");
+	}
+
 	/** Test-only visibility into the live query (scripts/test-panel-fold.mjs). */
 	searchQueryForTest(): string {
 		return this.query;
@@ -199,6 +233,7 @@ export class Sidebar {
 	setSearchTextForTest(value: string): void {
 		this.query = value;
 		this.searchInput.value = value;
+		this.syncClearButton();
 	}
 
 	async refresh(): Promise<void> {
@@ -222,8 +257,8 @@ export class Sidebar {
 
 		// Re-attach the static chrome only when it is missing (first paint or
 		// coming back from the collapsed rail) — never while it is already live.
-		if (this.searchInput.parentElement !== this.root) {
-			this.root.replaceChildren(this.header, this.searchInput, this.resizer, this.content);
+		if (this.searchWrap.parentElement !== this.root) {
+			this.root.replaceChildren(this.header, this.searchWrap, this.resizer, this.content);
 		}
 
 		// Only the dynamic region below the chrome is rebuilt; the list's

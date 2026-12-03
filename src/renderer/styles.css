@@ -149,9 +149,16 @@ body {
 	flex: 1;
 }
 
-.sidebar-search {
+.sidebar-search-wrap {
+	display: flex;
+	align-items: center;
 	margin: 0 10px 8px;
-	padding: 5px 8px;
+}
+
+.sidebar-search {
+	flex: 1;
+	min-width: 0;
+	padding: 5px 24px 5px 8px; /* right padding keeps text clear of the ✕ */
 	border: 1px solid var(--border);
 	border-radius: 6px;
 	background: var(--bg-input);
@@ -164,8 +171,24 @@ body {
 	border-color: var(--accent);
 }
 
-/* Search input's clear ✕ is noisy next to our own chrome. */
-.sidebar-search::-webkit-search-cancel-button {
+/* Clear affordance overlaid on the input's right edge (negative margin pulls
+   it back over the flex-grown input). Only visible while there is text. */
+.sidebar-search-clear {
+	margin-left: -22px;
+	padding: 0 4px;
+	border: none;
+	background: none;
+	color: var(--text-dim);
+	font-size: 11px;
+	cursor: pointer;
+	z-index: 1;
+}
+
+.sidebar-search-clear:hover {
+	color: var(--text);
+}
+
+.sidebar-search-clear-off {
 	display: none;
 }
 
