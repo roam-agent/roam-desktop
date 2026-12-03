@@ -5,7 +5,7 @@
  * traffic ~two orders of magnitude smaller.
  */
 
-import type { ChatMessageDTO, ContentBlockDTO, DiagramCardDTO, ImageCardDTO, SanitizedEvent, UpdateDTO } from "../shared/ipc-types.ts";
+import type { ChatMessageDTO, ContentBlockDTO, DiagramCardDTO, ImageCardDTO, SanitizedEvent, TaskCompletionCardDTO, UpdateDTO } from "../shared/ipc-types.ts";
 
 /**
  * Structural stand-in for the SDK's AgentMessage union (the type itself is not
@@ -66,6 +66,27 @@ function diagramCardFromDetails(details: unknown): DiagramCardDTO | undefined {
 		}
 	}
 	return card;
+}
+
+/**
+ * Shape-detect the SDK's BackgroundTaskCompletionDetails (pi packages/plus
+ * background-tasks.ts) carried on a roam.task-finished custom message. The
+ * toolName gate keeps arbitrary custom-message details from becoming cards.
+ */
+function taskCardFromDetails(details: unknown): TaskCompletionCardDTO | undefined {
+	if (!details || typeof details !== "object") return undefined;
+	const d = details as Record<string, unknown>;
+	if (d.toolName !== "background_task") return undefined;
+	if (typeof d.command !== "string") return undefined;
+	if (d.status !== "completed" && d.status !== "failed") return undefined;
+	return {
+		toolName: "background_task",
+		taskId: typeof d.taskId === "number" ? d.taskId : 0,
+		command: d.command,
+		status: d.status,
+		exitCode: typeof d.exitCode === "number" ? d.exitCode : null,
+		output: typeof d.output === "string" ? d.output : "",
+	};
 }
 
 /**
@@ -209,6 +230,14 @@ export function messageToDTO(message: AnyAgentMessage): ChatMessageDTO {
 		if (diagram) dto.diagram = diagram;
 		const image = imageCardFromDetails(details);
 		if (image) dto.image = image;
+	}
+	// A background-task completion arrives as a roam.task-finished custom
+	// message whose `details` are tool-shaped (the SDK wraps it as the
+	// background_task tool); lift them so the renderer draws a tool card
+	// (live and replay alike, since snapshots go through this function).
+	if (dto.role === "custom") {
+		const task = taskCardFromDetails(m.details);
+		if (task) dto.task = task;
 	}
 	// "!" bash-mode record: the executor's fields ride beside the role.
 	if (dto.role === "bashExecution") {

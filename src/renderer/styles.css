@@ -1255,6 +1255,16 @@ iframe.diagram-embed-html {
 	color: var(--text-dim);
 }
 
+/* A failed call's result is the error itself, not dim "what ran" output:
+   danger-tinted block so the failure reason reads as the card's verdict
+   under the diff/args previews. */
+.tool-error-text {
+	color: var(--danger);
+	background: var(--diff-del-bg);
+	border-radius: 6px;
+	padding: 6px 8px;
+}
+
 .msg-toolresult {
 	margin: -6px 0 10px 12px;
 }

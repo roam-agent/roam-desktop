@@ -13,6 +13,7 @@
     "test:thinking": "node scripts/test-thinking-dom.mjs",
     "test:tools": "node scripts/test-tool-fold.mjs",
     "test:diagram": "node scripts/test-diagram-card.mjs",
+    "test:tasks": "node scripts/test-task-card.mjs",
     "test:panels": "node scripts/test-panel-fold.mjs",
     "test:history": "node scripts/test-composer-history.mjs",
     "test:paste": "node scripts/test-composer-paste.mjs",

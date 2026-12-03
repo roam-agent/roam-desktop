@@ -18,6 +18,7 @@ import type {
 	SanitizedEvent,
 	SessionListItemDTO,
 	SessionMetaDTO,
+	TaskCompletionCardDTO,
 	TabDescriptor,
 	TaskDTO,
 	UpdateDTO,
@@ -87,7 +88,7 @@ export type ChatItem =
 			ts?: number;
 	  }
 	| { kind: "compaction"; text: string }
-	| { kind: "notice"; text: string };
+	| { kind: "notice"; text: string; task?: TaskCompletionCardDTO; ts?: number };
 
 export interface TabState {
 	tabId: string;
@@ -276,7 +277,14 @@ export function messageToItems(message: ChatMessageDTO): ChatItem[] {
 		];
 	}
 	if (message.role === "custom" && message.display !== false) {
-		return [{ kind: "notice", text: typeof message.content === "string" ? message.content : textOfContent(message.content) }];
+		return [
+			{
+				kind: "notice",
+				text: typeof message.content === "string" ? message.content : textOfContent(message.content),
+				task: message.task,
+				ts: typeof message.timestamp === "number" ? message.timestamp : Date.now(),
+			},
+		];
 	}
 	return [];
 }

@@ -63,6 +63,20 @@ export interface ImageCardDTO {
 	url?: string;
 }
 
+/**
+ * Background-task completion rendered as a tool card. Mirrors the SDK's
+ * BackgroundTaskCompletionDetails (pi packages/plus background-tasks.ts),
+ * shape-detected from the roam.task-finished custom message's `details`.
+ */
+export interface TaskCompletionCardDTO {
+	toolName: string;
+	taskId: number;
+	command: string;
+	status: "completed" | "failed";
+	exitCode: number | null;
+	output: string;
+}
+
 export interface ChatMessageDTO {
 	role: "system" | "user" | "assistant" | "toolResult" | "custom" | "bashExecution";
 	content: string | ContentBlockDTO[];
@@ -85,6 +99,10 @@ export interface ChatMessageDTO {
 	image?: ImageCardDTO;
 	customType?: string;
 	display?: boolean;
+	/** Tool-shaped background-task completion lifted from the roam.task-finished
+	 *  custom message's `details` (see TaskCompletionCardDTO); the renderer draws
+	 *  the notice as a tool card instead of a raw text dump. */
+	task?: TaskCompletionCardDTO;
 	/** bashExecution (composer "!" mode): the command, captured output, and the
 	 *  executor's flags. `excludeFromContext` marks "!!" runs (transcript-only). */
 	command?: string;

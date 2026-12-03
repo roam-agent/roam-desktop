@@ -5,7 +5,7 @@
  */
 
 import { isImagePath } from "../../shared/attachments.ts";
-import type { ChatMessageDTO, ContentBlockDTO } from "../../shared/ipc-types.ts";
+import type { ChatMessageDTO, ContentBlockDTO, TaskCompletionCardDTO } from "../../shared/ipc-types.ts";
 import { thumbSrc } from "./image-thumb.ts";
 import { renderDiffView, renderAddedFile } from "./diff-view.ts";
 import { renderDiagramEmbed } from "./diagram-view.ts";
@@ -136,8 +136,10 @@ function renderToolRow(
 		const args = tool?.argsPreview ?? "";
 		if (args) body.append(el("pre", "tool-pre tool-args", args));
 	}
+	// A failed call's result IS the error — style it as the card's verdict
+	// (danger-tinted block), not as dim "what ran" output.
 	if (tool?.resultPreview && (!diffShown || tool.status === "error")) {
-		body.append(el("pre", "tool-pre tool-result", tool.resultPreview));
+		body.append(el("pre", `tool-pre tool-result${tool.status === "error" ? " tool-error-text" : ""}`, tool.resultPreview));
 	}
 	if (body.childElementCount > 0) {
 		wireToggle();
@@ -221,6 +223,52 @@ function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement 
 
 function renderNoticeItem(text: string): HTMLElement {
 	return el("div", "msg msg-notice", text);
+}
+
+/** Stable fold-override id for a task card (survives transcript rebuilds). */
+function taskFoldId(task: TaskCompletionCardDTO, ts: number): string {
+	return `bg-task-${task.taskId}-${ts}`;
+}
+
+/**
+ * A background-task completion (the SDK's roam.task-finished custom message
+ * with tool-shaped `details`): rendered with the same card chrome as an
+ * agent tool row — status icon, tool name, command, exit chip, fold chevron
+ * — instead of the raw text dump. Folded by default (unlisted-tool policy);
+ * the header click toggles the captured output, and the manual choice
+ * persists via the shared fold overrides.
+ */
+function renderTaskCard(task: TaskCompletionCardDTO, ts: number, toolFold?: ToolFold): HTMLElement {
+	const foldId = taskFoldId(task, ts);
+	const failed = task.status === "failed";
+	const row = el("div", `tool-row tool-task ${failed ? "tool-error" : "tool-done"}`);
+	const header = el("div", "tool-header");
+	header.append(el("span", "tool-icon", failed ? "✗" : "✓"));
+	header.append(el("span", "tool-name", task.toolName));
+	const cmd = el("span", "tool-path", task.command);
+	cmd.title = task.command;
+	header.append(cmd);
+	header.append(el("span", "tool-status", failed ? "failed" : `exit ${task.exitCode ?? "?"}`));
+	row.append(header);
+
+	header.classList.add("tool-toggle");
+	const hint = el("span", "tool-fold-hint", "▸");
+	header.append(hint);
+	header.addEventListener("click", () => {
+		const open = row.classList.toggle("tool-open");
+		hint.textContent = open ? "▾" : "▸";
+		toolFold?.onToggle(foldId, open);
+	});
+
+	if (toolFold?.isOpen(foldId, task.toolName)) {
+		row.classList.add("tool-open");
+		hint.textContent = "▾";
+	}
+
+	const body = el("div", "tool-body");
+	body.append(el("pre", "tool-pre tool-result", task.output || "(no output)"));
+	row.append(body);
+	return row;
 }
 
 function renderCompactionItem(text: string): HTMLElement {
@@ -537,7 +585,7 @@ function renderToolResultItem(tab: TabState, message: ChatMessageDTO): HTMLEleme
 	const label = el("div", "toolresult-label", `${message.isError ? "✗" : "✓"} ${name}`);
 	row.append(label);
 	const text = typeof message.content === "string" ? message.content : message.content.map((b) => (b.type === "text" ? b.text : b.type === "image" ? "[image]" : "")).join("\n");
-	if (text.trim()) row.append(el("pre", "tool-pre", text));
+	if (text.trim()) row.append(el("pre", `tool-pre${message.isError ? " tool-error-text" : ""}`, text));
 	return row;
 }
 
@@ -759,6 +807,12 @@ export class ChatView {
 		if (toolOverrides && toolOverrides.size > 0) {
 			const live = new Set<string>();
 			for (const item of tab.items) {
+				// Task cards share the fold overrides; their pseudo ids live as
+				// long as the notice item does.
+				if (item.kind === "notice" && item.task) {
+					live.add(taskFoldId(item.task, item.ts ?? 0));
+					continue;
+				}
 				if (item.kind !== "assistant") continue;
 				for (const b of assistantContent(item.message)) {
 					if (b.type === "toolCall") live.add(b.id);
@@ -872,6 +926,7 @@ export class ChatView {
 			case "compaction":
 				return renderCompactionItem(item.text);
 			case "notice":
+				if (item.task) return renderTaskCard(item.task, item.ts ?? 0, this.toolFoldFor(tab, lastAutoOpenToolCallId));
 				return renderNoticeItem(item.text);
 		}
 	}
