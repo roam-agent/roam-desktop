@@ -35,6 +35,7 @@ const {
 	materializeProfile,
 	modelId,
 	profileDirFor,
+	resolveProfileForDirectory,
 	refreshSharedLinks,
 	removeProfile,
 	removeProfileDir,
@@ -128,6 +129,18 @@ export class ProfileStore {
 			if (owns(name)) return name;
 		}
 		return null;
+	}
+
+	/**
+	 * Profile for a NEW session in `cwd`: the directory's remembered profile
+	 * (the last session launched there — recorded by the SDK at session
+	 * creation and by the roam CLI at launch) beats the stored default.
+	 * Returns null when neither names an existing profile, mirroring the
+	 * renderer's old default-profile existence guard.
+	 */
+	resolveForDirectory(cwd: string): string | null {
+		const name = resolveProfileForDirectory(cwd);
+		return name && loadProfiles().profiles[name] ? name : null;
 	}
 
 	/** Resolve the agent dir for a tab: materialized profile dir or the source agent dir. */

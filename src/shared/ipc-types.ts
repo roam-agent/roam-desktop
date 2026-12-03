@@ -616,6 +616,7 @@ export const IPC = {
 		listCommands: "session:listCommands",
 		setPermissionMode: "session:setPermissionMode",
 		listProfiles: "profiles:list",
+		resolveProfileForDirectory: "profiles:resolveForDirectory",
 		createProfile: "profiles:create",
 		updateProfile: "profiles:update",
 		removeProfile: "profiles:remove",
@@ -745,6 +746,12 @@ export interface PiApi {
 	/** Switch the tab's tool-permission mode; resolves to the applied mode. */
 	setPermissionMode(tabId: string, mode: PermissionMode): Promise<PermissionMode>;
 	listProfiles(): Promise<ProfilesDataDTO>;
+	/**
+	 * Profile for a NEW session in `cwd`: the directory's remembered profile
+	 * (the last session launched there) beats the stored default; null when
+	 * neither names an existing profile.
+	 */
+	resolveProfileForDirectory(cwd: string): Promise<string | null>;
 	createProfile(name: string, profile: ProfileDTO): Promise<void>;
 	updateProfile(name: string, profile: ProfileDTO): Promise<void>;
 	removeProfile(name: string): Promise<void>;

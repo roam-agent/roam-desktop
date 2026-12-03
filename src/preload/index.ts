@@ -44,6 +44,7 @@ const api: PiApi = {
 	listModels: (tabId) => ipcRenderer.invoke(IPC.invoke.listModels, tabId),
 	setPermissionMode: (tabId, mode) => ipcRenderer.invoke(IPC.invoke.setPermissionMode, tabId, mode),
 	listProfiles: () => ipcRenderer.invoke(IPC.invoke.listProfiles),
+	resolveProfileForDirectory: (cwd) => ipcRenderer.invoke(IPC.invoke.resolveProfileForDirectory, cwd),
 	createProfile: (name, profile) => ipcRenderer.invoke(IPC.invoke.createProfile, name, profile),
 	updateProfile: (name, profile) => ipcRenderer.invoke(IPC.invoke.updateProfile, name, profile),
 	removeProfile: (name) => ipcRenderer.invoke(IPC.invoke.removeProfile, name),

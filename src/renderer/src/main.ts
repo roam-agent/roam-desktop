@@ -25,11 +25,14 @@ const $ = <T extends HTMLElement>(selector: string): T => {
 	return node;
 };
 
-/** The profile new tabs start under: the Settings "Set Default" pick, but
- *  only while it still names an existing profile. */
-async function resolveDefaultProfile(): Promise<string | null> {
-	const data = await window.pi.listProfiles();
-	return data.default && data.profiles[data.default] ? data.default : null;
+/**
+ * The profile a new session in `cwd` starts under: the directory's
+ * remembered profile (the last session launched there — recorded by the SDK
+ * at session creation and by the roam CLI at launch) beats the Settings
+ * "Set Default" pick. Main-side guards both against deleted profiles.
+ */
+async function resolveProfileForDir(cwd: string): Promise<string | null> {
+	return window.pi.resolveProfileForDirectory(cwd);
 }
 
 // Visible text (a toast, not a `title`), so it is translated here — the
@@ -38,16 +41,20 @@ const NO_DEFAULT_PROFILE_MSG = formatKeyHints("No default profile — create one
 
 /** Folder picker + tab + session. Optional text becomes the first prompt. */
 async function newTab(firstPrompt?: string): Promise<boolean> {
-	const profileName = await resolveDefaultProfile();
+	// macOS native open panels ignore the dialog title, so the reason for the
+	// pick lives in a toast under the sheet (see main pickDirectory title too).
+	dialogs.notify("Select a folder for CWD — the chat will work inside it.", "info", 12000);
+	// Cancelling the picker cancels the whole flow — silently reusing the live
+	// tab's cwd would spawn a duplicate session in that folder.
+	const dir = await window.pi.pickDirectory();
+	if (!dir) return false;
+	// The folder decides the profile: its remembered profile (the last
+	// session launched there) beats the stored default.
+	const profileName = await resolveProfileForDir(dir);
 	if (!profileName) {
 		dialogs.notify(NO_DEFAULT_PROFILE_MSG, "error");
 		return false;
 	}
-	// macOS native open panels ignore the dialog title, so the reason for the
-	// pick lives in a toast under the sheet (see main pickDirectory title too).
-	dialogs.notify("Select a folder for CWD — the chat will work inside it.", "info", 12000);
-	const dir = (await window.pi.pickDirectory()) ?? store.active?.cwd ?? "";
-	if (!dir) return false; // user cancelled and no fallback cwd
 	const desc = await window.pi.createTab({ cwd: dir, profileName });
 	const tab = store.addTab(desc);
 	try {
@@ -203,7 +210,7 @@ async function resumeSession(item: SessionListItemDTO): Promise<void> {
 	// Resume into a new tab so the history entry keeps its own context.
 	// Sessions are shared across profile agent dirs, so the default profile
 	// can load any listed session.
-	const profileName = await resolveDefaultProfile();
+	const profileName = await resolveProfileForDir(item.cwd);
 	if (!profileName) {
 		dialogs.notify(NO_DEFAULT_PROFILE_MSG, "error");
 		return;

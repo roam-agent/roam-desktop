@@ -430,6 +430,9 @@ function registerIpc(): void {
 	ipcMain.handle(IPC.invoke.setPermissionMode, (_e, tabId: string, mode: PermissionMode) => sessionHost.setPermissionMode(tabId, mode));
 
 	ipcMain.handle(IPC.invoke.listProfiles, () => profileStore.list());
+	ipcMain.handle(IPC.invoke.resolveProfileForDirectory, (_e, cwd: string) =>
+		profileStore.resolveForDirectory(cwd),
+	);
 	ipcMain.handle(IPC.invoke.createProfile, (_e, name: string, profile: ProfileDTO) => profileStore.create(name, profile));
 	ipcMain.handle(IPC.invoke.updateProfile, (_e, name: string, profile: ProfileDTO) => profileStore.update(name, profile));
 	ipcMain.handle(IPC.invoke.removeProfile, (_e, name: string) => profileStore.remove(name));
