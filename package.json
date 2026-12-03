@@ -34,7 +34,7 @@
     "test:mcp-config": "node scripts/test-mcp-config.mjs"
   },
   "dependencies": {
-    "@roam-agent/roam-sdk": "^0.2.60",
+    "@roam-agent/roam-sdk": "^0.2.61",
     "dompurify": "^3.2.4",
     "marked": "^15.0.7",
     "typebox": "1.3.27"

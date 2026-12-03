@@ -90,6 +90,41 @@ function taskCardFromDetails(details: unknown): TaskCompletionCardDTO | undefine
 }
 
 /**
+ * Legacy fallback: transcripts written before the SDK attached tool-shaped
+ * `details` only carry the formatted notification text
+ * (formatTaskCompletionNotification). Parse it back into a card so resumed
+ * sessions render like new ones. Format:
+ *   completed: Background task N ("cmd") finished with exit code X.\n\n<output>
+ *   failed:    Background task N ("cmd") failed: <output>
+ */
+function taskCardFromLegacyContent(customType: unknown, content: unknown): TaskCompletionCardDTO | undefined {
+	if (customType !== "roam.task-finished" || typeof content !== "string") return undefined;
+	const done = /^Background task (\d+) \("([\s\S]*?)"\) finished with exit code (\d+|unknown)\.(?:\n\n([\s\S]*))?$/.exec(content);
+	if (done) {
+		return {
+			toolName: "background_task",
+			taskId: Number(done[1]!),
+			command: done[2]!,
+			status: "completed",
+			exitCode: done[3] === "unknown" ? null : Number(done[3]),
+			output: done[4] ?? "",
+		};
+	}
+	const failed = /^Background task (\d+) \("([\s\S]*?)"\) failed: ([\s\S]*)$/.exec(content);
+	if (failed) {
+		return {
+			toolName: "background_task",
+			taskId: Number(failed[1]!),
+			command: failed[2]!,
+			status: "failed",
+			exitCode: null,
+			output: failed[3]!,
+		};
+	}
+	return undefined;
+}
+
+/**
  * Lift a preview_image result's `details` ({title?, mimeType, data, path?,
  * url?} — see main/image-tool.ts) into the inline-figure payload. Shape-
  * detected like the diagram card (no tool-name gate): an image/* mimeType
@@ -236,7 +271,7 @@ export function messageToDTO(message: AnyAgentMessage): ChatMessageDTO {
 	// background_task tool); lift them so the renderer draws a tool card
 	// (live and replay alike, since snapshots go through this function).
 	if (dto.role === "custom") {
-		const task = taskCardFromDetails(m.details);
+		const task = taskCardFromDetails(m.details) ?? taskCardFromLegacyContent(dto.customType, dto.content);
 		if (task) dto.task = task;
 	}
 	// "!" bash-mode record: the executor's fields ride beside the role.
