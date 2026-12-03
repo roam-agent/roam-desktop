@@ -104,13 +104,26 @@ function renderToolRow(
 
 	const body = el("div", "tool-body");
 	// edit/write render git-diff style instead of the raw JSON args + result
-	// text. While the call runs (no diff yet, args still a preview string) or
-	// when it failed, the plain previews stay — the error text matters there.
+	// text. The result's own diff wins; without one (still running, or the
+	// edit failed to match) a synthetic diff is built from the args' edits
+	// array, so an errored edit never falls back to the raw JSON blob. Only
+	// while the args are still an unparsed stream preview do the plain
+	// previews stay. The result text is kept whenever it carries information
+	// the diff doesn't: always on error, and as the sole body without a diff.
 	let diffShown = false;
-	if (tool && tool.status !== "error") {
-		if (name === "edit" && tool.diff) {
-			body.append(renderDiffView(tool.diff));
-			diffShown = true;
+	if (tool) {
+		if (name === "edit") {
+			if (tool.diff) {
+				body.append(renderDiffView(tool.diff));
+				diffShown = true;
+			} else {
+				const args = findToolCallArgs(tab, toolCallId);
+				const argsDiff = args ? editArgsDiff(args) : undefined;
+				if (argsDiff) {
+					body.append(renderDiffView(argsDiff));
+					diffShown = true;
+				}
+			}
 		} else if (name === "write") {
 			const args = findToolCallArgs(tab, toolCallId);
 			if (typeof args?.content === "string" && args.content.trim() !== "") {
@@ -122,7 +135,9 @@ function renderToolRow(
 	if (!diffShown) {
 		const args = tool?.argsPreview ?? "";
 		if (args) body.append(el("pre", "tool-pre tool-args", args));
-		if (tool?.resultPreview) body.append(el("pre", "tool-pre tool-result", tool.resultPreview));
+	}
+	if (tool?.resultPreview && (!diffShown || tool.status === "error")) {
+		body.append(el("pre", "tool-pre tool-result", tool.resultPreview));
 	}
 	if (body.childElementCount > 0) {
 		wireToggle();
@@ -290,10 +305,29 @@ function lastThinkingIndex(blocks: ContentBlockDTO[]): number {
  * their diff cards never hide.
  */
 
-/** With blocks hidden, an edit/write toolCall (and its orphan result) still
- *  renders — everything else about the agent's work folds away. */
-function isFileChangeBlock(block: ContentBlockDTO): boolean {
-	return block.type === "toolCall" && (block.name === "edit" || block.name === "write");
+/**
+ * Blocks-toggle fold policy: the block types stripped from the transcript
+ * when `tab.showBlocks` is false. Anything not listed (text, user-attached
+ * images, bash rows, …) always renders. A rule may name tool types whose
+ * calls stay visible anyway: edit/write diff cards are the most valuable
+ * signal in a folded transcript, and preview_image/draw_diagram produce
+ * the inline figures — the embed IS the answer, not work noise. While such
+ * a call runs (or if it errors) its plain tool row shows instead.
+ */
+const HIDDEN_BLOCKS: ReadonlyArray<{ type: string; exceptToolNames?: readonly string[] }> = [
+	{ type: "thinking" },
+	{ type: "toolCall", exceptToolNames: ["edit", "write", "preview_image", "draw_diagram"] },
+];
+
+/** Tool names whose rows survive the Blocks toggle — derived from HIDDEN_BLOCKS. */
+const FOLD_EXEMPT_TOOLS: readonly string[] = HIDDEN_BLOCKS.flatMap((rule) => rule.exceptToolNames ?? []);
+
+/** Whether the Blocks toggle folds this block away (HIDDEN_BLOCKS + exemptions). */
+function blockHiddenWhenFolded(tab: TabState, block: ContentBlockDTO): boolean {
+	const rule = HIDDEN_BLOCKS.find((r) => r.type === block.type);
+	if (!rule) return false;
+	if (block.type === "toolCall" && FOLD_EXEMPT_TOOLS.includes(block.name)) return false;
+	return true;
 }
 
 /** Row shown in place of hidden work blocks while a turn is streaming. */
@@ -339,12 +373,10 @@ function renderAssistantBlocks(
 	toolFold?: ToolFold
 ): void {
 	for (const [i, block] of content.entries()) {
-		// The Blocks toggle strips thinking and tool cards from the transcript,
-		// except edit/write cards (file changes stay visible).
-		if (!tab.showBlocks) {
-			if (block.type === "thinking") continue;
-			if (block.type === "toolCall" && !isFileChangeBlock(block)) continue;
-		}
+		// The Blocks toggle strips the agent's work blocks (HIDDEN_BLOCKS) from
+		// the transcript — except the FOLD_EXEMPT_TOOLS calls (edit/write diff
+		// cards, preview_image/draw_diagram figures).
+		if (!tab.showBlocks && blockHiddenWhenFolded(tab, block)) continue;
 		switch (block.type) {
 			case "text": {
 				const node = el("div", "md");
@@ -412,6 +444,32 @@ function renderAssistantItem(
 	row.append(body);
 	if (message.errorMessage) row.append(el("div", "msg-error", message.errorMessage));
 	return row;
+}
+
+/**
+ * Build a display diff (the renderDiffView grammar: `- `/`+ ` prefixed lines)
+ * from an edit call's args (`edits: [{oldText, newText}]`). Used when the
+ * result carries no diff of its own — the call is still running, or it failed
+ * to match — so the card shows the intended change git-diff style instead of
+ * the raw JSON args. Multiple edits are separated by a ` ...` hunk row; the
+ * whole thing is line-capped so a giant edit can't bloat the DOM.
+ */
+function editArgsDiff(args: Record<string, unknown>): string | undefined {
+	const edits = args.edits;
+	if (!Array.isArray(edits) || edits.length === 0) return undefined;
+	const out: string[] = [];
+	for (let n = 0; n < edits.length; n++) {
+		const e = edits[n];
+		if (!e || typeof e !== "object") return undefined;
+		const { oldText, newText } = e as { oldText?: unknown; newText?: unknown };
+		if (typeof oldText !== "string" || typeof newText !== "string") return undefined;
+		if (n > 0) out.push(" ...");
+		for (const line of oldText.split("\n")) out.push(`- ${line}`);
+		for (const line of newText.split("\n")) out.push(`+ ${line}`);
+	}
+	const CAP = 400;
+	if (out.length > CAP) return [...out.slice(0, CAP), "… [diff truncated]"].join("\n");
+	return out.join("\n");
 }
 
 /**
@@ -598,8 +656,12 @@ export class ChatView {
 		root.append(this.jumpEndBtn);
 		// Re-stick a bottom-pinned pane when content grows after the render
 		// that pinned it (see pinnedToEnd). Containers are observed as they
-		// are created; hidden containers have no box and never fire.
+		// are created (hidden containers have no box and never fire); the pane
+		// itself is observed too — clientHeight changes (status-strip /
+		// queue-chip growth, window resizes, zoom) move the end without
+		// touching any container's box.
 		this.resizeObserver = new ResizeObserver(() => this.restickPinned());
+		this.resizeObserver.observe(root);
 		// The scroll listener only ever RE-ARMS the pin (user landed at the
 		// end); it must never clear it. Scroll events dispatch a beat late and
 		// read the geometry of that later beat, so a stale event from the
@@ -655,7 +717,9 @@ export class ChatView {
 		// "Near bottom" must be measured BEFORE the rebuild: the rebuild grows
 		// scrollHeight, so a post-hoc check would misread a bottom-pinned reader
 		// as scrolled-up whenever a single event adds more than the threshold.
-		const stick = this.nearEnd(node.parentElement);
+		// atPinnedOffset additionally covers growth that landed between the pin
+		// and this render, while the observer's re-stick beat is still pending.
+		const stick = this.atPinnedOffset(node.parentElement) || this.nearEnd(node.parentElement);
 		node.replaceChildren();
 		// replaceChildren already detached this tab's tail; forget the stale node.
 		this.streamNodes.delete(tab.tabId);
@@ -783,9 +847,13 @@ export class ChatView {
 					return el("div", "msg-toolresult-suppressed");
 				}
 				// Hidden work blocks: tool result rows go away with the tool cards
-				// (read contents, task updates, MCP output…) — except edit/write
-				// results, which render their diff even in the folded transcript.
-				if (!tab.showBlocks && item.message.toolName !== "edit" && item.message.toolName !== "write") {
+				// (read contents, task updates, MCP output…) — except the
+				// FOLD_EXEMPT_TOOLS results (edit/write diffs, preview_image /
+				// draw_diagram figures), which render even in the folded transcript.
+				if (
+					!tab.showBlocks &&
+					(item.message.toolName === undefined || !FOLD_EXEMPT_TOOLS.includes(item.message.toolName))
+				) {
 					return el("div", "msg-toolresult-suppressed");
 				}
 				return renderToolResultItem(tab, item.message);
@@ -831,7 +899,7 @@ export class ChatView {
 	renderStream(tab: TabState): void {
 		const node = this.containerFor(tab);
 		// Same pre-mutation "at bottom" measurement as renderTab.
-		const stick = this.nearEnd(node.parentElement);
+		const stick = this.atPinnedOffset(node.parentElement) || this.nearEnd(node.parentElement);
 		// With work blocks hidden the tail still needs a home while the turn
 		// runs (the "Running…" indicator), even before any block arrives.
 		const indicatorOnly = !tab.showBlocks && tab.streaming;
@@ -857,10 +925,11 @@ export class ChatView {
 		const blocks = [...tab.streamBlocks.entries()].sort((a, b) => a[0] - b[0]).map(([, block]) => block);
 		// Hidden blocks still occupy indexes, so the visible set may be empty
 		// even mid-thought — that empty tail is exactly the spinner moment.
-		// edit/write cards count as visible: they render even with blocks hidden.
+		// Blocks the fold policy keeps (the FOLD_EXEMPT_TOOLS calls) count as
+		// visible.
 		const visibleCount = tab.showBlocks
 			? blocks.length
-			: blocks.filter((b) => (b.type !== "thinking" && b.type !== "toolCall") || isFileChangeBlock(b)).length;
+			: blocks.filter((b) => !blockHiddenWhenFolded(tab, b)).length;
 		if (visibleCount === 0) {
 			body.append(renderRunningIndicator());
 		} else {
@@ -937,6 +1006,21 @@ export class ChatView {
 		return pane.scrollHeight - pane.scrollTop - pane.clientHeight < 120;
 	}
 
+	/**
+	 * Whether the pane still sits at the offset the last pin established.
+	 * Async growth (thumbnail IPC, iframe fit) can push the end out of
+	 * nearEnd range BEFORE the observer's beat re-sticks; a render landing
+	 * in that window must not misread the unmoved scrollTop as a user
+	 * reading mid-history — only a scroll moves scrollTop off the pinned
+	 * offset. ~1.5px tolerance: subpixel layout clamps scrollTop just below
+	 * the integer scrollHeight-clientHeight we recorded; real scroll
+	 * gestures move far more.
+	 */
+	private atPinnedOffset(pane: HTMLElement | null): boolean {
+		if (!pane) return true;
+		return this.pinnedToEnd && Math.abs(pane.scrollTop - this.pinnedTop) <= 1.5;
+	}
+
 	private scrollToEnd(tab: TabState, force = true, wasNearBottom?: boolean): void {
 		if (store.activeTabId !== tab.tabId) return;
 		const node = this.containers.get(tab.tabId);
@@ -973,10 +1057,7 @@ export class ChatView {
 			this.pinnedTop = max;
 			return;
 		}
-		// ~1px tolerance: subpixel layout clamps scrollTop to a fractional
-		// offset that can sit just below the integer scrollHeight-clientHeight
-		// we recorded. Real scroll gestures move far more than that.
-		if (Math.abs(pane.scrollTop - this.pinnedTop) > 1.5) {
+		if (!this.atPinnedOffset(pane)) {
 			// scrollTop moved since the pin: that was the user, not growth.
 			this.pinnedToEnd = false;
 			return;
