@@ -708,7 +708,7 @@ export class ChatView {
 			'<svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8.2M4 7.5 8 11.5l4-4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 		this.jumpEndBtn.addEventListener("click", () => {
 			const tab = store.active;
-			if (tab) this.scrollToEnd(tab, true);
+			if (tab) this.scrollToEnd(tab);
 			this.updateJumpEnd();
 		});
 		root.append(this.jumpEndBtn);
@@ -726,9 +726,7 @@ export class ChatView {
 		// render's own scrollTop assignment can observe post-growth geometry
 		// (image/iframe height that arrived in the same beat) and would
 		// mistake it for a user scroll-up. Un-pinning is instead decided by
-		// restickPinned (scrollTop moved off pinnedTop = user) and by
-		// scrollToEnd's decline branch (renders measure geometry synchronously
-		// at mutation time).
+		// restickPinned alone (scrollTop moved off pinnedTop = user).
 		root.addEventListener(
 			"scroll",
 			() => {
@@ -765,19 +763,14 @@ export class ChatView {
 	}
 
 	/**
-	 * Full re-render of one tab's message list. `forceScroll` jumps to the
-	 * transcript end regardless of position — used when the user just sent a
-	 * prompt; every other change only *follows* new content when the reader is
-	 * already near the bottom, so someone reading mid-history is never yanked.
+	 * Full re-render of one tab's message list. Every render jumps to the
+	 * transcript end and re-pins (the simple policy: a new response, a sent
+	 * prompt and a blocks toggle all land the reader at the bottom); between
+	 * renders the user may scroll up, and only the observer's re-stick
+	 * respects that until the next render.
 	 */
-	renderTab(tab: TabState, forceScroll = false): void {
+	renderTab(tab: TabState): void {
 		const node = this.containerFor(tab);
-		// "Near bottom" must be measured BEFORE the rebuild: the rebuild grows
-		// scrollHeight, so a post-hoc check would misread a bottom-pinned reader
-		// as scrolled-up whenever a single event adds more than the threshold.
-		// atPinnedOffset additionally covers growth that landed between the pin
-		// and this render, while the observer's re-stick beat is still pending.
-		const stick = this.atPinnedOffset(node.parentElement) || this.nearEnd(node.parentElement);
 		node.replaceChildren();
 		// replaceChildren already detached this tab's tail; forget the stale node.
 		this.streamNodes.delete(tab.tabId);
@@ -840,7 +833,7 @@ export class ChatView {
 			node.append(row);
 		}
 		this.renderStream(tab);
-		this.scrollToEnd(tab, forceScroll, stick);
+		this.scrollToEnd(tab);
 	}
 
 	/** Decide the open state for the block at `index` and build its descriptor. */
@@ -955,17 +948,15 @@ export class ChatView {
 		return null;
 	}
 
-	refreshTools(tab: TabState, forceScroll = false): void {
+	refreshTools(tab: TabState): void {
 		// Tool status changes are infrequent; a full re-render keeps the code path
 		// simple and preserves streaming node identity.
-		this.renderTab(tab, forceScroll);
+		this.renderTab(tab);
 	}
 
 	/** Update (or create) the live streaming tail. */
 	renderStream(tab: TabState): void {
 		const node = this.containerFor(tab);
-		// Same pre-mutation "at bottom" measurement as renderTab.
-		const stick = this.atPinnedOffset(node.parentElement) || this.nearEnd(node.parentElement);
 		// With work blocks hidden the tail still needs a home while the turn
 		// runs (the "Running…" indicator), even before any block arrives.
 		const indicatorOnly = !tab.showBlocks && tab.streaming;
@@ -1009,7 +1000,7 @@ export class ChatView {
 			);
 		}
 		streamNode.replaceChildren(body);
-		this.scrollToEnd(tab, false, stick);
+		this.scrollToEnd(tab);
 		this.updateJumpEnd();
 	}
 
@@ -1059,14 +1050,12 @@ export class ChatView {
 		} else {
 			// First visit or bottom-pinned: end of this tab's own history, never
 			// the offset inherited from the other tab's content height.
-			this.scrollToEnd(tab, true);
+			this.scrollToEnd(tab);
 		}
 		this.updateJumpEnd();
 	}
 
-	/** Distance-to-end check against the shared pane. Callers that are about
-	 *  to mutate the DOM pass a value measured BEFORE the mutation (the check
-	 *  itself reads the grown scrollHeight afterwards). */
+	/** Distance-to-end check against the shared pane. */
 	private nearEnd(pane: HTMLElement | null): boolean {
 		if (!pane) return true;
 		return pane.scrollHeight - pane.scrollTop - pane.clientHeight < 120;
@@ -1074,33 +1063,27 @@ export class ChatView {
 
 	/**
 	 * Whether the pane still sits at the offset the last pin established.
-	 * Async growth (thumbnail IPC, iframe fit) can push the end out of
-	 * nearEnd range BEFORE the observer's beat re-sticks; a render landing
-	 * in that window must not misread the unmoved scrollTop as a user
-	 * reading mid-history — only a scroll moves scrollTop off the pinned
-	 * offset. ~1.5px tolerance: subpixel layout clamps scrollTop just below
-	 * the integer scrollHeight-clientHeight we recorded; real scroll
-	 * gestures move far more.
+	 * Only a user scroll moves scrollTop off the pinned offset — pure growth
+	 * leaves it — so this is what lets restickPinned tell "content grew"
+	 * apart from "the user scrolled up". ~1.5px tolerance: subpixel layout
+	 * clamps scrollTop just below the integer scrollHeight-clientHeight we
+	 * recorded; real scroll gestures move far more.
 	 */
 	private atPinnedOffset(pane: HTMLElement | null): boolean {
 		if (!pane) return true;
 		return this.pinnedToEnd && Math.abs(pane.scrollTop - this.pinnedTop) <= 1.5;
 	}
 
-	private scrollToEnd(tab: TabState, force = true, wasNearBottom?: boolean): void {
+	/** Jump the pane to the transcript end and (re-)arm the bottom pin. */
+	private scrollToEnd(tab: TabState): void {
 		if (store.activeTabId !== tab.tabId) return;
 		const node = this.containers.get(tab.tabId);
 		if (!node) return;
 		const pane = node.parentElement;
 		if (!pane) return;
-		const nearBottom = wasNearBottom ?? this.nearEnd(pane);
-		if (force || nearBottom) {
-			pane.scrollTop = pane.scrollHeight;
-			this.pinnedToEnd = true;
-			this.pinnedTop = pane.scrollHeight - pane.clientHeight;
-		} else {
-			this.pinnedToEnd = false;
-		}
+		pane.scrollTop = pane.scrollHeight;
+		this.pinnedToEnd = true;
+		this.pinnedTop = pane.scrollHeight - pane.clientHeight;
 		this.updateJumpEnd();
 	}
 

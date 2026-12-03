@@ -446,10 +446,9 @@ function init(): void {
 				break;
 			case "chat": {
 				const tab = store.tabs.get(event.tabId);
-				// scrollEnd marks the user's own just-sent prompt/bash: always jump
-				// to the transcript end; agent-side changes only follow the bottom
-				// when the reader is already near it (chat-view measures this).
-				if (tab) chatView.refreshTools(tab, event.scrollEnd);
+				// Every chat render jumps to the transcript end (chat-view owns
+				// the always-scroll-to-bottom policy).
+				if (tab) chatView.refreshTools(tab);
 				// Finalized messages carry usage/cost — refresh the status strip.
 				if (event.tabId === store.activeTabId) composer.sync();
 				// Agent tool calls create/edit/delete files — refresh the tree.
