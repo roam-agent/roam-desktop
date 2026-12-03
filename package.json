@@ -1,6 +1,6 @@
 {
   "name": "roam-desktop",
-  "version": "0.1.61",
+  "version": "0.1.62",
   "description": "Desktop app for roam: multi-tab AI agent sessions with profile management, built on Electron and @roam-agent/roam-sdk.",
   "type": "module",
   "main": "dist/main.js",
