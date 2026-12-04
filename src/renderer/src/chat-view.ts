@@ -6,7 +6,7 @@
 
 import { isImagePath } from "../../shared/attachments.ts";
 import type { ChatMessageDTO, ContentBlockDTO, TaskCompletionCardDTO } from "../../shared/ipc-types.ts";
-import { thumbSrc } from "./image-thumb.ts";
+import { thumbSrc, thumbSrcSync } from "./image-thumb.ts";
 import { renderDiffView, renderAddedFile } from "./diff-view.ts";
 import { renderDiagramEmbed } from "./diagram-view.ts";
 import { renderImageEmbed } from "./image-view.ts";
@@ -193,21 +193,28 @@ function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement 
 		for (const path of item.attachments) {
 			const name = path.split(/[/\\]/).pop() || path;
 			if (isImagePath(path)) {
+				const chip = el("span", "attachment-chip");
+				chip.title = path;
+				chip.append("📎 ");
+				chip.append(el("span", "attachment-chip-name", name));
 				const img = document.createElement("img");
 				img.className = "msg-user-image";
 				img.title = path;
-				void thumbSrc(path).then((src) => {
-					if (src) img.src = src;
-					else {
-						const chip = el("span", "attachment-chip");
-						chip.title = path;
-						chip.append("📎 ");
-						const chipName = el("span", "attachment-chip-name", name);
-						chip.append(chipName);
-						chipRow.replaceChild(chip, img); // unreadable -> plain chip
-					}
-				});
-				chipRow.append(img);
+				const settled = thumbSrcSync(path);
+				if (settled) {
+					img.src = settled; // a re-render keeps the row height: no jump, no flicker
+					chipRow.append(img);
+				} else if (settled === null) {
+					chipRow.append(chip); // unreadable -> plain chip
+				} else {
+					// First paint of this attachment: the row is short until the read
+					// lands, and the `load` listener follows it (see the constructor).
+					chipRow.append(img);
+					void thumbSrc(path).then((src) => {
+						if (src) img.src = src;
+						else chipRow.replaceChild(chip, img); // unreadable -> plain chip
+					});
+				}
 			} else {
 				const chip = el("span", "attachment-chip");
 				chip.title = path;
@@ -309,9 +316,9 @@ function renderBashItem(
 	if (item.output) {
 		const pre = el("pre", "bash-output");
 		pre.textContent = item.output;
-		// Streamed output stays pinned to the tail while the command runs. The
-		// node is rebuilt per chunk, so scroll after insertion (layout exists only then).
-		if (item.running) requestAnimationFrame(() => (pre.scrollTop = pre.scrollHeight));
+		// No tail-pinning: the pane's only scroll mover is scrollToEnd (from
+		// renders), and this inner <pre> scroller is the reader's own — while
+		// the command streams, its box simply grows under them.
 		block.append(pre);
 	}
 
@@ -362,6 +369,9 @@ function lastThinkingIndex(blocks: ContentBlockDTO[]): number {
  * the inline figures — the embed IS the answer, not work noise. While such
  * a call runs (or if it errors) its plain tool row shows instead.
  */
+/** How close to the pane bottom counts as "at the end" (bubble + late boxes). */
+const JUMP_END_PX = 120;
+
 const HIDDEN_BLOCKS: ReadonlyArray<{ type: string; exceptToolNames?: readonly string[] }> = [
 	{ type: "thinking" },
 	{ type: "toolCall", exceptToolNames: ["edit", "write", "preview_image", "draw_diagram"] },
@@ -645,31 +655,9 @@ export class ChatView {
 	}
 	/** The tab whose container currently owns the shared #chat scroll offset. */
 	private shownTabId?: string;
-	/**
-	 * Per-tab pane scroll offset parked when leaving a tab. All tab containers
-	 * share the single scrolling #chat pane, so its scrollTop always belongs to
-	 * the *leaving* tab's content height: without this memory, switching back
-	 * lands at the other tab's offset, which sits in the middle of a taller
-	 * transcript. `stick` records that the tab was at its bottom when parked,
-	 * so re-entering follows new content instead of restoring a stale offset.
-	 */
-	private scrollMemory = new Map<string, { top: number; stick: boolean }>();
-	/**
-	 * Whether the pane is pinned to the shown tab's bottom, and the exact
-	 * scrollTop that pin established. Renders pin against the scrollHeight they
-	 * can measure synchronously, but some height arrives later — attachment
-	 * thumbnails get their src from an async IPC, diagram iframes fit
-	 * themselves on load, sidebar/window resizes reflow every row — and with
-	 * overflow-anchor off nothing compensates, so the tab used to drift off
-	 * its end mid-conversation (the jump bubble appearing over a chat nobody
-	 * scrolled). A ResizeObserver on each container re-sticks while the pin
-	 * holds; `pinnedTop` is the discriminator — pure growth leaves scrollTop
-	 * exactly at the pinned offset, while any user scroll moves it, even
-	 * before the scroll event lands.
-	 */
-	private pinnedToEnd = true;
-	private pinnedTop = 0;
-	private resizeObserver: ResizeObserver;
+	/** Pane scrollHeight as of the last observation, so a `load` event can tell
+	 *  whether the reader sat at the end before the box grew. */
+	private paneHeight = 0;
 	/**
 	 * Pinned "jump to end" bubble, floated over the bottom-right corner of the
 	 * scroll pane (first child of #chat, sticky-bottom) while the active tab is
@@ -706,46 +694,56 @@ export class ChatView {
 		// small sizes, and it inherits the button's text color.
 		this.jumpEndBtn.innerHTML =
 			'<svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8.2M4 7.5 8 11.5l4-4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-		this.jumpEndBtn.addEventListener("click", () => {
-			const tab = store.active;
-			if (tab) this.scrollToEnd(tab);
-			this.updateJumpEnd();
-		});
+		this.jumpEndBtn.addEventListener("click", () => this.jumpToEnd());
 		root.append(this.jumpEndBtn);
-		// Re-stick a bottom-pinned pane when content grows after the render
-		// that pinned it (see pinnedToEnd). Containers are observed as they
-		// are created (hidden containers have no box and never fire); the pane
-		// itself is observed too — clientHeight changes (status-strip /
-		// queue-chip growth, window resizes, zoom) move the end without
-		// touching any container's box.
-		this.resizeObserver = new ResizeObserver(() => this.restickPinned());
-		this.resizeObserver.observe(root);
-		// The scroll listener only ever RE-ARMS the pin (user landed at the
-		// end); it must never clear it. Scroll events dispatch a beat late and
-		// read the geometry of that later beat, so a stale event from the
-		// render's own scrollTop assignment can observe post-growth geometry
-		// (image/iframe height that arrived in the same beat) and would
-		// mistake it for a user scroll-up. Un-pinning is instead decided by
-		// restickPinned alone (scrollTop moved off pinnedTop = user).
+		// Scrolling never moves the pane anywhere — it only refreshes the jump
+		// bubble. jumpToEnd is the only scroll mover; this listener reads
+		// geometry, it never writes scrollTop.
+		root.addEventListener("scroll", () => this.updateJumpEnd(), { passive: true });
+		// A late box is a view change of its own. An attachment thumbnail gets its
+		// src from an async image read, an image needs a decode pass, and a diagram
+		// iframe is fitted to its content on load — so their height lands AFTER the
+		// row was painted. Resuming a session straight after a restart hits this
+		// hardest (cold image cache, every file read fresh), which is why a legacy
+		// session used to rest above its own transcript end. `load` does not
+		// bubble, but a capture listener on the pane sees every box inside it, and
+		// a reader who scrolled up during the load stays exactly where they are.
 		root.addEventListener(
-			"scroll",
-			() => {
-				if (this.nearEnd(root)) {
-					this.pinnedToEnd = true;
-					this.pinnedTop = root.scrollHeight - root.clientHeight;
-				}
-				this.updateJumpEnd();
+			"load",
+			(e) => {
+				const box = e.target as Element | null;
+				if (!box || !this.root.contains(box)) return;
+				// Only the container that owns the shared scroll offset counts, and
+				// only a box the reader can see: a folded card's body is display:
+				// none, so an image growing inside it moves nothing.
+				if (box.closest(".chat-hidden") || box.closest("details:not([open])")) return;
+				const pane = this.root;
+				// Follow only a reader who already sat at the end — measured against
+				// the last observed height, so the growth itself cannot push them
+				// "away" and cancel the follow. Live geometry rather than the bubble's
+				// flag: scroll events land a frame late, and a reader who moved since
+				// the last one must never be yanked down. The jump still waits a
+				// microtask so the embed's own load handler (the diagram fit) applies
+				// its height first.
+				const wasGap = this.paneHeight - pane.scrollTop - pane.clientHeight;
+				this.paneHeight = pane.scrollHeight;
+				if (wasGap < JUMP_END_PX) queueMicrotask(() => this.jumpToEnd());
 			},
-			{ passive: true }
+			true
 		);
-		this.updateJumpEnd();
+		this.jumpToEnd();
 	}
 
-	/** Show the jump-to-end bubble only while the active tab is scrolled up. */
+	/** Show the jump-to-end bubble only while the active tab is scrolled up.
+	 *  The pane's scroll listener serves only this — it never moves the pane:
+	 *  jumpToEnd is the only scroll mover, called by the renders, the bubble and
+	 *  the late boxes. The same "sitting at the end" answer the late boxes ask
+	 *  for is geometry (paneHeight + live offsets), not a pin flag. */
 	private updateJumpEnd(): void {
 		const pane = this.root;
-		const farFromEnd = pane.scrollHeight - pane.scrollTop - pane.clientHeight >= 120;
-		this.jumpEndBtn.hidden = !store.active || !farFromEnd;
+		const dist = pane.scrollHeight - pane.scrollTop - pane.clientHeight;
+		this.paneHeight = pane.scrollHeight;
+		this.jumpEndBtn.hidden = !store.active || dist < JUMP_END_PX;
 	}
 
 	containerFor(tab: TabState): HTMLElement {
@@ -754,7 +752,6 @@ export class ChatView {
 			node = el("div", "chat-container");
 			node.dataset.tabId = tab.tabId;
 			this.containers.set(tab.tabId, node);
-			this.resizeObserver.observe(node);
 			this.root.append(node);
 			// Keep the sticky jump-to-end bubble the last child of the pane.
 			this.root.append(this.jumpEndBtn);
@@ -763,14 +760,23 @@ export class ChatView {
 	}
 
 	/**
-	 * Full re-render of one tab's message list. Every render jumps to the
-	 * transcript end and re-pins (the simple policy: a new response, a sent
-	 * prompt and a blocks toggle all land the reader at the bottom); between
-	 * renders the user may scroll up, and only the observer's re-stick
-	 * respects that until the next render.
+	 * Full re-render of one tab's message list. A render jumps to the
+	 * transcript end (the whole policy: when the chat view changes, the pane
+	 * sits at its bottom); between changes the user may scroll up freely,
+	 * and the jump bubble brings them back.
+	 *
+	 * A render counts as a view change only when its output changed size. With
+	 * the Blocks fold on, a hidden tool call or tool result lands as a
+	 * zero-height stub: the events that create and finalize it leave the
+	 * transcript looking exactly as it did, so they must not move the reader —
+	 * the same rule the stream tail enforces with its `tailMode` guard.
 	 */
 	renderTab(tab: TabState): void {
 		const node = this.containerFor(tab);
+		// Measured before the rebuild. A container that is not the shown one is
+		// display:none and reads 0 both ways, so another tab's render can never
+		// move the shared pane either.
+		const height = node.offsetHeight;
 		node.replaceChildren();
 		// replaceChildren already detached this tab's tail; forget the stale node.
 		this.streamNodes.delete(tab.tabId);
@@ -833,7 +839,7 @@ export class ChatView {
 			node.append(row);
 		}
 		this.renderStream(tab);
-		this.scrollToEnd(tab);
+		if (node.offsetHeight !== height) this.scrollToEnd(tab);
 	}
 
 	/** Decide the open state for the block at `index` and build its descriptor. */
@@ -978,7 +984,6 @@ export class ChatView {
 		}
 		// The live tail is the row *after* the last finalized item.
 		streamNode.dataset.chatIndex = String(tab.items.length);
-		const body = el("div", "msg-assistant-body");
 		const blocks = [...tab.streamBlocks.entries()].sort((a, b) => a[0] - b[0]).map(([, block]) => block);
 		// Hidden blocks still occupy indexes, so the visible set may be empty
 		// even mid-thought — that empty tail is exactly the spinner moment.
@@ -987,6 +992,19 @@ export class ChatView {
 		const visibleCount = tab.showBlocks
 			? blocks.length
 			: blocks.filter((b) => !blockHiddenWhenFolded(tab, b)).length;
+		// Indicator-only tail that is ALREADY on screen: a hidden block is
+		// NOT a view change. Keep the node (a replaceChildren would rebuild
+		// the spinner and restart its CSS animation, and while hidden blocks
+		// arrive quickly — one stream event per block — every rebuild reset
+		// the spin: the indicator froze) and do NOT scroll: nothing visible
+		// moved, so a reader who scrolled up stays put. The tail's first
+		// paint (the spinner appearing) and any fold-exempt block still jump
+		// through the rebuild path below.
+		if (visibleCount === 0 && streamNode.dataset.tailMode === "indicator" && streamNode.firstElementChild) {
+			return;
+		}
+		streamNode.dataset.tailMode = visibleCount === 0 ? "indicator" : "blocks";
+		const body = el("div", "msg-assistant-body");
 		if (visibleCount === 0) {
 			body.append(renderRunningIndicator());
 		} else {
@@ -1001,33 +1019,23 @@ export class ChatView {
 		}
 		streamNode.replaceChildren(body);
 		this.scrollToEnd(tab);
-		this.updateJumpEnd();
 	}
 
 	removeTab(tabId: string): void {
 		const node = this.containers.get(tabId);
 		if (node) {
-			this.resizeObserver.unobserve(node);
 			node.remove();
 		}
 		this.containers.delete(tabId);
 		this.streamNodes.delete(tabId);
 		this.thinkingSlots.delete(tabId);
 		this.toolFoldOverrides.delete(tabId);
-		this.scrollMemory.delete(tabId);
 		if (this.shownTabId === tabId) this.shownTabId = undefined;
 		this.updateJumpEnd();
 	}
 
 	showTab(tabId: string): void {
-		const pane = this.root;
 		const switched = this.shownTabId !== tabId;
-		// Park the leaving tab's scroll offset *before* the visibility flip
-		// changes the layout (the hidden container stops contributing height).
-		if (switched && this.shownTabId && this.containers.has(this.shownTabId)) {
-			const stick = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 120;
-			this.scrollMemory.set(this.shownTabId, { top: pane.scrollTop, stick });
-		}
 		this.shownTabId = tabId;
 		for (const [id, node] of this.containers) {
 			node.classList.toggle("chat-hidden", id !== tabId);
@@ -1036,83 +1044,40 @@ export class ChatView {
 			this.updateJumpEnd();
 			return; // re-showing the same tab must not disturb its scroll
 		}
-		const tab = store.tabs.get(tabId);
-		if (!tab) {
-			this.updateJumpEnd();
-			return;
-		}
-		const saved = this.scrollMemory.get(tabId);
-		if (saved && !saved.stick) {
-			// The user was reading mid-transcript: put them back there (the
-			// bubble may need to appear for the restored mid-history position).
-			this.pinnedToEnd = false;
-			pane.scrollTop = saved.top;
-		} else {
-			// First visit or bottom-pinned: end of this tab's own history, never
-			// the offset inherited from the other tab's content height.
-			this.scrollToEnd(tab);
-		}
-		this.updateJumpEnd();
-	}
-
-	/** Distance-to-end check against the shared pane. */
-	private nearEnd(pane: HTMLElement | null): boolean {
-		if (!pane) return true;
-		return pane.scrollHeight - pane.scrollTop - pane.clientHeight < 120;
+		// A tab switch changes the chat view, so it lands at that tab's own
+		// bottom — never at the offset inherited from the other tab's
+		// content height (all containers share the one scrolling pane).
+		this.jumpToEnd();
 	}
 
 	/**
-	 * Whether the pane still sits at the offset the last pin established.
-	 * Only a user scroll moves scrollTop off the pinned offset — pure growth
-	 * leaves it — so this is what lets restickPinned tell "content grew"
-	 * apart from "the user scrolled up". ~1.5px tolerance: subpixel layout
-	 * clamps scrollTop just below the integer scrollHeight-clientHeight we
-	 * recorded; real scroll gestures move far more.
+	 * The whole scroll policy is one rule: whenever the chat view changes, the
+	 * pane sits at its bottom — and jumpToEnd, the bubble's action, is the ONLY
+	 * thing that ever writes scrollTop (renders reach it through scrollToEnd):
+	 * message list rebuild, visible stream-tail render, prompt send, tab
+	 * switch, the jump bubble. There is no observer, no pin state and no per-tab scroll
+	 * memory. Height that appears after a render is not chased by a watcher
+	 * either — the box that grew announces itself with `load` (see the
+	 * constructor) and the pane follows, which is what makes a cold legacy load
+	 * rest on its real bottom. A manual scroll up still holds: the late boxes
+	 * only follow a pane the last jump left at its end.
 	 */
-	private atPinnedOffset(pane: HTMLElement | null): boolean {
-		if (!pane) return true;
-		return this.pinnedToEnd && Math.abs(pane.scrollTop - this.pinnedTop) <= 1.5;
-	}
-
-	/** Jump the pane to the transcript end and (re-)arm the bottom pin. */
 	private scrollToEnd(tab: TabState): void {
-		if (store.activeTabId !== tab.tabId) return;
-		const node = this.containers.get(tab.tabId);
-		if (!node) return;
-		const pane = node.parentElement;
-		if (!pane) return;
-		pane.scrollTop = pane.scrollHeight;
-		this.pinnedToEnd = true;
-		this.pinnedTop = pane.scrollHeight - pane.clientHeight;
-		this.updateJumpEnd();
+		// The pane's offset belongs to the tab being SHOWN, so a background
+		// tab's render — its own stream, its own finalizing messages — must
+		// never move the view the reader is looking at.
+		if (this.shownTabId !== tab.tabId) return;
+		this.jumpToEnd();
 	}
 
 	/**
-	 * Re-stick after asynchronous content growth. A render pins against the
-	 * scrollHeight it can measure synchronously; when height arrives later
-	 * (thumbnail IPC resolves, diagram iframe fits, reflow), a pinned pane
-	 * must follow — but only if scrollTop still sits exactly at the pinned
-	 * offset: any user scroll moves it, so a reader who scrolled up is never
-	 * yanked back down.
+	 * The jump bubble's own action, shared by every render: measure the pane's
+	 * end now and seat the view on it. The one writer of scrollTop in the chat
+	 * view — a render that skipped it would not move the view at all.
 	 */
-	private restickPinned(): void {
-		if (!this.pinnedToEnd) return;
-		if (!this.shownTabId || store.activeTabId !== this.shownTabId) return;
+	private jumpToEnd(): void {
 		const pane = this.root;
-		const max = pane.scrollHeight - pane.clientHeight;
-		if (max - pane.scrollTop < 2) {
-			// Still at the end (content may have shrunk and clamped scrollTop):
-			// refresh the pin so a later growth is recognized as pure growth.
-			this.pinnedTop = max;
-			return;
-		}
-		if (!this.atPinnedOffset(pane)) {
-			// scrollTop moved since the pin: that was the user, not growth.
-			this.pinnedToEnd = false;
-			return;
-		}
 		pane.scrollTop = pane.scrollHeight;
-		this.pinnedTop = pane.scrollHeight - pane.clientHeight;
 		this.updateJumpEnd();
 	}
 }
