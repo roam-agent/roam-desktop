@@ -422,15 +422,56 @@ interface ThinkingSlot {
 	node: HTMLDetailsElement | null;
 }
 
-/** Where/how to render the tab's latest thinking block (open by default),
- * plus the handoff hooks the rendered <details> uses to take the slot over. */
-interface LatestThinking {
-	index: number;
+/** A run of exactly one element (the common case: one row per item). */
+function runOfOne(node: Element, commit?: () => void): Run {
+	return { sig: node.outerHTML, nodes: [node], commit };
+}
+
+/** Render a node list into a throwaway parent, for measuring a run. */
+function scratch(...nodes: Node[]): HTMLElement {
+	const box = el("div");
+	for (const n of nodes) box.append(n);
+	return box;
+}
+
+/** How the tab's single expandable thinking block paints: the open flag plus
+ *  the handoff hooks the rendered <details> uses to take (or keep) the slot.
+ *  Passed to a block render, never to more than one block at a time. */
+interface ThinkingView {
 	open: boolean;
 	/** Claim the slot for this node, folding whatever node held it before. */
 	claim: (node: HTMLDetailsElement) => void;
 	/** Record a user toggle — ignored unless `node` still owns the slot. */
 	toggle: (node: HTMLDetailsElement, open: boolean) => void;
+}
+
+/** A slot view plus which block of the rendered list owns it. */
+interface LatestThinking extends ThinkingView {
+	index: number;
+}
+
+/**
+ * One rendered run of siblings — the nodes a render produced (detached until
+ * ChatView.patchRuns hands them over), the markup signature captured at that
+ * moment, and an optional `commit` for a render carrying a side effect on the
+ * view model (the thinking-slot claim) that may only happen once the run is
+ * known to be the one landing in the DOM.
+ */
+interface Run {
+	sig: string;
+	nodes: ChildNode[];
+	commit?: () => void;
+}
+
+/** Collect a scratch container's freshly rendered children into a run. */
+function runOf(scratch: HTMLElement): Run {
+	const nodes = [...scratch.childNodes];
+	return { sig: nodes.map(nodeHtml).join(""), nodes };
+}
+
+/** outerHTML for elements; text/comment nodes have none. */
+function nodeHtml(node: ChildNode): string {
+	return node.nodeType === 1 ? (node as Element).outerHTML : (node.textContent ?? "");
 }
 
 function renderAssistantBlocks(
@@ -621,16 +662,40 @@ export class ChatView {
 	 * starts streaming (`settled`), so only a new thinking block reopens the
 	 * default. A manual toggle (`touched`) pins the block to the user's choice
 	 * instead. The node reference is what makes
-	 * folding reliable: the message list is only rebuilt on `chat`/`status`
-	 * events, so when a new block takes the slot from one that is still on screen
-	 * (the previous turn's thinking sitting in a finalized item), the loser is
-	 * folded explicitly instead of waiting for a re-render that only comes when
-	 * the incoming message finalizes.
+	 * folding reliable: a block keeps its <details> node across renders (the list
+	 * is patched, not rebuilt), so when a new block takes the slot from one that is
+	 * still on screen (the previous turn's thinking sitting in a finalized item),
+	 * the loser is folded explicitly instead of waiting for a render that only
+	 * comes when the incoming message finalizes.
 	 */
 	private thinkingSlots = new Map<string, ThinkingSlot>();
 	/** Per-tab manual open/close overrides for agent bash tool rows, keyed by
-	 *  toolCallId — survives the full re-renders that chat events trigger. */
+	 *  toolCallId — survives the row patches that chat events trigger. */
 	private toolFoldOverrides = new Map<string, Map<string, boolean>>();
+	/**
+	 * Per-tab rendered row runs, index-aligned with the rows `renderTab` paints
+	 * for `tab.items`. Patching against this instead of rebuilding the whole
+	 * transcript is what keeps a block creation from resetting the rows already
+	 * on screen: an unchanged run keeps its nodes (and with them the fitted
+	 * height of a diagram figure, the inner scroll offset of a diff card, the
+	 * spin phase of the running indicator and the reader's text selection).
+	 */
+	private rowCache = new Map<string, Run[]>();
+	/** Same, for the live stream tail's blocks (children of its body), so a
+	 *  delta rebuilds only the block that actually grew. */
+	private tailCache = new Map<string, Run[]>();
+	/** The fold state the tab was last rendered with, so a blocks toggle reads
+	 *  as a view change even when nothing in view is folded (the flip is a user
+	 *  gesture on the whole transcript, but with no hidden block its rebuild
+	 *  produces byte-identical rows and the height gate alone would miss it). */
+	private blocksShown = new Map<string, boolean>();
+	/** Was the tab's newest block in flight at its last render? A running tool
+	 *  call must NOT keep the pane pinned to the bottom: its card grows while the
+	 *  arguments stream and the executor works, and following every step of that
+	 *  made the view jitter for the whole run. The pane holds still while a block
+	 *  runs and lands at the bottom once, on the transition that matters — the
+	 *  block's status becoming done/error. */
+	private inFlight = new Map<string, boolean>();
 
 	/** Fold policy handed to assistant renders. Only AUTO_OPEN_TOOLS rows
 	 *  auto-open: the newest of the current turn unfolds while it streams
@@ -760,26 +825,177 @@ export class ChatView {
 	}
 
 	/**
-	 * Full re-render of one tab's message list. A render jumps to the
-	 * transcript end (the whole policy: when the chat view changes, the pane
-	 * sits at its bottom); between changes the user may scroll up freely,
-	 * and the jump bubble brings them back.
+	 * Reconcile a parent's rendered children with `descs`, reusing the runs whose
+	 * markup did not change.
 	 *
-	 * A render counts as a view change only when its output changed size. With
-	 * the Blocks fold on, a hidden tool call or tool result lands as a
-	 * zero-height stub: the events that create and finalize it leave the
-	 * transcript looking exactly as it did, so they must not move the reader —
+	 * Every descriptor renders to a DETACHED node first, so its markup can be
+	 * compared before anything touches the live tree: an unchanged run keeps its
+	 * nodes, a changed one is swapped in at the position it held. The signature
+	 * is the markup captured at render time and never re-read from the DOM, so a
+	 * manual fold — a class/attribute write on a kept node — reads as unchanged
+	 * instead of being rebuilt (and re-folded) out from under the user.
+	 *
+	 * Runs are index-aligned with `cache` (the previous render of this same
+	 * region). The transcript is append-mostly, so a run that moved — a delivered
+	 * echo taking its true transcript slot — is not relocated but rebuilt at the
+	 * indexes it touched: re-parenting a kept node would reload its iframe and
+	 * drop its text selection, which is the very thing this avoids.
+	 */
+	private patchRuns(parent: HTMLElement, descs: Array<() => Run>, cache: Run[]): Run[] {
+		const runs: Run[] = [];
+		// The child the next run has to start at. Walking it forward keeps the DOM
+		// order equal to the item order, and makes an appended row land before the
+		// live stream tail whenever one is on screen.
+		let pointer: ChildNode | null = parent.firstChild;
+		for (const [i, make] of descs.entries()) {
+			const fresh = make();
+			const old = cache[i];
+			const lastOld = old ? old.nodes[old.nodes.length - 1] ?? null : null;
+			const head = old?.nodes[0];
+			const inPlace = !!head && head.parentNode === parent && pointer === head;
+			if (inPlace && old!.sig === fresh.sig) {
+				pointer = lastOld ? lastOld.nextSibling : pointer;
+				runs.push(old!);
+				continue;
+			}
+			// The render disagrees with the cached signature, but the row on screen may
+			// already say what this render wants: a manual fold writes to the live node
+			// (open/class), so the markup the user produced equals the fresh one and the
+			// only difference is the stale signature. Adopt it and keep the node —
+			// rebuilding here would throw away the fold the user just made, along with
+			// the row's inner scroll offset. Only a genuine policy change (the slot
+			// settling, a status flip) falls through to the rebuild below.
+			if (inPlace && old!.nodes.map(nodeHtml).join("") === fresh.sig) {
+				old!.sig = fresh.sig;
+				pointer = lastOld ? lastOld.nextSibling : pointer;
+				runs.push(old!);
+				continue;
+			}
+			// Fresh nodes go in ahead of the pointer, the run they displace comes
+			// out, and the pointer picks up after the last node that landed.
+			for (const n of fresh.nodes) parent.insertBefore(n, pointer);
+			if (old && head?.parentNode === parent) for (const n of old.nodes) n.remove();
+			const last = fresh.nodes[fresh.nodes.length - 1] ?? null;
+			pointer = last ? last.nextSibling : pointer;
+			// Only a run that actually landed may run its side effect: claiming the
+			// thinking slot folds the node it displaces, so a run built only to be
+			// compared must not take it.
+			fresh.commit?.();
+			runs.push(fresh);
+		}
+		// Rows the list no longer has.
+		for (let i = descs.length; i < cache.length; i++) for (const n of cache[i]!.nodes) n.remove();
+		return runs;
+	}
+
+	/**
+	 * Wrap the slot view so a trial render cannot steal it: `claim` (which folds
+	 * the node it displaces) is deferred to `commit`, and patchRuns only calls
+	 * commit for the run that lands. Without this, rendering an unchanged row
+	 * just to compare it would fold the thinking block the user opened.
+	 */
+	private trialThinking(thinking: LatestThinking): { view: LatestThinking; commit: () => void } {
+		let held: HTMLDetailsElement | null = null;
+		return {
+			view: {
+				index: thinking.index,
+				open: thinking.open,
+				toggle: thinking.toggle,
+				claim: (node) => {
+					held = node;
+				}
+			},
+			commit: () => {
+				if (held) thinking.claim(held);
+			}
+		};
+	}
+
+	/** The tab's newest tail block is a tool call that has not returned yet. */
+	private tailInFlight(tab: TabState): boolean {
+		// The live tail is ahead of the transcript, and its highest content index
+		// is what sits under the reader's eyes: a toolCall there is mid-flight
+		// until its execution ends.
+		let newest = -1;
+		let newestTool: string | null = null;
+		for (const [index, block] of tab.streamBlocks) {
+			if (index > newest) {
+				newest = index;
+				newestTool = block.type === "toolCall" ? block.id : null;
+			}
+		}
+		if (newestTool !== null) return toolCallStatus(tab, newestTool) === "running";
+		if (newest >= 0) return false; // a live text/thinking block: keep following
+		// Nothing streams (the message finalized, or the run sits between
+		// messages): the transcript's newest tool-call block decides — a call the
+		// model emitted but that has not returned is just as busy. Once the turn
+		// itself is over, nothing is in flight.
+		if (!tab.streaming) return false;
+		for (let i = tab.items.length - 1; i >= 0; i--) {
+			const item = tab.items[i]!;
+			// The trailing assistant message holds the tail; anything else — a user
+			// echo, a tool result, a notice — means nothing is waiting any more.
+			if (item.kind !== "assistant") return false;
+			const blocks = assistantContent(item.message);
+			for (let j = blocks.length - 1; j >= 0; j--) {
+				const block = blocks[j]!;
+				if (block.type !== "toolCall") continue;
+				return toolCallStatus(tab, block.id) === "running";
+			}
+			return false;
+		}
+		return false;
+	}
+
+	/**
+	 * Scroll policy for one render: `running` suppresses every follow (a block is
+	 *  working, its growth is not something to chase), `settled` marks the render
+	 *  where a working block stopped — the one moment the pane finally lands at
+	 *  its bottom. The transition is consumed, so exactly one jump follows it.
+	 */
+	private tailFollow(tab: TabState): { running: boolean; settled: boolean } {
+		const running = this.tailInFlight(tab);
+		const settled = this.inFlight.get(tab.tabId) === true && !running;
+		this.inFlight.set(tab.tabId, running);
+		return { running, settled };
+	}
+
+	/**
+	 * Re-render one tab's message list. Rows whose markup did not change keep
+	 * their nodes (patchRuns), so creating a block — a tool call, a thinking
+	 * card, a notice — no longer resets the blocks already on screen: a diagram
+	 * figure does not reload, an expanded card keeps its inner scroll offset and
+	 * spin phase, and the reader's text selection survives.
+	 *
+	 * A render still moves the pane only when its output changed size AND the
+	 * change concerns the reader — pinned at the end, or landing at the tail
+	 * where the next line is (the whole policy: when the chat view changes the
+	 * pane sits at its bottom; between changes the user scrolls freely and the
+	 * jump bubble brings them back). Node
+	 * reuse is what makes that gate honest: a full rebuild handed back a figure
+	 * iframe at its compact default height where the live one had fitted to its
+	 * content, and that fake size change is what yanked the reader to the bottom
+	 * on events that moved nothing they were looking at. With the Blocks fold on,
+	 * a hidden tool call or tool result still lands as a zero-height placeholder,
+	 * so it changes neither the rows nor the height and leaves the reader alone —
 	 * the same rule the stream tail enforces with its `tailMode` guard.
 	 */
 	renderTab(tab: TabState): void {
 		const node = this.containerFor(tab);
-		// Measured before the rebuild. A container that is not the shown one is
+		// Measured before the patch. A container that is not the shown one is
 		// display:none and reads 0 both ways, so another tab's render can never
 		// move the shared pane either.
 		const height = node.offsetHeight;
-		node.replaceChildren();
-		// replaceChildren already detached this tab's tail; forget the stale node.
-		this.streamNodes.delete(tab.tabId);
+		// Scroll rule: the pane only lands at its end because the END of the view
+		// genuinely moved. A row that merely got patched is not such a move, and
+		// neither is one that grew upstream while the reader is parked upstream —
+		// so the height branch needs `atEnd` (already glued) or `tailChanged`
+		// (the arrival IS the end of the view).
+		const atEnd = this.root.scrollHeight - this.root.scrollTop - this.root.clientHeight < JUMP_END_PX;
+		const cache = this.rowCache.get(tab.tabId) ?? [];
+		// The stream tail lives in this container too. Its node stays (renderStream
+		// patches its blocks in place) — an in-flight turn's blocks are legacy rows
+		// as much as the finalized ones, and the tail owns the row region's end.
 		// The stream tail owns the latest-thinking slot when it is thinking;
 		// otherwise it belongs to the last finalized thinking block — but only
 		// while that block is still the newest exchange: once the next user message
@@ -821,25 +1037,40 @@ export class ChatView {
 				if (!live.has(id)) toolOverrides.delete(id);
 			}
 		}
+		// Rendering the slot item is where the block claims the slot, and claiming
+		// folds the node it displaces — so the claim waits for the patch.
+		const trial = openOn ? this.trialThinking(openOn.thinking) : undefined;
+		const descs: Array<() => Run> = [];
 		for (const [i, item] of tab.items.entries()) {
 			// A bash toolResult's content renders inside its tool-call card;
 			// a separate row below it would just repeat the output.
 			if (isCardedBashResult(tab, item)) continue;
-			const row = this.renderItem(
-				tab,
-				item,
-				i,
-				lastAutoOpenId,
-				openOn && openOn.item === i ? openOn.thinking : undefined
-			);
+			const owns = !!trial && openOn?.item === i;
+			const view = owns ? trial!.view : undefined;
+			const commit = owns ? trial!.commit : undefined;
 			// Addressable row index for the in-session message search
 			// (message-search.ts): every transcript row carries its own index, so the
 			// search never has to assume anything about the pane's child order.
-			row.dataset.chatIndex = String(i);
-			node.append(row);
+			descs.push(() => {
+				const row = this.renderItem(tab, item, i, lastAutoOpenId, view);
+				row.dataset.chatIndex = String(i);
+				return runOfOne(row, commit);
+			});
 		}
+		const runs = this.patchRuns(node, descs, cache);
+		this.rowCache.set(tab.tabId, runs);
+		const flipped = this.blocksShown.get(tab.tabId) !== tab.showBlocks;
+		this.blocksShown.set(tab.tabId, tab.showBlocks);
+		// Claim the transition before renderStream, which consults the same map for
+		// its own gate: renderTab below owns the settle jump.
+		const follow = this.tailFollow(tab);
 		this.renderStream(tab);
-		if (node.offsetHeight !== height) this.scrollToEnd(tab);
+		// A blocks flip is a deliberate whole-transcript gesture even when it
+		// repaints nothing. Otherwise the height has to have moved: a
+		// fold-hidden append is 0px tall, so it does not, and an upstream change
+		// only chases a reader who was already at the bottom.
+		const tailChanged = runs.length !== cache.length || runs[runs.length - 1] !== cache[cache.length - 1];
+		if (flipped || follow.settled || (!follow.running && node.offsetHeight !== height && (atEnd || tailChanged))) this.scrollToEnd(tab);
 	}
 
 	/** Decide the open state for the block at `index` and build its descriptor. */
@@ -955,12 +1186,19 @@ export class ChatView {
 	}
 
 	refreshTools(tab: TabState): void {
-		// Tool status changes are infrequent; a full re-render keeps the code path
-		// simple and preserves streaming node identity.
+		// Tool status changes are infrequent; re-rendering the whole list keeps the
+		// code path simple, and patchRuns makes it cheap: only the rows whose
+		// markup actually changed are rebuilt.
 		this.renderTab(tab);
 	}
 
-	/** Update (or create) the live streaming tail. */
+	/**
+	 * Update (or create) the live streaming tail. Its blocks patch in place, so a
+	 * delta grows one block and rebuilds exactly that one: the diff card that
+	 * finalized a moment ago, a figure already on screen and the running spinner
+	 * keep their nodes, folds and scroll offsets. As with renderTab, the pane only
+	 * follows a tail that changed size.
+	 */
 	renderStream(tab: TabState): void {
 		const node = this.containerFor(tab);
 		// With work blocks hidden the tail still needs a home while the turn
@@ -970,6 +1208,7 @@ export class ChatView {
 		if (current?.parentElement === node && tab.streamBlocks.size === 0 && !indicatorOnly) {
 			current.remove();
 			this.streamNodes.delete(tab.tabId);
+			this.tailCache.delete(tab.tabId);
 			this.updateJumpEnd();
 			return;
 		}
@@ -1004,21 +1243,55 @@ export class ChatView {
 			return;
 		}
 		streamNode.dataset.tailMode = visibleCount === 0 ? "indicator" : "blocks";
-		const body = el("div", "msg-assistant-body");
+		// The body persists with the tail node, which is what makes the block runs
+		// patchable across stream events.
+		let host = streamNode.firstElementChild as HTMLElement | null;
+		if (!host || !host.classList.contains("msg-assistant-body")) {
+			host = el("div", "msg-assistant-body");
+			streamNode.replaceChildren(host);
+			this.tailCache.delete(tab.tabId);
+		}
+		const body = host;
+		const before = streamNode.offsetHeight;
+		const cache = this.tailCache.get(tab.tabId) ?? [];
 		if (visibleCount === 0) {
-			body.append(renderRunningIndicator());
+			// The spinner is a run like any other: identical markup keeps the
+			// existing node, so a folded block landing here neither resets the spin
+			// nor moves the reader.
+			this.tailCache.set(
+				tab.tabId,
+				this.patchRuns(body, [() => runOf(scratch(renderRunningIndicator()))], cache)
+			);
 		} else {
 			const thinkingIndex = lastThinkingIndex(blocks);
-			renderAssistantBlocks(
-				tab,
-				blocks,
-				body,
-				thinkingIndex >= 0 ? this.resolveThinking(tab.tabId, blocks, thinkingIndex, tab.streaming) : undefined,
-				this.toolFoldFor(tab, this.lastAutoOpenToolCallId(tab))
-			);
+			const thinking =
+				thinkingIndex >= 0
+					? this.resolveThinking(tab.tabId, blocks, thinkingIndex, tab.streaming)
+					: undefined;
+			const trial = thinking ? this.trialThinking(thinking) : undefined;
+			// Each block renders on its own, so the slot view has to address index 0
+			// of the one-block list rather than its index in the turn.
+			const view: ThinkingView & { index: number } | undefined = trial
+				? { ...trial.view, index: 0 }
+				: undefined;
+			const toolFold = this.toolFoldFor(tab, this.lastAutoOpenToolCallId(tab));
+			const descs: Array<() => Run> = blocks.map((block, i) => () => {
+				const owns = i === thinkingIndex;
+				const box = el("div");
+				if (!tab.showBlocks && blockHiddenWhenFolded(tab, block)) {
+					// A folded block paints nothing but still holds its index: the
+					// placeholder keeps a later un-fold from landing at the end.
+					box.append(document.createComment(""));
+					return { ...runOf(box), commit: owns ? trial?.commit : undefined };
+				}
+				renderAssistantBlocks(tab, [block], box, owns ? view : undefined, toolFold);
+				return { ...runOf(box), commit: owns ? trial?.commit : undefined };
+			});
+			this.tailCache.set(tab.tabId, this.patchRuns(body, descs, cache));
 		}
-		streamNode.replaceChildren(body);
-		this.scrollToEnd(tab);
+		// A running block's growth never pins; the render where it stopped does.
+		const follow = this.tailFollow(tab);
+		if (follow.settled || (!follow.running && streamNode.offsetHeight !== before)) this.scrollToEnd(tab);
 	}
 
 	removeTab(tabId: string): void {
@@ -1028,6 +1301,10 @@ export class ChatView {
 		}
 		this.containers.delete(tabId);
 		this.streamNodes.delete(tabId);
+		this.rowCache.delete(tabId);
+		this.tailCache.delete(tabId);
+		this.blocksShown.delete(tabId);
+		this.inFlight.delete(tabId);
 		this.thinkingSlots.delete(tabId);
 		this.toolFoldOverrides.delete(tabId);
 		if (this.shownTabId === tabId) this.shownTabId = undefined;
