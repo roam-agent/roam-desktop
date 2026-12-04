@@ -148,6 +148,42 @@ function renderToolRow(
 	return row;
 }
 
+/**
+ * Open a prompt attachment with the OS default application (folders land in
+ * Finder/Explorer). `shell.openPath` resolves to "" on success and an error
+ * string otherwise — a file moved or deleted since the prompt is the common
+ * miss — so any non-empty result has to surface: a click that silently does
+ * nothing reads exactly like a broken link.
+ */
+function openAttachment(path: string): void {
+	try {
+		void window.pi.openPath(path).then(
+			(err) => {
+				if (err) notify(err, "error");
+			},
+			(e) => notify(String((e && e.message) || e), "error"),
+		);
+	} catch (e) {
+		notify(String((e as Error)?.message ?? e), "error");
+	}
+}
+
+/**
+ * Attachment chip of a *sent* prompt. Unlike the composer's pending chips
+ * (which carry a ×) these are history, so they are links: the whole chip
+ * opens the file and the trailing ↗ says so. Every attachment gets one,
+ * images included — an image whose thumbnail is still loading (or failed to
+ * read) must still offer a way to the file.
+ */
+function attachmentChip(path: string): HTMLElement {
+	const name = path.split(/[/\\]/).pop() || path;
+	const chip = el("span", "attachment-chip attachment-chip-link");
+	chip.title = `Open ${path}`;
+	chip.append("📎", el("span", "attachment-chip-name", name), el("span", "attachment-chip-open", "↗"));
+	chip.addEventListener("click", () => openAttachment(path));
+	return chip;
+}
+
 function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement {
 	const row = el("div", "msg msg-user");
 	const bubble = el("div", "msg-user-bubble");
@@ -191,37 +227,31 @@ function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement 
 	if (item.attachments && item.attachments.length > 0) {
 		const chipRow = el("div", "msg-user-attachments");
 		for (const path of item.attachments) {
-			const name = path.split(/[/\\]/).pop() || path;
+			// One cell per attachment: the thumbnail (images only) stacked over the
+			// clickable chip, so the file stays reachable however the read goes.
+			const cell = el("div", "attachment-item");
+			cell.append(attachmentChip(path));
 			if (isImagePath(path)) {
-				const chip = el("span", "attachment-chip");
-				chip.title = path;
-				chip.append("📎 ");
-				chip.append(el("span", "attachment-chip-name", name));
 				const img = document.createElement("img");
 				img.className = "msg-user-image";
-				img.title = path;
+				img.title = `Open ${path}`;
+				img.addEventListener("click", () => openAttachment(path));
 				const settled = thumbSrcSync(path);
 				if (settled) {
 					img.src = settled; // a re-render keeps the row height: no jump, no flicker
-					chipRow.append(img);
-				} else if (settled === null) {
-					chipRow.append(chip); // unreadable -> plain chip
-				} else {
-					// First paint of this attachment: the row is short until the read
-					// lands, and the `load` listener follows it (see the constructor).
-					chipRow.append(img);
+					cell.prepend(img);
+				} else if (settled !== null) {
+					// First paint of this attachment: the cell is short (a src-less
+					// thumbnail is display:none) until the read lands, and the `load`
+					// listener follows it (see the constructor).
+					cell.prepend(img);
 					void thumbSrc(path).then((src) => {
 						if (src) img.src = src;
-						else chipRow.replaceChild(chip, img); // unreadable -> plain chip
+						else img.remove(); // unreadable -> chip only
 					});
-				}
-			} else {
-				const chip = el("span", "attachment-chip");
-				chip.title = path;
-				chip.append("📎 ");
-				chip.append(el("span", "attachment-chip-name", name));
-				chipRow.append(chip);
+				} // settled === null (unreadable) -> chip only
 			}
+			chipRow.append(cell);
 		}
 		row.append(chipRow);
 	}

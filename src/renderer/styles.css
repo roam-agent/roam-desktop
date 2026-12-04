@@ -785,6 +785,12 @@ body {
 	border: 1px solid var(--border);
 	border-radius: var(--radius);
 	object-fit: cover;
+	cursor: pointer;
+}
+
+/* The thumbnail is a link to the file, same as the chip under it. */
+.msg-user-image:hover {
+	border-color: var(--accent);
 }
 
 /* No src yet (data URL still loading) or unreadable -> collapses away. */
@@ -1238,9 +1244,11 @@ iframe.diagram-embed-html {
 	object-fit: contain;
 }
 
+/* The caption reads left to right: title, then its size token right beside it;
+ * only the Open action stays pinned to the trailing edge. */
 .image-embed-cap {
 	display: flex;
-	justify-content: space-between;
+	justify-content: flex-start;
 	align-items: center;
 	gap: 8px;
 	margin-top: 3px;
@@ -1248,11 +1256,20 @@ iframe.diagram-embed-html {
 	color: var(--text-dim);
 }
 
+.image-embed-title {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 .image-embed-meta {
-	margin-left: auto;
+	flex: 0 0 auto;
+	white-space: nowrap;
 }
 
 .image-open {
+	margin-left: auto;
 	font: inherit;
 	font-size: 11px;
 	color: var(--accent);
@@ -1550,6 +1567,38 @@ iframe.diagram-embed-html {
 
 .attachment-chip-remove:hover {
 	color: var(--danger);
+}
+
+/* A *sent* prompt stacks the image over its chip; the cell keeps both rows of
+   the stack right-aligned and lets the chip name shrink on its own. */
+.attachment-item {
+	display: inline-flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 4px;
+	min-width: 0;
+}
+
+/* Sent attachments are links: clicking the chip opens the file (folders land
+   in Finder/Explorer), so the affordance must show before the click. */
+.attachment-chip-link {
+	cursor: pointer;
+}
+
+.attachment-chip-link:hover {
+	border-color: var(--accent);
+	background: var(--bg-hover);
+}
+
+.attachment-chip-link:hover .attachment-chip-name {
+	text-decoration: underline;
+}
+
+.attachment-chip-open {
+	flex: 0 0 auto;
+	color: var(--accent);
+	font-size: 11px;
+	line-height: 1;
 }
 
 /* Fixed 3-line height (rows=3 + no autosize); longer drafts scroll inside. */
