@@ -34,6 +34,7 @@ import {
 	type SessionListItemDTO,
 	type SessionMetaDTO,
 	type SkillDTO,
+	type TabCloseResult,
 	type TabDescriptor,
 	type TaskDTO,
 } from "../shared/ipc-types.ts";
@@ -893,12 +894,21 @@ export class SessionHost {
 		}
 	}
 
-	async closeTab(tabId: string): Promise<void> {
+	/**
+	 * Close a tab, disposing its runtime. Resolves with the transcript the tab
+	 * owned, read BEFORE disposal (the runtime flushes its transcript on the way
+	 * out): the packages-changed restart resumes that file, and taking it from
+	 * the live session instead of the renderer's mirrored meta means a tab that
+	 * missed a meta push still comes back with its history and its title.
+	 */
+	async closeTab(tabId: string): Promise<TabCloseResult> {
 		const tab = this.tabs.get(tabId);
-		if (!tab) return;
+		if (!tab) return {};
 		this.tabs.delete(tabId);
 		this.dialogs.cancelForTab(tabId);
+		const sessionFile = tab.runtime?.session.sessionFile;
 		await this.destroyTab(tab);
+		return sessionFile ? { sessionFile } : {};
 	}
 
 	/**

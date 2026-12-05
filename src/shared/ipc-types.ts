@@ -159,6 +159,16 @@ export interface EnsureResult {
 	profileName?: string | null;
 }
 
+/**
+ * Returned by closeTab. `sessionFile` is the transcript the tab owned at the
+ * moment it was disposed — read main-side before the runtime is destroyed, so
+ * it is authoritative where the renderer's mirrored `meta.sessionFile` is only
+ * as fresh as the last meta push. The packages-changed restart resumes this.
+ */
+export interface TabCloseResult {
+	sessionFile?: string;
+}
+
 export interface CompactResultDTO {
 	tokensBefore: number;
 	/** Estimated post-compaction tokens; absent when not computable. */
@@ -656,6 +666,7 @@ export const IPC = {
 		packagesInstall: "packages:install",
 		packagesRemove: "packages:remove",
 		packagesUpdate: "packages:update",
+		packagesCancel: "packages:cancel",
 		packagesTools: "packages:tools",
 		mcpSnapshot: "mcp:snapshot",
 		mcpCheck: "mcp:check",
@@ -709,7 +720,7 @@ export interface PiApi {
 	runBash(tabId: string, requestId: string, command: string, excludeFromContext: boolean): Promise<BashResultDTO>;
 	/** Cancel the tab's running bash command(s). */
 	abortBash(tabId: string): Promise<void>;
-	closeTab(tabId: string): Promise<void>;
+	closeTab(tabId: string): Promise<TabCloseResult>;
 	/** Switch the tab's profile: disposes the runtime and starts a fresh session
 	 *  under the new profile's agent dir; returns that session's snapshot. */
 	setTabProfile(tabId: string, profileName: string | null): Promise<EnsureResult>;
@@ -861,6 +872,8 @@ export interface PiApi {
 	removePackage(source: string): Promise<PackageDTO[]>;
 	/** Omit source to update every configured package. */
 	updatePackages(source?: string): Promise<PackageDTO[]>;
+	/** Stop the running install/remove/update; resolves false when none ran. */
+	cancelPackageOp(): Promise<boolean>;
 	/** Merged mcp.json view for one target: servers + load errors + file paths. */
 	mcpSnapshot(target: McpTargetDTO): Promise<McpSnapshotDTO>;
 	/** Connect to every enabled server and report state/tools (spawns stdio kids). */

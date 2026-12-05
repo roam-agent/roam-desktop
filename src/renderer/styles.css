@@ -2307,6 +2307,24 @@ iframe.diagram-embed-html {
 	font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
 	color: var(--text-dim);
 	word-break: break-all;
+	/* The running op's Cancel button sits inline after its message. */
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.pkg-status-text {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.pkg-status-cancel {
+	flex: 0 0 auto;
+	padding: 2px 10px;
+	font-size: 11px;
+	font-family: inherit;
+	word-break: normal;
 }
 
 .pkg-status-error {

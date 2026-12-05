@@ -99,6 +99,13 @@ function init(): void {
 	const pkgUpdateAllBtn = el("button", "dialog-btn", "Update all") as HTMLButtonElement;
 	pkgToolbar.append(pkgAddBtn, pkgUpdateAllBtn);
 	const pkgStatus = el("div", "pkg-status"); // hidden while empty
+	const pkgStatusText = el("span", "pkg-status-text");
+	// Sits right after the running op's message so the cancel affordance is
+	// where the eye already is; hidden whenever no op runs.
+	const pkgCancelBtn = el("button", "dialog-btn pkg-status-cancel", "Cancel") as HTMLButtonElement;
+	pkgCancelBtn.title = "Cancel the running operation";
+	pkgCancelBtn.style.display = "none";
+	pkgStatus.append(pkgStatusText, pkgCancelBtn);
 	const pkgListBox = el("div", "pkg-list");
 	content.append(pkgToolbar, pkgStatus, pkgListBox);
 
@@ -120,15 +127,32 @@ function init(): void {
 	content.append(pkgToolRows);
 
 	let pkgBusy = false; // a mutation is running — buttons disabled
+	let pkgCancelling = false; // a cancel was requested, the op hasn't settled yet
 	let pkgLoaded = false;
 	let pkgList: PackageDTO[] | null = null;
 	let pkgTools: { npm: string | null; git: string | null } | null = null;
 
+	const syncCancelBtn = (): void => {
+		pkgCancelBtn.style.display = pkgBusy && pkgStatusText.textContent ? "" : "none";
+		pkgCancelBtn.disabled = pkgCancelling;
+		pkgCancelBtn.textContent = pkgCancelling ? "Cancelling…" : "Cancel";
+	};
+
 	const setPkgStatus = (message: string, kind: "info" | "error" = "info"): void => {
-		pkgStatus.textContent = message;
+		pkgStatusText.textContent = message;
 		pkgStatus.classList.toggle("pkg-status-error", kind === "error");
 		pkgStatus.style.display = message ? "" : "none";
+		syncCancelBtn();
 	};
+
+	pkgCancelBtn.addEventListener("click", () => {
+		if (!pkgBusy || pkgCancelling) return;
+		pkgCancelling = true;
+		syncCancelBtn();
+		// The button label carries the state (the op's own progress messages keep
+		// arriving); it settles with PACKAGE_CANCELLED once the killed child exits.
+		void window.pi.cancelPackageOp().catch(() => undefined);
+	});
 
 	const renderPackages = (list: PackageDTO[]): void => {
 		pkgListBox.replaceChildren();
@@ -181,8 +205,11 @@ function init(): void {
 	/** One mutation lifecycle: busy flag + status line, then list refresh. */
 	const errorMessage = (err: unknown): string =>
 		String((err as Error)?.message ?? err).replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, "");
+	/** Keep in sync with `PACKAGE_CANCELLED` in src/main/packages.ts. */
+	const PACKAGE_CANCELLED = "Cancelled.";
 	const runPkgOp = (label: string, op: Promise<PackageDTO[]>): void => {
 		pkgBusy = true;
+		pkgCancelling = false;
 		pkgAddBtn.disabled = true;
 		pkgUpdateAllBtn.disabled = true;
 		if (pkgList !== null) renderPackages(pkgList); // re-render with disabled buttons
@@ -194,13 +221,25 @@ function init(): void {
 				renderPackages(list);
 				setPkgStatus("");
 			},
-			(err) => setPkgStatus(errorMessage(err), "error"),
+			(err) => {
+				const message = errorMessage(err);
+				if (message === PACKAGE_CANCELLED) {
+					// A killed install can leave a half-written checkout behind, so
+					// re-read rather than trusting the stale list.
+					setPkgStatus("Cancelled.");
+					refreshPackages();
+					return;
+				}
+				setPkgStatus(message, "error");
+			},
 		);
 		op.finally(() => {
 			pkgBusy = false;
+			pkgCancelling = false;
 			pkgAddBtn.disabled = false;
 			pkgUpdateAllBtn.disabled = pkgList !== null && pkgList.length === 0;
 			if (pkgList !== null) renderPackages(pkgList);
+			syncCancelBtn();
 		});
 	};
 

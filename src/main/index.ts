@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell } from "electron";
 import type { MenuItemConstructorOptions } from "electron";
 import { isImagePath } from "../shared/attachments.ts";
-import { IPC, type CompactionPatch, type DirEntryDTO, type ListDirResultDTO, type McpPatchScopeDTO, type McpTargetDTO, type PackageToolsSettingsDTO, type PermissionMode, type ProfileDTO, type ThemeMode } from "../shared/ipc-types.ts";
+import { IPC, type CompactionPatch, type DirEntryDTO, type ListDirResultDTO, type McpPatchScopeDTO, type McpTargetDTO, type PackageProgressDTO, type PackageToolsSettingsDTO, type PermissionMode, type ProfileDTO, type ThemeMode } from "../shared/ipc-types.ts";
 import { LoginBridge } from "./auth-bridge.ts";
 import { openInNewTab } from "./browser-link.ts";
 import { DialogBridge } from "./dialogs.ts";
@@ -354,6 +354,22 @@ function openPackagesWindow(): void {
 	guardNavigation(packagesWindow);
 	installContextMenu(packagesWindow);
 	packagesWindow.loadFile(path.join(__dirname, "renderer/packages.html"));
+	// A running install/remove/update owns npm/git children and the package
+	// store's lock: closing the window would leave the user no way to see or
+	// cancel it (and the app would carry on writing packages in the background).
+	// Every close path funnels through this event — the menu's close role, ⌘W/
+	// Ctrl+W (`stripWindowMenu` maps it to win.close()), and the traffic-light
+	// button — so one guard covers them all. `quitting` (app teardown) is exempt.
+	packagesWindow.on("close", (event) => {
+		if (quitting || !packageStore.busy) return;
+		event.preventDefault();
+		packagesWindow?.webContents.send(IPC.push.packagesProgress, {
+			action: "install",
+			source: "",
+			type: "error",
+			message: "An operation is still running — cancel it before closing this window.",
+		} satisfies PackageProgressDTO);
+	});
 	packagesWindow.on("closed", () => {
 		packagesWindow = null;
 	});
@@ -682,6 +698,7 @@ function registerIpc(): void {
 	ipcMain.handle(IPC.invoke.packagesInstall, (_e, source: string) => packageStore.install(source));
 	ipcMain.handle(IPC.invoke.packagesRemove, (_e, source: string) => packageStore.remove(source));
 	ipcMain.handle(IPC.invoke.packagesUpdate, (_e, source?: string) => packageStore.update(source));
+	ipcMain.handle(IPC.invoke.packagesCancel, () => packageStore.cancel());
 	ipcMain.handle(IPC.invoke.packagesTools, () => packageStore.checkTools());
 
 	// MCP (Settings → MCP pane). Reads resolve to a merged snapshot; every write

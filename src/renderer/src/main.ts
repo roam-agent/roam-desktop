@@ -161,18 +161,23 @@ async function restartAllSessions(): Promise<void> {
 		const reopened: (string | null)[] = snapshots.map(() => null);
 		for (const snap of snapshots) {
 			// Close first: the runtime must flush and release the transcript
-			// before we can resume the same session file in a new tab.
-			await window.pi.closeTab(snap.tabId);
+			// before we can resume the same session file in a new tab. The close
+			// reports the transcript the tab actually owned, which beats the
+			// renderer's mirrored meta (that copy is only as fresh as the last
+			// meta push, and a tab that missed one would silently reopen empty —
+			// i.e. come back as "New session").
+			const closed = await window.pi.closeTab(snap.tabId);
 			store.removeTab(snap.tabId);
+			const resumePath = closed?.sessionFile ?? snap.resumePath;
 			const desc = await window.pi.createTab({ cwd: snap.cwd, profileName: snap.profileName });
 			const tab = store.addTab(desc);
 			if (snap.permissionMode) tab.permissionMode = snap.permissionMode;
 			tab.draft = snap.draft;
 			tab.draftAttachments = snap.draftAttachments;
 			tab.draftFolders = snap.draftFolders;
-			if (snap.resumePath) {
+			if (resumePath) {
 				try {
-					const ensure = await window.pi.ensureSession(tab.tabId, snap.resumePath);
+					const ensure = await window.pi.ensureSession(tab.tabId, resumePath);
 					store.applyEnsure(tab, ensure);
 				} catch (err) {
 					// Keep the fresh tab (same cwd/profile/draft) so one bad

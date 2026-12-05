@@ -380,6 +380,11 @@ class Store {
 		rebuildToolBlocks(tab);
 		this.emit({ type: "meta", tabId: tab.tabId });
 		this.emit({ type: "chat", tabId: tab.tabId });
+		// The label may derive from the first message (a resumed transcript has no
+		// session name), so the tab bar has to repaint — otherwise a tab reopened
+		// by the packages-changed restart keeps rendering "New session".
+		this.emit({ type: "tabs" });
+		this.emit({ type: "history" });
 	}
 
 	/** A main-pushed session:meta update (no message repaint). */

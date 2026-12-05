@@ -6,10 +6,18 @@
 import "./sdk-shim.ts";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import type { PackageDTO, PackageProgressDTO } from "../shared/ipc-types.ts";
 
 const sdk = await import("@roam-agent/roam-sdk");
+
+/**
+ * Rejection message for a user-cancelled op. The renderer matches it verbatim
+ * to show a neutral "cancelled" status instead of a red error, so keep it
+ * stable and in sync with `packages-app.ts`.
+ */
+export const PACKAGE_CANCELLED = "Cancelled.";
 
 /**
  * Local-path sources are stored relative to the process cwd; the desktop main
@@ -106,9 +114,90 @@ function resolveTool(bin: "npm" | "git"): string | null {
 	return findOnPath(bin);
 }
 
+/**
+ * State of the op currently holding the queue. The SDK's install path has no
+ * abort plumbing (it spawns npm/git through its own `spawnProcess` and returns
+ * when the child exits), so cancellation works from the outside: the processes
+ * the op spawns are killed, and the op's outcome is discarded (no extension
+ * cache flush, no onChanged) once it settles.
+ */
+interface OpSlot {
+	/** Set by cancel(); the op rejects with PACKAGE_CANCELLED when it settles. */
+	cancelled: boolean;
+	/** Descendants of this process when the op started — never killed. */
+	baseline: Set<number>;
+	/** Pending SIGKILL escalation timers (cleared when the op settles). */
+	timers: ReturnType<typeof setTimeout>[];
+}
+
+/** pid → parent pid for every visible process (empty when unavailable). */
+function processTable(): Map<number, number> {
+	const table = new Map<number, number>();
+	let out = "";
+	try {
+		out =
+			process.platform === "win32"
+				? execFileSync(
+						"powershell.exe",
+						[
+							"-NoProfile",
+							"-NonInteractive",
+							"-Command",
+							'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }',
+						],
+						{ encoding: "utf8", timeout: 8000, windowsHide: true },
+					)
+				: execFileSync("ps", ["-ax", "-o", "pid=,ppid="], { encoding: "utf8", timeout: 4000 });
+	} catch {
+		// Sandboxed/odd environment: cancellation degrades to discarding the result.
+		return table;
+	}
+	for (const line of out.split("\n")) {
+		const parts = line.trim().split(/\s+/).map((value) => Number.parseInt(value, 10));
+		const pid = parts[0] ?? Number.NaN;
+		const ppid = parts[1] ?? Number.NaN;
+		if (Number.isFinite(pid) && Number.isFinite(ppid)) table.set(pid, ppid);
+	}
+	return table;
+}
+
+/** Transitive descendant pids of `root` in a process table. */
+function descendants(table: Map<number, number>, root: number): Set<number> {
+	const children = new Map<number, number[]>();
+	for (const [pid, ppid] of table) {
+		const siblings = children.get(ppid);
+		if (siblings) siblings.push(pid);
+		else children.set(ppid, [pid]);
+	}
+	const found = new Set<number>();
+	const stack = [root];
+	while (stack.length > 0) {
+		for (const pid of children.get(stack.pop()!) ?? []) {
+			if (found.has(pid)) continue;
+			found.add(pid);
+			stack.push(pid);
+		}
+	}
+	return found;
+}
+
+function signalPid(pid: number, force: boolean): void {
+	try {
+		if (process.platform === "win32") {
+			execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", timeout: 5000, windowsHide: true });
+		} else {
+			process.kill(pid, force ? "SIGKILL" : "SIGTERM");
+		}
+	} catch {
+		// Already gone (or not ours) — nothing to do.
+	}
+}
+
 export class PackageStore {
 	/** Serializes install/remove/update so concurrent ops can never interleave. */
 	private queue: Promise<unknown> = Promise.resolve();
+	/** The op holding the queue (null while idle) — the cancellation slot. */
+	private current: OpSlot | null = null;
 
 	/**
 	 * Fired (main side) after any successful install/remove/update. The app
@@ -118,6 +207,34 @@ export class PackageStore {
 	onChanged?: () => void;
 
 	constructor(private pushProgress: (event: PackageProgressDTO) => void) {}
+
+	/** True while an install/remove/update runs — the Packages window refuses to close then. */
+	get busy(): boolean {
+		return this.current !== null;
+	}
+
+	/**
+	 * Stop the running op: kill the processes it spawned (the SDK has no abort
+	 * plumbing) and mark its outcome discarded. Returns false when nothing was
+	 * running. The op settles on its own once the killed children exit, rejecting
+	 * with PACKAGE_CANCELLED.
+	 */
+	cancel(): boolean {
+		const slot = this.current;
+		if (!slot || slot.cancelled) return false;
+		slot.cancelled = true;
+		const leftovers = [...descendants(processTable(), process.pid)].filter((pid) => !slot.baseline.has(pid));
+		for (const pid of leftovers) signalPid(pid, false);
+		if (leftovers.length > 0 && process.platform !== "win32") {
+			// npm/git ignore SIGTERM while writing; escalate for anything still alive.
+			slot.timers.push(
+				setTimeout(() => {
+					for (const pid of leftovers) signalPid(pid, true);
+				}, 1500),
+			);
+		}
+		return true;
+	}
 
 	/**
 	 * Drop every cached extension factory so the next session rebuilds them
@@ -151,29 +268,39 @@ export class PackageStore {
 	/** Adds the source, installs it, and resolves to the fresh list. */
 	install(source: string): Promise<PackageDTO[]> {
 		const normalized = normalizeSource(source);
-		return this.enqueue(async () => {
+		return this.enqueue(async (slot) => {
 			try {
 				await sdk.installPackage(normalized, {
 					onProgress: (event) => this.pushProgress(event),
 				});
+				this.throwIfCancelled(slot);
 				this.clearExtensionFactories();
 				this.onChanged?.();
 			} catch (err) {
+				// Cancellation killed the child, so the SDK's own error is noise.
+				this.throwIfCancelled(slot);
 				rewordSpawnError(err);
 			}
 			return this.list();
 		});
 	}
 
+	/** A cancelled op rejects instead of reporting whatever its killed child left behind. */
+	private throwIfCancelled(slot: OpSlot): void {
+		if (slot.cancelled) throw new Error(PACKAGE_CANCELLED);
+	}
+
 	/** Removes the source's declaration and checkout; resolves to the fresh list. */
 	remove(source: string): Promise<PackageDTO[]> {
-		return this.enqueue(async () => {
+		return this.enqueue(async (slot) => {
 			try {
 				const removed = await sdk.removePackage(source);
+				this.throwIfCancelled(slot);
 				if (!removed) throw new Error(`'${source}' is not a configured package.`);
 				this.clearExtensionFactories();
 				this.onChanged?.();
 			} catch (err) {
+				this.throwIfCancelled(slot);
 				rewordSpawnError(err);
 			}
 			return this.list();
@@ -182,14 +309,16 @@ export class PackageStore {
 
 	/** Upgrades one package (source given) or all of them; resolves to the fresh list. */
 	update(source?: string): Promise<PackageDTO[]> {
-		return this.enqueue(async () => {
+		return this.enqueue(async (slot) => {
 			try {
 				await sdk.updatePackages(source, {
 					onProgress: (event) => this.pushProgress(event),
 				});
+				this.throwIfCancelled(slot);
 				this.clearExtensionFactories();
 				this.onChanged?.();
 			} catch (err) {
+				this.throwIfCancelled(slot);
 				rewordSpawnError(err);
 			}
 			return this.list();
@@ -222,8 +351,26 @@ export class PackageStore {
 	}
 
 	/** Tail-chain mutex shared by all three mutations. */
-	private enqueue<T>(op: () => Promise<T>): Promise<T> {
-		const next = this.queue.then(() => this.withManualToolPath(op), () => this.withManualToolPath(op));
+	private enqueue<T>(op: (slot: OpSlot) => Promise<T>): Promise<T> {
+		const run = (): Promise<T> =>
+			this.withManualToolPath(async () => {
+				const slot: OpSlot = {
+					cancelled: false,
+					// Snapshot before the op spawns anything so cancel() can tell the
+					// npm/git children apart from this process' pre-existing children
+					// (MCP servers, tool runs) and never touches the latter.
+					baseline: descendants(processTable(), process.pid),
+					timers: [],
+				};
+				this.current = slot;
+				try {
+					return await op(slot);
+				} finally {
+					this.current = null;
+					for (const timer of slot.timers) clearTimeout(timer);
+				}
+			});
+		const next = this.queue.then(run, run);
 		this.queue = next.then(
 			() => undefined,
 			() => undefined,

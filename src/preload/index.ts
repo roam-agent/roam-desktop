@@ -92,6 +92,7 @@ const api: PiApi = {
 	installPackage: (source) => ipcRenderer.invoke(IPC.invoke.packagesInstall, source),
 	removePackage: (source) => ipcRenderer.invoke(IPC.invoke.packagesRemove, source),
 	updatePackages: (source) => ipcRenderer.invoke(IPC.invoke.packagesUpdate, source),
+	cancelPackageOp: () => ipcRenderer.invoke(IPC.invoke.packagesCancel),
 	mcpSnapshot: (target) => ipcRenderer.invoke(IPC.invoke.mcpSnapshot, target),
 	mcpCheck: (target) => ipcRenderer.invoke(IPC.invoke.mcpCheck, target),
 	mcpAdd: (name, config, target) => ipcRenderer.invoke(IPC.invoke.mcpAdd, name, config, target),
