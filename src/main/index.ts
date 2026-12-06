@@ -11,13 +11,15 @@ import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell } from "electron";
 import type { MenuItemConstructorOptions } from "electron";
 import { isImagePath } from "../shared/attachments.ts";
-import { IPC, type CompactionPatch, type DirEntryDTO, type ListDirResultDTO, type McpPatchScopeDTO, type McpTargetDTO, type PackageProgressDTO, type PackageToolsSettingsDTO, type PermissionMode, type ProfileDTO, type ThemeMode } from "../shared/ipc-types.ts";
+import { IPC, type CompactionPatch, type DirEntryDTO, type ListDirResultDTO, type McpPatchScopeDTO, type McpTargetDTO, type PackageLogEntryDTO, type PackageToolsSettingsDTO, type PermissionMode, type ProfileDTO, type ThemeMode } from "../shared/ipc-types.ts";
 import { LoginBridge } from "./auth-bridge.ts";
 import { openInNewTab } from "./browser-link.ts";
 import { DialogBridge } from "./dialogs.ts";
 import { EXTRA_BIN_DIRS, listAvailableEditors, openInEditor } from "./editor.ts";
 import { buildApplicationMenu } from "./menu.ts";
 import { McpStore } from "./mcp.ts";
+import { PanelStore } from "./panels.ts";
+import type { PanelApplyRequestDTO } from "../shared/panels.ts";
 import { ProfileStore } from "./profiles.ts";
 import { PackageStore } from "./packages.ts";
 import { AppSettings } from "./settings.ts";
@@ -159,8 +161,22 @@ function webContentsForTab(_tabId: string) {
 	return mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : undefined;
 }
 
-const dialogBridge = new DialogBridge(webContentsForTab);
-const sessionHost = new SessionHost(webContentsForTab, dialogBridge, profileStore, () => settings.defaultPermissionMode);
+// TUI panels arrive as plain notices (`ctx.ui.notify`) or as `ctx.ui.select`
+// pickers; the store recognises both, pushes the matching inline card into the
+// tab's transcript (a form, a status list, or a picker) instead of a fleeting
+// toast / modal, and owns whatever the card does — write-back, or answering the
+// waiting command.
+const panelStore: PanelStore = new PanelStore({
+	send: (tabId, channel, payload) => webContentsForTab(tabId)?.send(channel, payload),
+	cwdFor: (tabId) => sessionHost.cwdFor(tabId),
+});
+
+const dialogBridge: DialogBridge = new DialogBridge(
+	webContentsForTab,
+	(tabId, message) => panelStore.interceptNotify(tabId, message),
+	(tabId, title, options) => panelStore.promptSelect(tabId, title, options),
+);
+const sessionHost: SessionHost = new SessionHost(webContentsForTab, dialogBridge, profileStore, () => settings.defaultPermissionMode);
 
 // Provider-login prompts are driven by the Settings window (login is only
 // started from the profile form there).
@@ -169,11 +185,18 @@ const loginBridge = new LoginBridge(
 	profileStore,
 );
 
-// Package operations (Settings → Packages pane) push live progress events to
-// every window; only the Settings pane consumes them.
-const packageStore = new PackageStore((event) => {
-	for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IPC.push.packagesProgress, event);
-});
+// Package operations (Settings → Packages pane) record every SDK progress
+// event and host notice in the store's bounded activity log, which is reset
+// when an operation starts; changes are pushed to every window (only the
+// Packages window consumes them — the log survives the window closing).
+const packageStore = new PackageStore(
+	(entry) => {
+		for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IPC.push.packagesLog, entry);
+	},
+	() => {
+		for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IPC.push.packagesLogClear);
+	},
+);
 // MCP server maintenance (Settings → MCP pane). The store is stateless apart
 // from its write queue: reads always re-resolve the target's two config files.
 const mcpStore = new McpStore((profile) => profileStore.resolveAgentDir(profile ?? null).agentDir);
@@ -363,12 +386,8 @@ function openPackagesWindow(): void {
 	packagesWindow.on("close", (event) => {
 		if (quitting || !packageStore.busy) return;
 		event.preventDefault();
-		packagesWindow?.webContents.send(IPC.push.packagesProgress, {
-			action: "install",
-			source: "",
-			type: "error",
-			message: "An operation is still running — cancel it before closing this window.",
-		} satisfies PackageProgressDTO);
+		// Logged like any other line, so the panel says why the window stayed put.
+		packageStore.notice("An operation is still running — cancel it before closing this window.", "error");
 	});
 	packagesWindow.on("closed", () => {
 		packagesWindow = null;
@@ -417,13 +436,20 @@ profileStore.onChanged = broadcastProfilesChanged;
 
 function registerIpc(): void {
 	// Profile mutations refresh the native menu + broadcast via profileStore.onChanged.
+	ipcMain.handle(IPC.invoke.panelApply, (_e, tabId: string, request: PanelApplyRequestDTO) => panelStore.apply(tabId, request));
 	ipcMain.handle(IPC.invoke.createTab, (_e, opts: { cwd?: string; profileName?: string | null }) => sessionHost.createTab(opts));
 	ipcMain.handle(IPC.invoke.ensureSession, (_e, tabId: string, resumePath?: string) => sessionHost.ensureSession(tabId, resumePath));
 	ipcMain.handle(IPC.invoke.prompt, (_e, tabId: string, text: string, attachments?: string[], mode?: "steer" | "followUp") => sessionHost.prompt(tabId, text, attachments, mode));
 	ipcMain.handle(IPC.invoke.abort, (_e, tabId: string) => sessionHost.abort(tabId));
 	ipcMain.handle(IPC.invoke.runBash, (_e, tabId: string, requestId: string, command: string, excludeFromContext: boolean) => sessionHost.runBash(tabId, requestId, command, excludeFromContext));
 	ipcMain.handle(IPC.invoke.abortBash, (_e, tabId: string) => sessionHost.abortBash(tabId));
-	ipcMain.handle(IPC.invoke.closeTab, async (_e, tabId: string) => sessionHost.closeTab(tabId));
+	ipcMain.handle(IPC.invoke.closeTab, async (_e, tabId: string) => {
+		try {
+			return await sessionHost.closeTab(tabId);
+		} finally {
+			panelStore.forgetTab(tabId);
+		}
+	});
 	ipcMain.handle(IPC.invoke.setTabProfile, (_e, tabId: string, profileName: string | null) => sessionHost.setProfile(tabId, profileName));
 	ipcMain.handle(IPC.invoke.listSessions, () => sessionHost.listSessions());
 	ipcMain.handle(IPC.invoke.searchSessions, (_e, query: string) => sessionHost.searchSessions(query));
@@ -699,6 +725,7 @@ function registerIpc(): void {
 	ipcMain.handle(IPC.invoke.packagesRemove, (_e, source: string) => packageStore.remove(source));
 	ipcMain.handle(IPC.invoke.packagesUpdate, (_e, source?: string) => packageStore.update(source));
 	ipcMain.handle(IPC.invoke.packagesCancel, () => packageStore.cancel());
+	ipcMain.handle(IPC.invoke.packagesLog, () => packageStore.log());
 	ipcMain.handle(IPC.invoke.packagesTools, () => packageStore.checkTools());
 
 	// MCP (Settings → MCP pane). Reads resolve to a merged snapshot; every write

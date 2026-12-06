@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import type { WebContents } from "electron";
 import type { PlanReviewDialogChoice, PlusUIDialogHandlers } from "@roam-agent/roam-sdk";
 import { IPC, type DialogKind, type DialogRequestDTO } from "../shared/ipc-types.ts";
+import { selectFitsPicker } from "../shared/panels.ts";
 
 interface PendingDialog {
 	tabId: string;
@@ -20,10 +21,27 @@ export class DialogBridge {
 	/** Tail of the per-tab serialization chain. */
 	private tabChains = new Map<string, Promise<void>>();
 
-	constructor(private getWebContents: (tabId: string) => WebContents | undefined) {}
+	constructor(
+		private getWebContents: (tabId: string) => WebContents | undefined,
+		/** Consume a notice that a panel card can render instead (see panels.ts). */
+		private onNotify?: (tabId: string, message: string, type: string) => boolean,
+		/**
+		 * Answer a `ui.select` with an inline picker card when the host can render
+		 * one (see panels.ts); returning nothing falls back to the modal.
+		 */
+		private onSelect?: (tabId: string, title: string, options: readonly string[]) => Promise<string | undefined>,
+	) {}
+
+	/** Run one question at a time per tab: extensions ask several in sequence. */
+	private serialize<T>(tabId: string, run: () => Promise<T>): Promise<T> {
+		const chain = this.tabChains.get(tabId) ?? Promise.resolve();
+		const next = chain.then(run, run);
+		this.tabChains.set(tabId, next.then(() => undefined, () => undefined));
+		return next;
+	}
 
 	private enqueue<T>(tabId: string, kind: DialogKind, params: Omit<DialogRequestDTO, "tabId" | "requestId" | "kind">): Promise<T> {
-		const run = async (): Promise<T> => {
+		return this.serialize(tabId, async () => {
 			const webContents = this.getWebContents(tabId);
 			if (!webContents || webContents.isDestroyed()) return undefined as T;
 
@@ -36,18 +54,22 @@ export class DialogBridge {
 
 			webContents.send(IPC.push.dialogRequest, request);
 			return result;
-		};
-
-		// Serialize per tab: extensions can ask several questions in sequence.
-		const chain = this.tabChains.get(tabId) ?? Promise.resolve();
-		const next = chain.then(run, run);
-		this.tabChains.set(tabId, next.then(() => undefined, () => undefined));
-		return next;
+		});
 	}
 
 	handlersFor(tabId: string): PlusUIDialogHandlers {
 		return {
-			select: (title, options) => this.enqueue<string | undefined>(tabId, "select", { title, options }),
+			select: (title, options) => {
+				const webContents = this.getWebContents(tabId);
+				// A picker is a list card, not a modal: it sits in the transcript like
+				// the command that raised it and stays as the record of the answer.
+				// A select with a free-text escape stays modal (selectFitsPicker).
+				if (this.onSelect && selectFitsPicker(options) && webContents && !webContents.isDestroyed()) {
+					const inline = this.onSelect;
+					return this.serialize(tabId, () => inline(tabId, title, options));
+				}
+				return this.enqueue<string | undefined>(tabId, "select", { title, options });
+			},
 			confirm: async (title, message) => {
 				const answer = await this.enqueue<boolean | undefined>(tabId, "confirm", { title, message });
 				return answer === true;
@@ -60,6 +82,7 @@ export class DialogBridge {
 					plan,
 				}),
 			notify: (message, type) => {
+				if (this.onNotify?.(tabId, message, type ?? "info")) return;
 				const webContents = this.getWebContents(tabId);
 				if (webContents && !webContents.isDestroyed()) {
 					webContents.send(IPC.push.dialogNotify, { message, type });

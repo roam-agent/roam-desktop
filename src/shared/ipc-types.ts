@@ -6,6 +6,8 @@
  * secrets never leave the main process (profiles carry `hasToken` instead).
  */
 
+import type { PanelApplyRequestDTO, PanelApplyResultDTO, PanelCardDTO } from "./panels.ts";
+
 // ---------------------------------------------------------------------------
 // Invoke channels (renderer -> main, request/response)
 // ---------------------------------------------------------------------------
@@ -335,6 +337,28 @@ export interface PackageProgressDTO {
 	message?: string;
 }
 
+/**
+ * One line of the Packages window's activity log. SDK progress events and
+ * host-level notices (op failures, cancellation, close refusals) share the
+ * list, so it reads as a single record of what the app did. Lines are kept
+ * main-side for the life of the app: an install keeps running while the window
+ * is closed, and reopening replays what happened.
+ */
+export interface PackageLogEntryDTO {
+	/** Monotonic line id — a window drops the lines it has already painted. */
+	id: number;
+	/** Epoch ms at record time (rendered as a local HH:MM:SS stamp). */
+	time: number;
+	/** `notice` is a host-level line, not an SDK progress event. */
+	type: "start" | "progress" | "complete" | "error" | "result" | "notice";
+	/** SDK action the line belongs to (absent on op-level notices). */
+	action?: "install" | "remove" | "update" | "clone" | "pull";
+	/** Package source the line concerns (absent on op-level notices). */
+	source?: string;
+	/** Always present — main fills a readable default for bare events. */
+	message: string;
+}
+
 /** Availability of the CLI tools package operations shell out to. */
 export interface PackageToolsDTO {
 	/** Absolute path to the npm binary, or null when unavailable. */
@@ -661,6 +685,8 @@ export const IPC = {
 		openPath: "shell:openPath",
 		openExternal: "shell:openExternal",
 		respondDialog: "dialog:respond",
+		/** Save an inline panel form, answer its picker, or run a list action. */
+		panelApply: "panel:apply",
 		respondAuthPrompt: "auth:respond",
 		packagesList: "packages:list",
 		packagesInstall: "packages:install",
@@ -668,6 +694,8 @@ export const IPC = {
 		packagesUpdate: "packages:update",
 		packagesCancel: "packages:cancel",
 		packagesTools: "packages:tools",
+		/** The activity log, replayed by a window that just opened. */
+		packagesLog: "packages:log",
 		mcpSnapshot: "mcp:snapshot",
 		mcpCheck: "mcp:check",
 		mcpAdd: "mcp:add",
@@ -685,12 +713,17 @@ export const IPC = {
 		sessionTasks: "session:tasks",
 		dialogRequest: "dialog:request",
 		dialogNotify: "dialog:notify",
+		/** A recognised TUI config panel, to be rendered as an inline form card. */
+		panelShow: "panel:show",
 		profilesChanged: "profiles:changed",
 		menuAction: "menu:action",
 		authPrompt: "auth:prompt",
 		authPromptCancel: "auth:promptCancel",
 		authNotify: "auth:notify",
-		packagesProgress: "packages:progress",
+		/** One appended activity-log line (progress event or host notice). */
+		packagesLog: "packages:logline",
+		/** An operation started: the log was emptied, drop every painted line. */
+		packagesLogClear: "packages:logClear",
 		/** A package install/remove/update succeeded; the main window offers to restart open sessions. */
 		packagesChanged: "packages:changed",
 	},
@@ -860,8 +893,14 @@ export interface PiApi {
 	onSessionTasks(cb: (msg: { tabId: string; tasks: TaskDTO[] }) => void): () => void;
 	onDialogRequest(cb: (req: DialogRequestDTO) => void): () => void;
 	onDialogNotify(cb: (note: { message: string; type?: string }) => void): () => void;
+	/** A command printed a TUI panel: render it as a card instead of a toast/dialog. */
+	onPanelShow(cb: (msg: { tabId: string; panel: PanelCardDTO }) => void): () => void;
+	/** Act on the panel card; resolves with the refreshed card + status line. */
+	applyPanel(tabId: string, request: PanelApplyRequestDTO): Promise<PanelApplyResultDTO>;
 	onProfilesChanged(cb: (data: ProfilesDataDTO) => void): () => void;
-	onPackagesProgress(cb: (event: PackageProgressDTO) => void): () => void;
+	onPackagesLog(cb: (entry: PackageLogEntryDTO) => void): () => void;
+	/** An operation just started and reset the log — the panel empties itself. */
+	onPackagesLogClear(cb: () => void): () => void;
 	/** A package install/remove/update succeeded — the main window offers to restart open sessions so the change takes effect. */
 	onPackagesChanged(cb: () => void): () => void;
 	listPackages(): Promise<PackageDTO[]>;
@@ -874,6 +913,8 @@ export interface PiApi {
 	updatePackages(source?: string): Promise<PackageDTO[]>;
 	/** Stop the running install/remove/update; resolves false when none ran. */
 	cancelPackageOp(): Promise<boolean>;
+	/** The whole activity log, oldest first — the panel's initial paint. */
+	packageLog(): Promise<PackageLogEntryDTO[]>;
 	/** Merged mcp.json view for one target: servers + load errors + file paths. */
 	mcpSnapshot(target: McpTargetDTO): Promise<McpSnapshotDTO>;
 	/** Connect to every enabled server and report state/tools (spawns stdio kids). */

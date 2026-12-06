@@ -23,6 +23,7 @@ import type {
 	TaskDTO,
 	UpdateDTO,
 } from "../../shared/ipc-types.ts";
+import type { PanelCardDTO, PanelValues } from "../../shared/panels.ts";
 
 export interface ToolBlock {
 	toolCallId: string;
@@ -88,7 +89,20 @@ export type ChatItem =
 			ts?: number;
 	  }
 	| { kind: "compaction"; text: string }
-	| { kind: "notice"; text: string; task?: TaskCompletionCardDTO; ts?: number };
+	| { kind: "notice"; text: string; task?: TaskCompletionCardDTO; ts?: number }
+	/** A TUI panel rendered inline instead of as a toast or a modal: a config
+	 *  dump becomes an editable form, a row/status dump a read-only list, and a
+	 *  `ui.select` a picker. `saved` is the snapshot the file had when a form
+	 *  card was built, so the renderer can mark it dirty. */
+	| {
+			kind: "panel";
+			panel: PanelCardDTO;
+			saved: PanelValues;
+			status?: string;
+			error?: string;
+			busy?: boolean;
+			ts?: number;
+	  };
 
 export interface TabState {
 	tabId: string;
@@ -545,6 +559,102 @@ class Store {
 	hasRunningBash(tabId: string): boolean {
 		const tab = this.tabs.get(tabId);
 		return !!tab?.items.some((i) => i.kind === "bash" && i.running);
+	}
+
+	/**
+	 * A TUI panel arrived (a notice that parsed as a settings block or a
+	 * row/status dump, or a select that became a picker): put the card at the
+	 * transcript tail, where the panel would have been printed. Re-running the
+	 * command that prints it (the extension's own reload trigger) drops the
+	 * previous card instead of stacking duplicates and puts the fresh one at the
+	 * end, where the user just looked.
+	 */
+	addPanel(tabId: string, panel: PanelCardDTO): void {
+		const tab = this.tabs.get(tabId);
+		if (!tab) return;
+		const saved: PanelValues = {};
+		if (panel.kind === "form") for (const field of panel.fields) saved[field.key] = field.value;
+		const item: ChatItem = { kind: "panel", panel, saved, ts: Date.now() };
+		// One card per source: re-running the command refreshes its card in place
+		// (a picker card is keyed by its own panelId instead, see below).
+		tab.items = tab.items.filter(
+			(i) => !(i.kind === "panel" && i.panel.source === panel.source && !(panel.kind === "list" && panel.selectable)),
+		);
+		tab.items.push(item);
+		this.emit({ type: "chat", tabId });
+	}
+
+	/** Local edit of a panel field (the form is a controlled input). */
+	setPanelField(tabId: string, panelId: string, key: string, value: string | boolean): void {
+		const item = this.findPanel(tabId, panelId);
+		if (!item || item.panel.kind !== "form") return;
+		const field = item.panel.fields.find((f) => f.key === key);
+		if (!field || field.locked) return;
+		field.value = value;
+		item.status = undefined;
+		item.error = undefined;
+		this.emit({ type: "chat", tabId });
+	}
+
+	/** Revert the form to the last values read from disk. */
+	resetPanel(tabId: string, panelId: string): void {
+		const item = this.findPanel(tabId, panelId);
+		if (!item || item.panel.kind !== "form") return;
+		for (const field of item.panel.fields) {
+			const saved = item.saved[field.key];
+			if (saved !== undefined) field.value = saved;
+		}
+		item.status = undefined;
+		item.error = undefined;
+		this.emit({ type: "chat", tabId });
+	}
+
+	/**
+	 * Adopt the card the main process rebuilt after a save. The refreshed card is
+	 * authoritative (env overrides, file precedence), so it replaces the renderer
+	 * draft wholesale rather than patching the fields the user touched.
+	 */
+	applyPanelResult(
+		tabId: string,
+		panelId: string,
+		result: { panel?: PanelCardDTO; message?: string; error?: string },
+	): void {
+		const item = this.findPanel(tabId, panelId);
+		if (!item) return;
+		item.busy = false;
+		if (result.error) {
+			item.error = result.error;
+			item.status = undefined;
+			this.emit({ type: "chat", tabId });
+			return;
+		}
+		if (result.panel) {
+			item.panel = result.panel;
+			item.saved = {};
+			if (result.panel.kind === "form") {
+				for (const field of result.panel.fields) item.saved[field.key] = field.value;
+			}
+		}
+		item.status = result.message;
+		item.error = undefined;
+		this.emit({ type: "chat", tabId });
+	}
+
+	setPanelBusy(tabId: string, panelId: string, busy: boolean): void {
+		const item = this.findPanel(tabId, panelId);
+		if (!item) return;
+		item.busy = busy;
+		item.error = undefined;
+		this.emit({ type: "chat", tabId });
+	}
+
+	private findPanel(
+		tabId: string,
+		panelId: string,
+	): Extract<ChatItem, { kind: "panel" }> | undefined {
+		const tab = this.tabs.get(tabId);
+		const item = tab?.items.find((i) => i.kind === "panel" && i.panel.panelId === panelId);
+		return item?.kind === "panel" ? item : undefined;
 	}
 
 	applyStatus(tabId: string, isStreaming: boolean): void {

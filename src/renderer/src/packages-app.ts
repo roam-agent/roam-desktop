@@ -13,7 +13,7 @@
  * to the fresh package list, which re-renders the grid.
  */
 import "../styles.css";
-import type { PackageDTO, PackageToolsSettingsDTO } from "../../shared/ipc-types.ts";
+import type { PackageDTO, PackageLogEntryDTO, PackageToolsSettingsDTO } from "../../shared/ipc-types.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
 	const node = document.createElement(tag);
@@ -109,6 +109,24 @@ function init(): void {
 	const pkgListBox = el("div", "pkg-list");
 	content.append(pkgToolbar, pkgStatus, pkgListBox);
 
+	// Activity log: one timestamped line per SDK progress event and per
+	// host-level notice. The record lives main-side, so a window closed
+	// mid-install replays what happened when it reopens, and every operation
+	// resets it when it starts. Copy hands the whole thing to the clipboard.
+	const pkgLogBox = el("div", "pkg-log");
+	const pkgLogHead = el("div", "pkg-log-head");
+	const pkgLogCount = el("span", "pkg-log-count");
+	const pkgLogCopyBtn = el("button", "dialog-btn pkg-log-copy", "Copy") as HTMLButtonElement;
+	pkgLogCopyBtn.title = "Copy the whole log";
+	pkgLogHead.append(el("span", "pkg-log-title", "Activity log"), pkgLogCount, pkgLogCopyBtn);
+	const pkgLogLines = el("div", "pkg-log-lines");
+	pkgLogLines.setAttribute("role", "log");
+	pkgLogLines.setAttribute("aria-live", "polite");
+	pkgLogLines.setAttribute("aria-label", "Package activity log");
+	const pkgLogEmpty = el("div", "pkg-log-empty", "Nothing yet — installs, updates and their npm/git output land here.");
+	pkgLogBox.append(pkgLogHead, pkgLogLines, pkgLogEmpty);
+	content.append(pkgLogBox);
+
 	// Package tools section: where npm/git live (auto-detect on PATH or a manual
 	// binary path) with a live resolved/missing pill per tool.
 	content.append(el("div", "settings-section-title", "Package tools"));
@@ -143,6 +161,122 @@ function init(): void {
 		pkgStatus.classList.toggle("pkg-status-error", kind === "error");
 		pkgStatus.style.display = message ? "" : "none";
 		syncCancelBtn();
+	};
+
+	// ---- Activity log -------------------------------------------------------
+	// The main-process store owns the record; this is its view. It is the
+	// running operation's tail, so it always follows its newest line.
+	const LOG_DOM_LIMIT = 1000;
+	let pkgLogShown = 0; // lines in the DOM (capped; the main-side log caps too)
+
+	const formatLogTime = (time: number): string => {
+		const d = new Date(time);
+		const pad = (n: number): string => String(n).padStart(2, "0");
+		return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+	};
+
+	const syncLogChrome = (): void => {
+		pkgLogEmpty.hidden = pkgLogShown > 0;
+		pkgLogCopyBtn.disabled = pkgLogShown === 0;
+		pkgLogCount.textContent = pkgLogShown === 0 ? "" : pkgLogShown >= LOG_DOM_LIMIT ? `${LOG_DOM_LIMIT}+ lines` : `${pkgLogShown} ${pkgLogShown === 1 ? "line" : "lines"}`;
+	};
+
+	/**
+	 * Place a line by its id (ids ascend, so this is an append in the common
+	 * case). It also closes the replay race: live lines can arrive while the
+	 * initial `packageLog()` fetch is in flight, and the replay must slot in
+	 * behind them — and skip the ones already painted — instead of appending
+	 * stale history below the newest line.
+	 */
+	const placeLogLine = (line: HTMLElement, id: number): boolean => {
+		const kids = pkgLogLines.children;
+		for (let i = kids.length - 1; i >= 0; i--) {
+			const kidId = Number((kids[i] as HTMLElement).dataset.id);
+			if (kidId === id) return false;
+			if (kidId < id) {
+				pkgLogLines.insertBefore(line, kids[i + 1] ?? null);
+				return true;
+			}
+		}
+		pkgLogLines.prepend(line);
+		return true;
+	};
+
+	const appendLogLine = (entry: PackageLogEntryDTO): void => {
+		const line = el("div", `pkg-log-line pkg-log-${entry.type}`);
+		line.dataset.id = String(entry.id);
+		if (entry.action) line.dataset.action = entry.action;
+		const time = el("span", "pkg-log-time", formatLogTime(entry.time));
+		time.title = new Date(entry.time).toLocaleString();
+		line.append(time, el("span", "pkg-log-msg", entry.message));
+		if (!placeLogLine(line, entry.id)) return; // already painted
+		pkgLogShown = pkgLogLines.childElementCount;
+		while (pkgLogShown > LOG_DOM_LIMIT) {
+			pkgLogLines.firstElementChild?.remove();
+			pkgLogShown--;
+		}
+		syncLogChrome();
+		// The log is the running operation's tail: it always follows its newest line.
+		pkgLogLines.scrollTop = pkgLogLines.scrollHeight;
+	};
+	const logPlainText = (): string =>
+		Array.from(pkgLogLines.children)
+			.map((line) => {
+				const kids = (line as HTMLElement).children;
+				return `${kids[0]?.textContent ?? ""}\t${kids[1]?.textContent ?? ""}`;
+			})
+			.join("\n");
+
+	/** Older/sandboxed runtimes have no async clipboard — fall back to a scratch textarea. */
+	const copyLogFallback = (text: string): boolean => {
+		const area = document.createElement("textarea");
+		area.value = text;
+		area.setAttribute("readonly", "");
+		area.style.position = "fixed";
+		area.style.opacity = "0";
+		document.body.append(area);
+		area.select();
+		let ok = false;
+		try {
+			ok = document.execCommand("copy");
+		} catch {
+			ok = false;
+		}
+		area.remove();
+		return ok;
+	};
+
+	const copyLog = (): void => {
+		const text = logPlainText();
+		if (!text) return;
+		const done = (ok: boolean): void => {
+			pkgLogCopyBtn.textContent = ok ? "Copied" : "Copy failed";
+			window.setTimeout(() => {
+				pkgLogCopyBtn.textContent = "Copy";
+			}, 1200);
+		};
+		const clipboard = navigator.clipboard;
+		if (clipboard?.writeText) {
+			clipboard.writeText(text).then(
+				() => done(true),
+				() => done(copyLogFallback(text)),
+			);
+			return;
+		}
+		done(copyLogFallback(text));
+	};
+
+	pkgLogCopyBtn.addEventListener("click", copyLog);
+	syncLogChrome(); // an empty log disables Copy and shows the hint
+
+	const loadLog = (): void => {
+		void window.pi.packageLog().then(
+			(entries) => {
+				for (const entry of entries) appendLogLine(entry);
+				syncLogChrome();
+			},
+			(err) => console.warn("[packages] packageLog failed", err),
+		);
 	};
 
 	pkgCancelBtn.addEventListener("click", () => {
@@ -442,16 +576,26 @@ function init(): void {
 
 	pkgAddBtn.addEventListener("click", openAddPackageDialog);
 	pkgUpdateAllBtn.addEventListener("click", () => runPkgOp("Updating all packages", window.pi.updatePackages()));
-	// Live clone/install progress from the main-process store.
-	window.pi.onPackagesProgress((event) => {
-		if (!pkgBusy) return;
-		setPkgStatus(event.message ?? `${event.action} ${event.source}…`, event.type === "error" ? "error" : "info");
+	// Every line the main-process store records lands here: SDK progress events
+	// plus host notices (failures, cancellation, close refusals).
+	window.pi.onPackagesLog((entry) => {
+		appendLogLine(entry);
+		// The status line mirrors the running op's newest event (the log keeps the
+		// history); host notices are not op progress.
+		if (pkgBusy && entry.type !== "notice") setPkgStatus(entry.message, entry.type === "error" ? "error" : "info");
+	});
+	// Every operation resets the log when it starts (main-side record included).
+	window.pi.onPackagesLogClear(() => {
+		pkgLogLines.replaceChildren();
+		pkgLogShown = 0;
+		syncLogChrome();
 	});
 
 	refreshPackages();
 	refreshTools();
 	renderToolRows(); // defaults until loadToolSettings replaces them with the persisted config
 	loadToolSettings();
+	loadLog();
 	// Re-list and re-probe tools when the window regains focus (e.g. after the
 	// user installs Node/git and restarts... or runs `pipi` alongside).
 	window.addEventListener("focus", () => {

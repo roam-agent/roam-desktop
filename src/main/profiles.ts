@@ -19,6 +19,22 @@ import path from "node:path";
 import type { Profile, ProfilesData } from "@roam-agent/roam-sdk";
 import type { ProfileAuthStatusDTO, ProfileDTO, ProfilesDataDTO } from "../shared/ipc-types.ts";
 
+/**
+ * Whether a profile's settings.json spells out a `packages` key. Absent means the
+ * profile never configured packages (see `syncAllToSource` below); an empty
+ * array means the user removed them all there and must still propagate.
+ */
+function profileDeclaresPackages(dir: string): boolean {
+	try {
+		const file = path.join(dir, "settings.json");
+		if (!existsSync(file)) return false;
+		const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+		return !!parsed && typeof parsed === "object" && "packages" in (parsed as Record<string, unknown>);
+	} catch {
+		return false;
+	}
+}
+
 // Imported dynamically so the sdk-shim module (a static import above) installs
 // the global require before @roam-agent/roam-sdk's ESM bundle evaluates — static
 // imports of externals would be hoisted above the shim by the bundler. Same
@@ -294,10 +310,21 @@ export class ProfileStore {
 		this.notifyChanged();
 	}
 
-	/** Sync packages edits made under any used profile back to the source settings. */
+	/**
+	 * Sync packages edits made under any used profile back to the source settings.
+	 *
+	 * Only profiles that actually spell out a `packages` list get to speak for it.
+	 * `syncProfilePackagesToSource` reads an absent key as "no packages" and
+	 * *deletes* the shared global list, but materialized profiles only carry the
+	 * model keys (`PROFILE_SETTINGS_KEYS`), so every profile without a package
+	 * list would wipe `~/.pi/agent/settings.json`'s `packages` on quit — the
+	 * Packages pane came back empty after each restart while the npm installs
+	 * stayed on disk. An explicit `[]` still syncs (that is a real removal).
+	 */
 	syncAllToSource(): void {
 		for (const dir of this.usedProfileDirs) {
 			try {
+				if (!profileDeclaresPackages(dir)) continue;
 				syncProfilePackagesToSource(dir);
 			} catch (err) {
 				console.warn(`[profiles] package sync failed for ${dir}`, err);

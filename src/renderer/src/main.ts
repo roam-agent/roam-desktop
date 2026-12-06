@@ -499,6 +499,10 @@ function init(): void {
 	window.pi.onSessionTasks(({ tabId, tasks }) => store.applyTasks(tabId, tasks));
 	window.pi.onDialogRequest((req) => dialogs.handleRequest(req));
 	window.pi.onDialogNotify(({ message, type }) => dialogs.notify(message, type));
+	// A TUI "panel" arrives as a card instead of a toast or a centred modal:
+	// a command's config dump becomes an editable form, its row/status dump a
+	// read-only list, and `ctx.ui.select` a picker whose answer resolves it.
+	window.pi.onPanelShow(({ tabId, panel }) => store.addPanel(tabId, panel));
 	window.pi.onProfilesChanged((data) => tabsBar.setProfiles(data));
 	// A package install/remove/update succeeded (main already dropped the
 	// cached extension factories); offer to restart every open session so the

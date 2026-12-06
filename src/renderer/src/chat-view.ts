@@ -12,6 +12,7 @@ import { renderDiagramEmbed } from "./diagram-view.ts";
 import { renderImageEmbed } from "./image-view.ts";
 import { renderMarkdownToHtml, enhanceCodeBlocks, escapeHtml } from "./markdown.ts";
 import { notify } from "./dialogs.ts";
+import { renderPanelCard } from "./panel-view.ts";
 import { store, type ChatItem, type TabState, type ToolBlock } from "./store.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
@@ -1188,6 +1189,8 @@ export class ChatView {
 			case "notice":
 				if (item.task) return renderTaskCard(item.task, item.ts ?? 0, this.toolFoldFor(tab, lastAutoOpenToolCallId));
 				return renderNoticeItem(item.text);
+			case "panel":
+				return renderPanelCard(tab.tabId, item);
 		}
 	}
 

@@ -25,6 +25,7 @@
     "test:attachments": "node scripts/test-composer-attachments.mjs",
     "test:attachlinks": "node scripts/test-attachment-links.mjs",
     "test:windows": "node scripts/test-window-state.mjs",
+    "test:panel": "node scripts/test-panel-card.mjs",
     "test:keys": "node scripts/test-key-hints.mjs",
     "test:codecopy": "node scripts/test-code-copy.mjs",
     "test:dialogs": "node scripts/test-dialogs.mjs",
@@ -35,10 +36,12 @@
     "test:mcp": "node scripts/test-mcp-pane.mjs",
     "test:mcp-config": "node scripts/test-mcp-config.mjs",
     "test:profile-memory": "node scripts/test-profile-memory.mjs",
-    "test:packages": "node scripts/test-packages-cancel.mjs"
+    "test:packages": "node scripts/test-packages-cancel.mjs",
+    "test:packages-log": "node scripts/test-packages-log.mjs",
+    "test:package-sync": "node scripts/test-package-sync.mjs"
   },
   "dependencies": {
-    "@roam-agent/roam-sdk": "^0.2.70",
+    "@roam-agent/roam-sdk": "^0.2.71",
     "dompurify": "^3.2.4",
     "marked": "^15.0.7",
     "typebox": "1.3.27"

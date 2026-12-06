@@ -119,6 +119,18 @@ export function searchableText(item: ChatItem, tab?: TabState): string {
 			if (item.error) parts.push(item.error);
 			return parts.join("\n");
 		}
+		case "panel": {
+			const parts = [item.panel.title];
+			if (item.panel.kind === "form") {
+				parts.push(item.panel.targetPath);
+				for (const field of item.panel.fields) parts.push(`${field.label} ${String(field.value)}`);
+			} else {
+				for (const row of item.panel.rows) {
+					parts.push([row.label, row.detail, row.state].filter(Boolean).join(" "));
+				}
+			}
+			return parts.join("\n");
+		}
 		default:
 			return item.text;
 	}
@@ -529,6 +541,10 @@ function fingerprint(item: ChatItem): number {
 			return contentLen(item.message.content) + (item.message.errorMessage?.length ?? 0) + (item.message.diff?.length ?? 0) + (item.message.output?.length ?? 0);
 		case "bash":
 			return item.command.length + item.output.length + (item.error?.length ?? 0);
+		case "panel":
+			return item.panel.kind === "form"
+				? item.panel.fields.reduce((n, f) => n + f.label.length + String(f.value).length, item.panel.title.length)
+				: item.panel.rows.reduce((n, r) => n + r.label.length + (r.detail?.length ?? 0) + (r.state?.length ?? 0), item.panel.title.length);
 		default:
 			return item.text.length;
 	}
