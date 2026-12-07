@@ -379,10 +379,10 @@ const tabActions: TabActions = {
 		store.setActive(tab.tabId);
 		void sendPrompt("/init");
 	},
-	exportSession(tab: TabState): void {
+	exportSession(tab: TabState, outputPath?: string): void {
 		void (async () => {
 			try {
-				const result = await window.pi.exportSession(tab.tabId);
+				const result = await window.pi.exportSession(tab.tabId, outputPath);
 				if (result.cancelled) return;
 				if (result.error) {
 					dialogs.notify(`Export failed: ${result.error}`, "error");

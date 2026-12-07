@@ -811,9 +811,10 @@ export interface PiApi {
 	/** Rewind the active branch to a user message (optionally summarize the dropped part). */
 	rewind(tabId: string, entryId: string, summarize: boolean): Promise<EnsureResult>;
 	renameSession(tabId: string, name: string): Promise<void>;
-	/** Menu ⋯ "Export session…": main asks for a target file and writes the
-	 *  tab's transcript as a shareable markdown dump. */
-	exportSession(tabId: string): Promise<SessionExportResultDTO>;
+	/** Menu ⋯ "Export session…" and the "/export" slash command: main asks for a
+	 *  target file (or writes the command's own `outputPath` argument) and writes
+	 *  the tab's transcript as a shareable markdown dump. */
+	exportSession(tabId: string, outputPath?: string): Promise<SessionExportResultDTO>;
 	/** History banner's Load button: main asks for a markdown dump, restores it
 	 *  and resolves with where it landed (the renderer opens it as a tab). */
 	importSession(): Promise<SessionImportResultDTO>;

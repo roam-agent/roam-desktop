@@ -127,8 +127,9 @@ export interface TabActions {
 	changeFolder(tab: TabState): void;
 	forkMessage(tab: TabState): void;
 	rewind(tab: TabState): void;
-	/** Write this tab's transcript as a shareable markdown dump (TUI /export). */
-	exportSession(tab: TabState): void;
+	/** Write this tab's transcript as a shareable markdown dump (TUI /export).
+	 *  `outputPath` = the command's own argument ("" / undefined → save dialog). */
+	exportSession(tab: TabState, outputPath?: string): void;
 	createAgentsMd(tab: TabState): void;
 	/** Open the in-session message search bar (⌘F, rendered Ctrl+F on Windows). */
 	search(tab: TabState): void;
@@ -177,10 +178,12 @@ export class Composer {
 	/** Commands per tab (fetched lazily; cleared on tab switch — commands are cwd/extension dependent). */
 	private slashCache = new Map<string, CommandDTO[]>();
 	private slashRequest = 0;
-	/** TUI-builtin parity: "/compact" is intercepted at submit and never
-	 *  reaches session.prompt(), so it is merged into the menu client-side. */
+	/** TUI-builtin parity: "/compact" and "/export" are intercepted at submit
+	 *  and never reach session.prompt(), so they are merged into the menu
+	 *  client-side (the SDK only lists the commands prompt() can execute). */
 	private static readonly BUILTIN_SLASH: CommandDTO[] = [
 		{ name: "compact", description: "Compact the context now (optional focus instructions)", source: "builtin" },
+		{ name: "export", description: "Export the session as shareable markdown (optional path)", source: "builtin" },
 	];
 	private lastTabId: string | null = null;
 	// Prompt-history recall (ArrowUp/ArrowDown in an empty or caret-at-start box).
@@ -1155,9 +1158,10 @@ export class Composer {
 		const apply = (commands: CommandDTO[]): void => {
 			if (request !== this.slashRequest || !this.slash || this.slash.filter !== filter) return;
 			const lower = filter.toLowerCase();
-			const merged = commands.some((c) => Composer.BUILTIN_SLASH.some((b) => b.name === c.name))
-				? commands
-				: [...Composer.BUILTIN_SLASH, ...commands];
+			// Merge per name: an SDK build that already reports a builtin must not
+			// duplicate it, and one it reports must not shadow the other builtin.
+			const missing = Composer.BUILTIN_SLASH.filter((b) => !commands.some((c) => c.name === b.name));
+			const merged = [...missing, ...commands];
 			this.slash.entries = merged.filter(
 				(c) => !lower || c.name.toLowerCase().includes(lower) || (c.description ?? "").toLowerCase().includes(lower),
 			);
@@ -1359,6 +1363,25 @@ export class Composer {
 			this.closeSlashMenu();
 			this.closeAtMenu();
 			void this.runCompact(rest || undefined);
+			return;
+		}
+		// TUI-builtin parity: "/export [path]" writes the transcript as a
+		// shareable markdown dump (the same helper the ⋯ row uses, and the file
+		// the history banner's ⤓ Load restores). No argument → save dialog;
+		// a typed path is honoured as the target, like the TUI's argument.
+		if (text === "/export" || text.startsWith("/export ")) {
+			const target = text.slice("/export".length).trim();
+			const tab = store.active;
+			// Same gate as the ⋯ row: there is no transcript file to dump yet.
+			if (tab && tab.meta?.persisted !== true) {
+				this.dialogs.notify("Export needs a stored transcript — available after the first assistant reply.", "info");
+				return;
+			}
+			this.textarea.value = "";
+			this.endHistoryWalk();
+			this.closeSlashMenu();
+			this.closeAtMenu();
+			if (tab) this.actions?.exportSession(tab, target || undefined);
 			return;
 		}
 		// "!" bash mode (TUI parity): run the draft as a shell command through the

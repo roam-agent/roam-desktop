@@ -469,8 +469,15 @@ function registerIpc(): void {
 	// Export/import (TUI /export · /import): main owns both file pickers, the
 	// renderer only chooses the action. Errors come back as data, never a throw,
 	// so the callers' notify path can show them.
-	ipcMain.handle(IPC.invoke.exportSession, async (_e, tabId: string): Promise<SessionExportResultDTO> => {
+	ipcMain.handle(IPC.invoke.exportSession, async (_e, tabId: string, outputPath?: string): Promise<SessionExportResultDTO> => {
 		try {
+			// "/export <path>" names its own target (the TUI's argument) — the
+			// renderer types it, main resolves it against the tab's cwd.
+			if (outputPath) {
+				const cwd = sessionHost.cwdFor(tabId) ?? process.cwd();
+				const target = path.isAbsolute(outputPath) ? outputPath : path.resolve(cwd, outputPath);
+				return { cancelled: false, path: await sessionHost.exportSession(tabId, target) };
+			}
 			const defaultPath = await sessionHost.defaultSessionExportPath(tabId);
 			if (!mainWindow) return { cancelled: true };
 			const picked = await dialog.showSaveDialog(mainWindow, {
