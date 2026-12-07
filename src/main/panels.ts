@@ -9,7 +9,9 @@
  *  - a config block becomes an editable form and `PanelStore` does the
  *    write-back (the block is consumed, so no toast duplicates the card);
  *  - a status list (`#1 [pending] …`, `- [x] …`) becomes a read-only card;
- *  - a `ui.select` becomes a picker card whose click answers the command.
+ *  - a `ui.select` becomes a picker card whose click answers the command;
+ *  - the plan-review dialog becomes the same card shape with the plan as its
+ *    markdown body and the approve/stay choices as footer buttons.
  *
  * Nothing in here is specific to one extension — that knowledge would rot the
  * moment the extension added a key. The card is derived from what the command
@@ -44,6 +46,7 @@ import {
 	parseStatusList,
 	sourceIsLoaded,
 	type ConfigPanelParse,
+	type PanelActionDTO,
 	type PanelApplyRequestDTO,
 	type PanelApplyResultDTO,
 	type PanelCardDTO,
@@ -83,6 +86,8 @@ interface ListHandle {
 	card: PanelListCardDTO;
 	/** Picker: settles the command's `ui.select` (undefined = dismissed). */
 	settle?: (choice: string | undefined) => void;
+	/** Plan review: settles with the chosen footer action (undefined = tab closed). */
+	settleAction?: (action: string | undefined) => void;
 	/** Inventory card: what its footer buttons and clickable rows do. */
 	onAction?: (action: string, row?: string) => PanelApplyResultDTO | Promise<PanelApplyResultDTO>;
 }
@@ -284,6 +289,30 @@ function emptySourceKey(title: string): string {
 	return title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "list";
 }
 
+/**
+ * The plan-review choices, worded exactly like the (fallback) modal dialog so a
+ * host that switches between the two never renames them.
+ */
+const PLAN_REVIEW_ACTIONS: readonly PanelActionDTO[] = [
+	{
+		id: "approveAcceptEdits",
+		label: "Approve & auto-accept edits",
+		primary: true,
+		hint: "Run the plan with permission mode accept-edits (file edits unattended)",
+	},
+	{
+		id: "approveAuto",
+		label: "Approve & run in auto mode",
+		hint: "Run the plan with permission mode auto (unclassified actions judged by the model, blocks offered for override)",
+	},
+	{
+		id: "approveBypass",
+		label: "Approve & bypass permissions",
+		hint: "Run the plan fully automatically (permission mode bypass)",
+	},
+	{ id: "stay", label: "Stay in plan mode", hint: "Keep planning: the agent waits for your direction" },
+];
+
 // ─── applying ───────────────────────────────────────────────────────────────
 
 function applyGeneric(handle: FormHandle, values: PanelValues, panelId: string, tabId: string): PanelApplyResultDTO {
@@ -380,6 +409,31 @@ export class PanelStore {
 	}
 
 	/**
+	 * Paint the SDK's plan-review dialog inside the transcript: the plan as a
+	 * markdown body, the approve/stay choices as footer buttons. Resolves with
+	 * the chosen action id (undefined = never answered).
+	 */
+	promptPlanReview(tabId: string, plan: string): Promise<string | undefined> {
+		return new Promise((resolve) => {
+			const panelId = randomUUID();
+			const card: PanelListCardDTO = {
+				kind: "list",
+				panelId,
+				tabId,
+				source: "plan-review",
+				title: "Plan ready for review",
+				description: "Approve to leave plan mode, or stay to keep planning.",
+				body: plan,
+				rows: [],
+				actions: PLAN_REVIEW_ACTIONS.map((action) => ({ ...action })),
+				notes: [],
+			};
+			this.panels.set(panelId, { kind: "list", tabId, card, settleAction: resolve });
+			this.deps.send(tabId, IPC.push.panelShow, { tabId, panel: card });
+		});
+	}
+
+	/**
 	 * Push an inventory card a command builds itself (a task board, an MCP
 	 * server list) and route its buttons back. The renderer knows nothing about
 	 * the command: `onAction` receives the card's action id plus the clicked row.
@@ -417,6 +471,14 @@ export class PanelStore {
 			// `picked: null` records a dismissal so the card stops offering itself.
 			return { panel: { ...handle.card, picked: row ? row.id : null }, message: row ? `Picked ${row.label}` : "Dismissed" };
 		}
+		if (handle.settleAction && request.action) {
+			const action = handle.card.actions?.find((candidate) => candidate.id === request.action);
+			if (!action) throw new Error("That choice is no longer offered.");
+			this.panels.delete(request.panelId);
+			handle.settleAction(action.id);
+			// `answered` turns the card into a record: the buttons go away.
+			return { panel: { ...handle.card, answered: true }, message: action.label };
+		}
 		if (request.action && handle.onAction) return handle.onAction(request.action, request.row);
 		throw new Error("This panel is no longer open.");
 	}
@@ -426,7 +488,10 @@ export class PanelStore {
 		for (const [id, handle] of this.panels) {
 			if (handle.tabId !== tabId) continue;
 			this.panels.delete(id);
-			if (handle.kind === "list") handle.settle?.(undefined);
+			if (handle.kind === "list") {
+				handle.settle?.(undefined);
+				handle.settleAction?.(undefined);
+			}
 		}
 	}
 }

@@ -175,6 +175,7 @@ const dialogBridge: DialogBridge = new DialogBridge(
 	webContentsForTab,
 	(tabId, message) => panelStore.interceptNotify(tabId, message),
 	(tabId, title, options) => panelStore.promptSelect(tabId, title, options),
+	(tabId, plan) => panelStore.promptPlanReview(tabId, plan),
 );
 const sessionHost: SessionHost = new SessionHost(webContentsForTab, dialogBridge, profileStore, () => settings.defaultPermissionMode);
 

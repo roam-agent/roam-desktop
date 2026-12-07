@@ -30,6 +30,11 @@ export class DialogBridge {
 		 * one (see panels.ts); returning nothing falls back to the modal.
 		 */
 		private onSelect?: (tabId: string, title: string, options: readonly string[]) => Promise<string | undefined>,
+		/**
+		 * Paint the plan review inline when the host can render one (see panels.ts);
+		 * returning nothing falls back to the modal dialog.
+		 */
+		private onPlanReview?: (tabId: string, plan: string) => Promise<string | undefined>,
 	) {}
 
 	/** Run one question at a time per tab: extensions ask several in sequence. */
@@ -76,11 +81,19 @@ export class DialogBridge {
 			},
 			input: (title, placeholder) => this.enqueue<string | undefined>(tabId, "input", { title, placeholder }),
 			editor: (title, prefill) => this.enqueue<string | undefined>(tabId, "editor", { title, prefill }),
-			planReview: (plan) =>
-				this.enqueue<PlanReviewDialogChoice | undefined>(tabId, "planReview", {
+			planReview: (plan) => {
+				const webContents = this.getWebContents(tabId);
+				// The plan is the answer's context, not a modal interruption: it renders
+				// as a card in the transcript with the choices as footer buttons.
+				if (this.onPlanReview && webContents && !webContents.isDestroyed()) {
+					const inline = this.onPlanReview;
+					return this.serialize(tabId, () => inline(tabId, plan)) as Promise<PlanReviewDialogChoice | undefined>;
+				}
+				return this.enqueue<PlanReviewDialogChoice | undefined>(tabId, "planReview", {
 					title: "Plan ready for review",
 					plan,
-				}),
+				});
+			},
 			notify: (message, type) => {
 				if (this.onNotify?.(tabId, message, type ?? "info")) return;
 				const webContents = this.getWebContents(tabId);

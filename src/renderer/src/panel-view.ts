@@ -27,6 +27,7 @@ import type {
 	PanelRowDTO,
 	PanelValues,
 } from "../../shared/panels.ts";
+import { enhanceCodeBlocks, renderMarkdownToHtml } from "./markdown.ts";
 import { store } from "./store.ts";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -209,6 +210,7 @@ function renderFooterActions(
 	const row = el("div", "panel-actions");
 	for (const action of actions) {
 		const node = button(action.primary ? "panel-btn panel-save" : "panel-btn", action.label);
+		if (action.hint) node.title = action.hint;
 		node.disabled = busy;
 		node.addEventListener("click", () => void send(tabId, panel.panelId, { action: action.id }));
 		row.append(node);
@@ -221,14 +223,17 @@ function renderList(tabId: string, panel: PanelListCardDTO, item: { busy?: boole
 	const rows = el("div", "panel-rows");
 	for (const row of panel.rows) rows.append(renderRow(tabId, panel, row, busy));
 	// An empty inventory says so in place of the rows (`No tasks.`) — the command
-	// still answers with a card, just with nothing to pick from.
-	if (!panel.rows.length) rows.append(el("div", "panel-empty", panel.empty ?? "Nothing to list yet."));
-	card.append(rows);
+	// still answers with a card, just with nothing to pick from. A card whose
+	// content IS the body (a plan under review) has no rows section at all.
+	if (!panel.rows.length && (!panel.body || panel.empty)) {
+		rows.append(el("div", "panel-empty", panel.empty ?? "Nothing to list yet."));
+	}
+	if (rows.childElementCount) card.append(rows);
 
 	const footer = el("div", "panel-footer");
 	if (panel.rows.length) footer.append(el("span", "panel-count", `${panel.rows.length} ${panel.rows.length === 1 ? "item" : "items"}`));
 	// An answered picker is a record, not a control: its buttons go away.
-	if (panel.picked === undefined && panel.actions?.length) {
+	if (panel.picked === undefined && !panel.answered && panel.actions?.length) {
 		footer.append(renderFooterActions(tabId, panel, panel.actions, busy));
 	}
 	if (footer.childElementCount) card.append(footer);
@@ -254,6 +259,15 @@ export function renderPanelCard(
 	header.append(el("span", "panel-title", panel.title));
 	card.append(header);
 	if (panel.description) card.append(el("div", "panel-description", panel.description));
+
+	// A markdown body (the plan under review) renders like any other sanitized
+	// markdown container, code blocks and copy buttons included.
+	if (panel.body) {
+		const body = el("div", "panel-body md");
+		body.innerHTML = renderMarkdownToHtml(panel.body);
+		enhanceCodeBlocks(body);
+		card.append(body);
+	}
 
 	if (panel.kind === "form") renderForm(tabId, item, panel, card);
 	else renderList(tabId, panel, item, card);

@@ -48,6 +48,8 @@ export interface PanelActionDTO {
 	label: string;
 	/** Drawn as the card's primary button. */
 	primary?: boolean;
+	/** Hover text explaining what the action does (plan-review choices). */
+	hint?: string;
 }
 
 interface PanelBaseDTO {
@@ -61,6 +63,8 @@ interface PanelBaseDTO {
 	actions?: PanelActionDTO[];
 	/** Small print under the card (file list, env overrides). */
 	notes: string[];
+	/** Rendered-markdown body above the controls (a plan under review). */
+	body?: string;
 }
 
 /** An editable settings form backed by a JSON file. */
@@ -87,6 +91,11 @@ export interface PanelListCardDTO extends PanelBaseDTO {
 	 * dismissed: both make the card a record instead of a control.
 	 */
 	picked?: string | null;
+	/**
+	 * The footer action the user chose (plan review). Set means the card is a
+	 * record: the buttons go away until the next review replaces it.
+	 */
+	answered?: boolean;
 }
 
 export type PanelCardDTO = PanelFormCardDTO | PanelListCardDTO;

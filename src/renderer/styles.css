@@ -788,7 +788,7 @@ body {
 	cursor: pointer;
 }
 
-/* The thumbnail is a link to the file, same as the chip under it. */
+/* The thumbnail IS the link to the file — there is no chip under it. */
 .msg-user-image:hover {
 	border-color: var(--accent);
 }
@@ -1245,7 +1245,7 @@ iframe.diagram-embed-html {
 }
 
 /* The caption reads left to right: title, then its size token right beside it;
- * only the Open action stays pinned to the trailing edge. */
+ * the picture above is the open affordance, so nothing else is pinned. */
 .image-embed-cap {
 	display: flex;
 	justify-content: flex-start;
@@ -1268,19 +1268,14 @@ iframe.diagram-embed-html {
 	white-space: nowrap;
 }
 
-.image-open {
-	margin-left: auto;
-	font: inherit;
-	font-size: 11px;
-	color: var(--accent);
-	background: none;
-	border: none;
-	padding: 2px 4px;
+/* The figure is a downscaled preview; clicking the picture opens the file in
+ * the OS preview (same rule as a sent prompt's attachment thumbnail). */
+.image-embed-open {
 	cursor: pointer;
 }
 
-.image-open:hover {
-	text-decoration: underline;
+.image-embed-open:hover {
+	border-color: var(--accent, #4a81d4);
 }
 
 .diagram-ascii {
@@ -1569,8 +1564,10 @@ iframe.diagram-embed-html {
 	color: var(--danger);
 }
 
-/* A *sent* prompt stacks the image over its chip; the cell keeps both rows of
-   the stack right-aligned and lets the chip name shrink on its own. */
+/* A *sent* prompt's attachment cell: an image is its thumbnail alone (the
+   picture is the button), a non-image file is its chip, and an unreadable image
+   falls back to a chip. The cell keeps the rows right-aligned and lets the chip
+   name shrink on its own. */
 .attachment-item {
 	display: inline-flex;
 	flex-direction: column;
@@ -3691,6 +3688,43 @@ mark.msg-search-mark-current {
 	color: var(--text-dim);
 }
 
+/* Rendered-markdown body of a card (the plan under review). It flows in the
+   transcript rather than scrolling inside a nested pane, so a long plan reads
+   like a message and the card's buttons wait at its end. */
+.panel-body {
+	padding: 4px 12px 8px;
+	font-size: 13px;
+	line-height: 1.55;
+	overflow-wrap: anywhere;
+}
+
+.panel-body h1,
+.panel-body h2,
+.panel-body h3 {
+	margin: 12px 0 6px;
+	line-height: 1.3;
+}
+
+.panel-body h1 {
+	font-size: 17px;
+}
+
+.panel-body h2 {
+	font-size: 15px;
+}
+
+.panel-body h3 {
+	font-size: 13.5px;
+}
+
+.panel-body > :first-child {
+	margin-top: 4px;
+}
+
+.panel-body > :last-child {
+	margin-bottom: 4px;
+}
+
 .panel-fields {
 	display: flex;
 	flex-direction: column;
@@ -3867,8 +3901,12 @@ mark.msg-search-mark-current {
 
 .panel-actions {
 	display: flex;
+	/* Shrinkable + wrapping: four plan-review choices are wider than a narrow
+	   chat column, and they must wrap instead of overflowing the card. */
+	flex: 0 1 auto;
+	flex-wrap: wrap;
 	gap: 6px;
-	flex: 0 0 auto;
+	min-width: 0;
 }
 
 .panel-btn {

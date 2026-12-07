@@ -172,9 +172,9 @@ function openAttachment(path: string): void {
 /**
  * Attachment chip of a *sent* prompt. Unlike the composer's pending chips
  * (which carry a ×) these are history, so they are links: the whole chip
- * opens the file and the trailing ↗ says so. Every attachment gets one,
- * images included — an image whose thumbnail is still loading (or failed to
- * read) must still offer a way to the file.
+ * opens the file and the trailing ↗ says so. Non-image attachments carry the
+ * chip; an image is its own affordance (clicking the thumbnail opens it), so
+ * only an image whose bytes cannot be read falls back to this chip.
  */
 function attachmentChip(path: string): HTMLElement {
 	const name = path.split(/[/\\]/).pop() || path;
@@ -228,29 +228,36 @@ function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement 
 	if (item.attachments && item.attachments.length > 0) {
 		const chipRow = el("div", "msg-user-attachments");
 		for (const path of item.attachments) {
-			// One cell per attachment: the thumbnail (images only) stacked over the
-			// clickable chip, so the file stays reachable however the read goes.
+			// One cell per attachment. A non-image file is its link chip; an image
+			// is the thumbnail alone — the picture IS the button (clicking it opens
+			// the file in the OS preview), so no open link sits under it. The chip
+			// only reappears when the image cannot be read, because a sent
+			// attachment must never vanish from the transcript.
 			const cell = el("div", "attachment-item");
-			cell.append(attachmentChip(path));
-			if (isImagePath(path)) {
+			const image = isImagePath(path);
+			const settled = image ? thumbSrcSync(path) : null;
+			if (!image || settled === null) {
+				cell.append(attachmentChip(path));
+			} else {
 				const img = document.createElement("img");
 				img.className = "msg-user-image";
 				img.title = `Open ${path}`;
 				img.addEventListener("click", () => openAttachment(path));
-				const settled = thumbSrcSync(path);
-				if (settled) {
-					img.src = settled; // a re-render keeps the row height: no jump, no flicker
-					cell.prepend(img);
-				} else if (settled !== null) {
+				if (settled) img.src = settled; // a re-render keeps the row height: no jump, no flicker
+				cell.append(img);
+				if (!settled) {
 					// First paint of this attachment: the cell is short (a src-less
 					// thumbnail is display:none) until the read lands, and the `load`
 					// listener follows it (see the constructor).
-					cell.prepend(img);
 					void thumbSrc(path).then((src) => {
 						if (src) img.src = src;
-						else img.remove(); // unreadable -> chip only
+						else {
+							// Unreadable -> the thumbnail is gone, so the chip takes over.
+							img.remove();
+							cell.append(attachmentChip(path));
+						}
 					});
-				} // settled === null (unreadable) -> chip only
+				}
 			}
 			chipRow.append(cell);
 		}
