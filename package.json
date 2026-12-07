@@ -16,6 +16,8 @@
     "test:tasks": "node scripts/test-task-card.mjs",
     "test:panels": "node scripts/test-panel-fold.mjs",
     "test:history": "node scripts/test-composer-history.mjs",
+    "test:session-menu": "node scripts/test-session-menu.mjs",
+    "test:history-load": "node scripts/test-history-load.mjs",
     "test:paste": "node scripts/test-composer-paste.mjs",
     "test:bash": "node scripts/test-bash-mode.mjs",
     "test:scroll": "node scripts/test-tab-scroll.mjs",
@@ -41,7 +43,7 @@
     "test:package-sync": "node scripts/test-package-sync.mjs"
   },
   "dependencies": {
-    "@roam-agent/roam-sdk": "^0.2.74",
+    "@roam-agent/roam-sdk": "^0.2.76",
     "dompurify": "^3.2.4",
     "marked": "^15.0.7",
     "typebox": "1.3.27"

@@ -55,11 +55,19 @@ export class Sidebar {
 	private refreshTimer: ReturnType<typeof setTimeout> | null = null;
 	private onResume: (item: SessionListItemDTO) => void;
 	private onDelete: ((item: SessionListItemDTO) => void) | undefined;
+	private onLoad: (() => void) | undefined;
 
-	constructor(root: HTMLElement, onResume: (item: SessionListItemDTO) => void, onDelete?: (item: SessionListItemDTO) => void) {
+	constructor(
+		root: HTMLElement,
+		onResume: (item: SessionListItemDTO) => void,
+		onDelete?: (item: SessionListItemDTO) => void,
+		/** History banner's Load button: restore a session dump as a tab. */
+		onLoad?: () => void,
+	) {
 		this.root = root;
 		this.onResume = onResume;
 		this.onDelete = onDelete;
+		this.onLoad = onLoad;
 		// type="text", not "search": Chromium clears a search field on Esc and
 		// draws its own clear affordance — here Esc must NEVER wipe the query
 		// (clearing is the ✕ button's job, and the keydown guard below keeps it
@@ -95,13 +103,19 @@ export class Sidebar {
 	private createHeader(): HTMLElement {
 		const header = el("div", "sidebar-header");
 		header.append(el("span", "sidebar-header-title", "History"));
+		// Load sits left of ⟳: it restores a session markdown dump (the TUI's
+		// /import) as a new tab, which is a history-panel concern, not a
+		// per-tab action.
+		const loadBtn = el("button", "sidebar-refresh sidebar-load", "⤓");
+		loadBtn.title = "Load session from a markdown dump (import)";
+		loadBtn.addEventListener("click", () => this.onLoad?.());
 		const refreshBtn = el("button", "sidebar-refresh", "⟳");
 		refreshBtn.title = "Reload history (⌘R)";
 		refreshBtn.addEventListener("click", () => void this.refresh());
 		const collapseBtn = el("button", "sidebar-refresh", "«");
 		collapseBtn.title = "Hide history (⌘B)";
 		collapseBtn.addEventListener("click", () => this.toggle());
-		header.append(refreshBtn, collapseBtn);
+		header.append(loadBtn, refreshBtn, collapseBtn);
 		return header;
 	}
 

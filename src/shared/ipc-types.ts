@@ -269,6 +269,35 @@ export interface SessionListItemDTO {
 	firstMessage: string;
 }
 
+/** Outcome of the ⋯ menu's "Export session…" (main shows the save dialog). */
+export interface SessionExportResultDTO {
+	cancelled: boolean;
+	/** Absolute path written when the export succeeded. */
+	path?: string;
+	error?: string;
+}
+
+/** Outcome of the history banner's Load button (main shows the open dialog).
+ *  The renderer opens the restored transcript as a new tab. */
+export interface SessionImportResultDTO extends Partial<ImportedSessionDTO> {
+	cancelled: boolean;
+	error?: string;
+	/** False when the dump's folder does not exist on this machine. */
+	cwdExists?: boolean;
+}
+
+/** Where a loaded session dump landed (SessionHost.importSession). */
+export interface ImportedSessionDTO {
+	/** Session id restored from the dump. */
+	id: string;
+	/** Working directory recorded in the dump. */
+	cwd: string;
+	/** Absolute path of the transcript the import wrote. */
+	path: string;
+	/** True when a stored session with the same id was replaced. */
+	replaced: boolean;
+}
+
 /** roam profile shape (pi-hub `Profile`), with the token masked on read. */
 export interface ProfileDTO {
 	provider?: string;
@@ -644,6 +673,8 @@ export const IPC = {
 		forkFromMessage: "session:forkFromMessage",
 		rewind: "session:rewind",
 		renameSession: "session:rename",
+		exportSession: "session:export",
+		importSession: "session:import",
 		clearQueue: "session:clearQueue",
 		listSkills: "session:listSkills",
 		listModels: "session:listModels",
@@ -780,6 +811,12 @@ export interface PiApi {
 	/** Rewind the active branch to a user message (optionally summarize the dropped part). */
 	rewind(tabId: string, entryId: string, summarize: boolean): Promise<EnsureResult>;
 	renameSession(tabId: string, name: string): Promise<void>;
+	/** Menu ⋯ "Export session…": main asks for a target file and writes the
+	 *  tab's transcript as a shareable markdown dump. */
+	exportSession(tabId: string): Promise<SessionExportResultDTO>;
+	/** History banner's Load button: main asks for a markdown dump, restores it
+	 *  and resolves with where it landed (the renderer opens it as a tab). */
+	importSession(): Promise<SessionImportResultDTO>;
 	/** Drop queued steering/follow-up messages; resolves to what was cleared. */
 	clearQueue(tabId: string): Promise<QueueDTO>;
 	listSkills(tabId: string): Promise<SkillDTO[]>;

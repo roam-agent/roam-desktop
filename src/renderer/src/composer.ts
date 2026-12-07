@@ -1,9 +1,9 @@
 /**
  * Composer: a fixed 3-line chat box (overflow scrolls inside) whose bottom
  * strip carries the buttons — paperclip file picker with pending-attachment
- * chips, the "⋯" session-actions menu (rename/clone/cd/fork/rewind//init),
- * the external-editor ✎ and the transcript-search magnifier on the left, the
- * round Send/Stop button on the
+ * chips, the "⋯" session-actions menu (rename/clone/cd/fork/rewind/export,
+ * plus /init), the external-editor ✎ and the transcript-search magnifier on
+ * the left, the round Send/Stop button on the
  * right (Enter to send, Shift+Enter newline, Esc stops while streaming).
  * Files also arrive by drag & drop onto the box and by pasting images (and
  * copied files) into the textarea; pathless payloads (clipboard images,
@@ -127,6 +127,8 @@ export interface TabActions {
 	changeFolder(tab: TabState): void;
 	forkMessage(tab: TabState): void;
 	rewind(tab: TabState): void;
+	/** Write this tab's transcript as a shareable markdown dump (TUI /export). */
+	exportSession(tab: TabState): void;
 	createAgentsMd(tab: TabState): void;
 	/** Open the in-session message search bar (⌘F, rendered Ctrl+F on Windows). */
 	search(tab: TabState): void;
@@ -440,6 +442,10 @@ export class Composer {
 		item("Change folder… (/cd)", () => actions.changeFolder(tab));
 		item("Fork from message…", () => actions.forkMessage(tab));
 		item("Rewind to message…", () => actions.rewind(tab));
+		item("Export session… (/export)", () => actions.exportSession(tab), {
+			disabled: !persisted,
+			title: persisted ? "Save this transcript as a markdown dump" : "Available after the first assistant reply",
+		});
 		const sepRow = document.createElement("div");
 		sepRow.className = "profile-menu-sep";
 		menu.append(sepRow);

@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell } from "electron";
 import type { MenuItemConstructorOptions } from "electron";
 import { isImagePath } from "../shared/attachments.ts";
-import { IPC, type CompactionPatch, type DirEntryDTO, type ListDirResultDTO, type McpPatchScopeDTO, type McpTargetDTO, type PackageLogEntryDTO, type PackageToolsSettingsDTO, type PermissionMode, type ProfileDTO, type ThemeMode } from "../shared/ipc-types.ts";
+import { IPC, type CompactionPatch, type DirEntryDTO, type ListDirResultDTO, type McpPatchScopeDTO, type McpTargetDTO, type PackageLogEntryDTO, type PackageToolsSettingsDTO, type PermissionMode, type ProfileDTO, type SessionExportResultDTO, type SessionImportResultDTO, type ThemeMode } from "../shared/ipc-types.ts";
 import { LoginBridge } from "./auth-bridge.ts";
 import { openInNewTab } from "./browser-link.ts";
 import { DialogBridge } from "./dialogs.ts";
@@ -466,6 +466,46 @@ function registerIpc(): void {
 	ipcMain.handle(IPC.invoke.forkFromMessage, (_e, tabId: string, entryId: string) => sessionHost.forkFromMessage(tabId, entryId));
 	ipcMain.handle(IPC.invoke.rewind, (_e, tabId: string, entryId: string, summarize: boolean) => sessionHost.rewind(tabId, entryId, summarize));
 	ipcMain.handle(IPC.invoke.renameSession, (_e, tabId: string, name: string) => sessionHost.renameSession(tabId, name));
+	// Export/import (TUI /export · /import): main owns both file pickers, the
+	// renderer only chooses the action. Errors come back as data, never a throw,
+	// so the callers' notify path can show them.
+	ipcMain.handle(IPC.invoke.exportSession, async (_e, tabId: string): Promise<SessionExportResultDTO> => {
+		try {
+			const defaultPath = await sessionHost.defaultSessionExportPath(tabId);
+			if (!mainWindow) return { cancelled: true };
+			const picked = await dialog.showSaveDialog(mainWindow, {
+				title: "Export session",
+				buttonLabel: "Export",
+				defaultPath,
+				filters: [{ name: "Session markdown", extensions: ["md"] }],
+				properties: ["createDirectory", "showOverwriteConfirmation"],
+			});
+			if (picked.canceled || !picked.filePath) return { cancelled: true };
+			return { cancelled: false, path: await sessionHost.exportSession(tabId, picked.filePath) };
+		} catch (err) {
+			return { cancelled: false, error: err instanceof Error ? err.message : String(err) };
+		}
+	});
+	// Load (history banner, TUI /import): pick a markdown dump to restore.
+	ipcMain.handle(IPC.invoke.importSession, async (): Promise<SessionImportResultDTO> => {
+		try {
+			if (!mainWindow) return { cancelled: true };
+			const picked = await dialog.showOpenDialog(mainWindow, {
+				title: "Load session",
+				buttonLabel: "Load",
+				properties: ["openFile"],
+				filters: [{ name: "Session markdown", extensions: ["md", "markdown"] }],
+			});
+			const filePath = picked.filePaths[0];
+			if (picked.canceled || !filePath) return { cancelled: true };
+			const imported = await sessionHost.importSession(filePath);
+			// A dump from another machine can name a folder this one lacks; the
+			// renderer still opens the tab but says so (tools need a real cwd).
+			return { cancelled: false, ...imported, cwdExists: existsSync(imported.cwd) };
+		} catch (err) {
+			return { cancelled: false, error: err instanceof Error ? err.message : String(err) };
+		}
+	});
 	ipcMain.handle(IPC.invoke.clearQueue, (_e, tabId: string) => sessionHost.clearQueue(tabId));
 	ipcMain.handle(IPC.invoke.listSkills, (_e, tabId: string) => sessionHost.listSkills(tabId));
 	ipcMain.handle(IPC.invoke.listCommands, (_e, tabId: string) => sessionHost.listCommands(tabId));

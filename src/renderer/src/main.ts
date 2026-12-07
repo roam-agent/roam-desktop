@@ -205,12 +205,12 @@ function selectTabByOffset(offset: number): void {
 	if (target) store.setActive(target);
 }
 
-async function resumeSession(item: SessionListItemDTO): Promise<void> {
+async function resumeSession(item: Pick<SessionListItemDTO, "id" | "cwd" | "path">): Promise<boolean> {
 	// Already open: bring that tab to front instead of duplicating the session.
 	const liveTabId = store.liveSessions.get(item.id);
 	if (liveTabId && store.tabs.has(liveTabId)) {
 		store.setActive(liveTabId);
-		return;
+		return true;
 	}
 	// Resume into a new tab so the history entry keeps its own context.
 	// Sessions are shared across profile agent dirs, so the default profile
@@ -218,7 +218,7 @@ async function resumeSession(item: SessionListItemDTO): Promise<void> {
 	const profileName = await resolveProfileForDir(item.cwd);
 	if (!profileName) {
 		dialogs.notify(NO_DEFAULT_PROFILE_MSG, "error");
-		return;
+		return false;
 	}
 	const desc = await window.pi.createTab({ cwd: item.cwd, profileName });
 	const tab = store.addTab(desc);
@@ -229,7 +229,37 @@ async function resumeSession(item: SessionListItemDTO): Promise<void> {
 		store.removeTab(tab.tabId);
 		await window.pi.closeTab(tab.tabId);
 		dialogs.notify(`Failed to resume session: ${String((err as Error).message ?? err)}`, "error");
-		return;
+		return false;
+	}
+	return true;
+}
+
+/** History banner's Load button: restore a session markdown dump (the TUI's
+ *  /import) and open it through the same resume path a history row uses, so
+ *  there is only one way a stored transcript becomes a tab. */
+async function loadSession(): Promise<void> {
+	try {
+		const result = await window.pi.importSession();
+		if (result.cancelled) return;
+		if (result.error) {
+			dialogs.notify(`Load failed: ${result.error}`, "error");
+			return;
+		}
+		if (!result.id || !result.cwd || !result.path) return;
+		const opened = await resumeSession({ id: result.id, cwd: result.cwd, path: result.path });
+		sidebarRef?.refresh();
+		if (!opened) {
+			dialogs.notify("Session loaded, but it could not be opened.", "error");
+			return;
+		}
+		dialogs.notify(
+			result.cwdExists === false
+				? `Session loaded and opened in a new tab. Its folder ${result.cwd} does not exist here, so the tab cannot run tools until you change folder.`
+				: "Session loaded and opened in a new tab.",
+			result.cwdExists === false ? "error" : "info",
+		);
+	} catch (err) {
+		dialogs.notify(`Load failed: ${String((err as Error).message ?? err)}`, "error");
 	}
 }
 
@@ -349,6 +379,21 @@ const tabActions: TabActions = {
 		store.setActive(tab.tabId);
 		void sendPrompt("/init");
 	},
+	exportSession(tab: TabState): void {
+		void (async () => {
+			try {
+				const result = await window.pi.exportSession(tab.tabId);
+				if (result.cancelled) return;
+				if (result.error) {
+					dialogs.notify(`Export failed: ${result.error}`, "error");
+					return;
+				}
+				dialogs.notify(`Session exported to ${result.path}`, "info");
+			} catch (err) {
+				dialogs.notify(`Export failed: ${String((err as Error).message ?? err)}`, "error");
+			}
+		})();
+	},
 	search(): void {
 		messageSearchRef?.open();
 	},
@@ -370,7 +415,12 @@ function init(): void {
 			fileTreeRef?.applyCollapsed(s.filetreeCollapsed);
 		})
 		.catch(() => undefined);
-	const sidebar = new Sidebar($("#sidebar"), (item) => void resumeSession(item), (item) => void deleteHistorySession(item));
+	const sidebar = new Sidebar(
+		$("#sidebar"),
+		(item) => void resumeSession(item),
+		(item) => void deleteHistorySession(item),
+		() => void loadSession(),
+	);
 	sidebarRef = sidebar;
 	const fileTree = new FileTree($("#filetree"));
 	fileTreeRef = fileTree;
