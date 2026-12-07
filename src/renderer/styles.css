@@ -765,6 +765,16 @@ body {
 	margin-bottom: 14px;
 }
 
+/* A row the Blocks toggle folded down to nothing (see `msg-empty` in
+   chat-view.ts) must not contribute to the layout at all — no height AND no
+   margin. An empty `.msg` after a `.msg` collapses to the same 14px and is
+   harmless, but after a card with a tighter bottom margin (`.msg-panel`: 12px)
+   the collapsed margin grows 12 → 14, i.e. an "invisible" row reflows the
+   transcript by 2px and the chat scroll gate follows it to the bottom. */
+.msg.msg-empty {
+	margin: 0;
+}
+
 .msg-user {
 	display: flex;
 	flex-direction: column;

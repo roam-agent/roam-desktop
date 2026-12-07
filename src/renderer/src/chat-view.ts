@@ -590,6 +590,14 @@ function renderAssistantItem(
 	renderAssistantBlocks(tab, assistantContent(message), body, thinking, toolFold);
 	row.append(body);
 	if (message.errorMessage) row.append(el("div", "msg-error", message.errorMessage));
+	// Every block folded away: the row must be a no-op in the layout, not a
+	// 0px div that still carries `.msg`'s bottom margin. Margins of adjacent
+	// siblings collapse, so an empty row after another `.msg` adds nothing —
+	// but after a card with a tighter bottom margin (`.msg-panel`: 12px vs
+	// 14px) the collapsed margin grows by 2px, and that phantom growth is
+	// what made a fold-hidden creation in a plan-review transcript trip the
+	// scroll gate below (a height change on an appended run jumps the pane).
+	if (body.childElementCount === 0 && !message.errorMessage) row.classList.add("msg-empty");
 	return row;
 }
 
