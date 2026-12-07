@@ -93,21 +93,27 @@ const SessionManager = sdk.SessionManager as SessionManagerSurface;
  * Session export/import (the SDK's `session-share` helpers). Also missing from
  * the published api.d.ts, so it is probed like `executeBash` and the diagram
  * renderer above; the functions live on the same module namespace.
+ *
+ * A shared session is a `.roam` file: a ZIP holding `session.md` (readable
+ * summary) and `session.jsonl` (the record). Export writes the archive, import
+ * reads only the record, so neither side needs a model.
  */
 type SessionShareApi = {
-	/** Renders the transcript as markdown and writes it (SDK default path when
-	 *  `outputPath` is omitted); returns the path written. */
-	writeSessionMarkdown: (manager: unknown, outputPath?: string) => string;
-	/** Restores a dump into the session dir; `openSessionId` is the session the
-	 *  caller currently has open (the SDK refuses to replace it). */
-	importSessionMarkdown: (
+	/** Writes the session archive (SDK default path when `outputPath` is
+	 *  omitted); returns the path written. */
+	writeSessionArchive: (manager: unknown, outputPath?: string) => string;
+	/** Restores an archive into the session dir; `openSessionId` is the session
+	 *  the caller currently has open (the SDK refuses to replace it). */
+	importSessionArchive: (
 		inputPath: string,
 		options?: { openSessionId?: string },
 	) => { id: string; cwd: string; path: string; replaced: boolean };
-	/** Suggested export path (the dump's canvas: `<cwd>/session-<id>.md`). */
-	defaultSessionMarkdownPath: (manager: unknown) => string;
-	/** Throws SessionShareError when the text is not a session dump. */
-	parseSessionShareMarkdown: (markdown: string) => { header: { id: string } };
+	/** Suggested export path (the archive's canvas: `<cwd>/<id>.roam`). */
+	defaultSessionArchivePath: (manager: unknown) => string;
+	/** Throws SessionShareError when the bytes are not a session archive. */
+	parseSessionArchive: (bytes: Uint8Array) => { header: { id: string } };
+	/** Writes only the readable `session.md` half (an explicit `.md` path). */
+	writeSessionSummary: (manager: unknown, outputPath: string) => string;
 };
 const sessionShare = sdk as unknown as Partial<SessionShareApi>;
 type SessionManagerInstance = ReturnType<SessionManagerSurface["open"]>;
@@ -794,10 +800,11 @@ export class SessionHost {
 	/** Shared accessor for the probeable session-share helpers. */
 	private share(): SessionShareApi {
 		if (
-			typeof sessionShare.writeSessionMarkdown !== "function" ||
-			typeof sessionShare.importSessionMarkdown !== "function" ||
-			typeof sessionShare.defaultSessionMarkdownPath !== "function" ||
-			typeof sessionShare.parseSessionShareMarkdown !== "function"
+			typeof sessionShare.writeSessionArchive !== "function" ||
+			typeof sessionShare.importSessionArchive !== "function" ||
+			typeof sessionShare.defaultSessionArchivePath !== "function" ||
+			typeof sessionShare.parseSessionArchive !== "function" ||
+			typeof sessionShare.writeSessionSummary !== "function"
 		) {
 			throw new Error("Session export/import is not available in this SDK build.");
 		}
@@ -808,30 +815,35 @@ export class SessionHost {
 	async defaultSessionExportPath(tabId: string): Promise<string> {
 		const tab = this.getTab(tabId);
 		await this.ensureSession(tabId);
-		return this.share().defaultSessionMarkdownPath(this.sessionOf(tab).sessionManager);
+		return this.share().defaultSessionArchivePath(this.sessionOf(tab).sessionManager);
 	}
 
-	/** Write the tab's transcript as a shareable markdown dump (TUI /export). */
+	/** Write the tab's session as a shareable `.roam` archive (TUI /export).
+	 *  A `.md` path writes the readable summary alone, as the TUI does. */
 	async exportSession(tabId: string, outputPath: string): Promise<string> {
 		const tab = this.getTab(tabId);
 		await this.ensureSession(tabId);
-		return this.share().writeSessionMarkdown(this.sessionOf(tab).sessionManager, outputPath);
+		const share = this.share();
+		const manager = this.sessionOf(tab).sessionManager;
+		return /\.(md|markdown)$/i.test(outputPath)
+			? share.writeSessionSummary(manager, outputPath)
+			: share.writeSessionArchive(manager, outputPath);
 	}
 
 	/**
-	 * Load a markdown dump into the session dir (TUI /import). A dump whose
+	 * Load a `.roam` archive into the session dir (TUI /import). An archive whose
 	 * session is still open in a tab is refused — restoring it would overwrite
 	 * the transcript under the live runtime.
 	 */
 	async importSession(filePath: string): Promise<ImportedSessionDTO> {
 		const share = this.share();
-		const dump = share.parseSessionShareMarkdown(readFileSync(filePath, "utf8"));
+		const archive = share.parseSessionArchive(readFileSync(filePath));
 		for (const tab of this.tabs.values()) {
-			if (tab.runtime?.session?.sessionId === dump.header.id) {
-				throw new Error(`Session ${dump.header.id} is open in another tab — close it before loading it again.`);
+			if (tab.runtime?.session?.sessionId === archive.header.id) {
+				throw new Error(`Session ${archive.header.id} is open in another tab — close it before loading it again.`);
 			}
 		}
-		return share.importSessionMarkdown(filePath);
+		return share.importSessionArchive(filePath);
 	}
 
 	async clearQueue(tabId: string): Promise<QueueDTO> {

@@ -61,7 +61,7 @@ export class Sidebar {
 		root: HTMLElement,
 		onResume: (item: SessionListItemDTO) => void,
 		onDelete?: (item: SessionListItemDTO) => void,
-		/** History banner's Load button: restore a session dump as a tab. */
+		/** History banner's Load button: restore a `.roam` archive as a tab. */
 		onLoad?: () => void,
 	) {
 		this.root = root;
@@ -103,11 +103,11 @@ export class Sidebar {
 	private createHeader(): HTMLElement {
 		const header = el("div", "sidebar-header");
 		header.append(el("span", "sidebar-header-title", "History"));
-		// Load sits left of ⟳: it restores a session markdown dump (the TUI's
+		// Load sits left of ⟳: it restores a `.roam` archive (the TUI's
 		// /import) as a new tab, which is a history-panel concern, not a
 		// per-tab action.
 		const loadBtn = el("button", "sidebar-refresh sidebar-load", "⤓");
-		loadBtn.title = "Load session from a markdown dump (import)";
+		loadBtn.title = "Load session from a .roam file (import)";
 		loadBtn.addEventListener("click", () => this.onLoad?.());
 		const refreshBtn = el("button", "sidebar-refresh", "⟳");
 		refreshBtn.title = "Reload history (⌘R)";

@@ -127,7 +127,7 @@ export interface TabActions {
 	changeFolder(tab: TabState): void;
 	forkMessage(tab: TabState): void;
 	rewind(tab: TabState): void;
-	/** Write this tab's transcript as a shareable markdown dump (TUI /export).
+	/** Write this tab's session as a shareable `.roam` archive (TUI /export).
 	 *  `outputPath` = the command's own argument ("" / undefined → save dialog). */
 	exportSession(tab: TabState, outputPath?: string): void;
 	createAgentsMd(tab: TabState): void;
@@ -183,7 +183,7 @@ export class Composer {
 	 *  client-side (the SDK only lists the commands prompt() can execute). */
 	private static readonly BUILTIN_SLASH: CommandDTO[] = [
 		{ name: "compact", description: "Compact the context now (optional focus instructions)", source: "builtin" },
-		{ name: "export", description: "Export the session as shareable markdown (optional path)", source: "builtin" },
+		{ name: "export", description: "Export the session as a shareable .roam file (optional path)", source: "builtin" },
 	];
 	private lastTabId: string | null = null;
 	// Prompt-history recall (ArrowUp/ArrowDown in an empty or caret-at-start box).
@@ -447,7 +447,7 @@ export class Composer {
 		item("Rewind to message…", () => actions.rewind(tab));
 		item("Export session… (/export)", () => actions.exportSession(tab), {
 			disabled: !persisted,
-			title: persisted ? "Save this transcript as a markdown dump" : "Available after the first assistant reply",
+			title: persisted ? "Save this session as a .roam share file" : "Available after the first assistant reply",
 		});
 		const sepRow = document.createElement("div");
 		sepRow.className = "profile-menu-sep";
@@ -1365,10 +1365,11 @@ export class Composer {
 			void this.runCompact(rest || undefined);
 			return;
 		}
-		// TUI-builtin parity: "/export [path]" writes the transcript as a
-		// shareable markdown dump (the same helper the ⋯ row uses, and the file
-		// the history banner's ⤓ Load restores). No argument → save dialog;
-		// a typed path is honoured as the target, like the TUI's argument.
+		// TUI-builtin parity: "/export [path]" writes the session as a shareable
+		// `.roam` archive (the same helper the ⋯ row uses, and the file the
+		// history banner's ⤓ Load restores). A `.md` path writes the readable
+		// summary alone. No argument → save dialog; a typed path is honoured as
+		// the target, like the TUI's argument.
 		if (text === "/export" || text.startsWith("/export ")) {
 			const target = text.slice("/export".length).trim();
 			const tab = store.active;

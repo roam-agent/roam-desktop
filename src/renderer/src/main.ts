@@ -234,7 +234,7 @@ async function resumeSession(item: Pick<SessionListItemDTO, "id" | "cwd" | "path
 	return true;
 }
 
-/** History banner's Load button: restore a session markdown dump (the TUI's
+/** History banner's Load button: restore a `.roam` archive (the TUI's
  *  /import) and open it through the same resume path a history row uses, so
  *  there is only one way a stored transcript becomes a tab. */
 async function loadSession(): Promise<void> {

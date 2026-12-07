@@ -282,15 +282,15 @@ export interface SessionExportResultDTO {
 export interface SessionImportResultDTO extends Partial<ImportedSessionDTO> {
 	cancelled: boolean;
 	error?: string;
-	/** False when the dump's folder does not exist on this machine. */
+	/** False when the archive's folder does not exist on this machine. */
 	cwdExists?: boolean;
 }
 
-/** Where a loaded session dump landed (SessionHost.importSession). */
+/** Where a loaded session archive landed (SessionHost.importSession). */
 export interface ImportedSessionDTO {
-	/** Session id restored from the dump. */
+	/** Session id restored from the archive. */
 	id: string;
-	/** Working directory recorded in the dump. */
+	/** Working directory recorded in the archive. */
 	cwd: string;
 	/** Absolute path of the transcript the import wrote. */
 	path: string;
@@ -813,9 +813,9 @@ export interface PiApi {
 	renameSession(tabId: string, name: string): Promise<void>;
 	/** Menu ⋯ "Export session…" and the "/export" slash command: main asks for a
 	 *  target file (or writes the command's own `outputPath` argument) and writes
-	 *  the tab's transcript as a shareable markdown dump. */
+	 *  the tab's session as a shareable `.roam` archive (`.md` → summary alone). */
 	exportSession(tabId: string, outputPath?: string): Promise<SessionExportResultDTO>;
-	/** History banner's Load button: main asks for a markdown dump, restores it
+	/** History banner's Load button: main asks for a `.roam` archive, restores it
 	 *  and resolves with where it landed (the renderer opens it as a tab). */
 	importSession(): Promise<SessionImportResultDTO>;
 	/** Drop queued steering/follow-up messages; resolves to what was cleared. */

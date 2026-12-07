@@ -6,6 +6,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell } from "electron";
@@ -472,10 +473,17 @@ function registerIpc(): void {
 	ipcMain.handle(IPC.invoke.exportSession, async (_e, tabId: string, outputPath?: string): Promise<SessionExportResultDTO> => {
 		try {
 			// "/export <path>" names its own target (the TUI's argument) — the
-			// renderer types it, main resolves it against the tab's cwd.
+			// renderer types it, main resolves it against the tab's cwd. A typed
+			// `~/…` is a home path, not a folder named "~" in the session cwd.
 			if (outputPath) {
 				const cwd = sessionHost.cwdFor(tabId) ?? process.cwd();
-				const target = path.isAbsolute(outputPath) ? outputPath : path.resolve(cwd, outputPath);
+				const given = outputPath.trim();
+				const target =
+					given === "~" || given.startsWith("~/")
+						? path.join(homedir(), given.slice(1))
+						: path.isAbsolute(given)
+							? given
+							: path.resolve(cwd, given);
 				return { cancelled: false, path: await sessionHost.exportSession(tabId, target) };
 			}
 			const defaultPath = await sessionHost.defaultSessionExportPath(tabId);
@@ -484,7 +492,7 @@ function registerIpc(): void {
 				title: "Export session",
 				buttonLabel: "Export",
 				defaultPath,
-				filters: [{ name: "Session markdown", extensions: ["md"] }],
+				filters: [{ name: "Roam session", extensions: ["roam"] }],
 				properties: ["createDirectory", "showOverwriteConfirmation"],
 			});
 			if (picked.canceled || !picked.filePath) return { cancelled: true };
@@ -493,7 +501,7 @@ function registerIpc(): void {
 			return { cancelled: false, error: err instanceof Error ? err.message : String(err) };
 		}
 	});
-	// Load (history banner, TUI /import): pick a markdown dump to restore.
+	// Load (history banner, TUI /import): pick a `.roam` archive to restore.
 	ipcMain.handle(IPC.invoke.importSession, async (): Promise<SessionImportResultDTO> => {
 		try {
 			if (!mainWindow) return { cancelled: true };
@@ -501,12 +509,12 @@ function registerIpc(): void {
 				title: "Load session",
 				buttonLabel: "Load",
 				properties: ["openFile"],
-				filters: [{ name: "Session markdown", extensions: ["md", "markdown"] }],
+				filters: [{ name: "Roam session", extensions: ["roam"] }],
 			});
 			const filePath = picked.filePaths[0];
 			if (picked.canceled || !filePath) return { cancelled: true };
 			const imported = await sessionHost.importSession(filePath);
-			// A dump from another machine can name a folder this one lacks; the
+			// An archive from another machine can name a folder this one lacks; the
 			// renderer still opens the tab but says so (tools need a real cwd).
 			return { cancelled: false, ...imported, cwdExists: existsSync(imported.cwd) };
 		} catch (err) {
