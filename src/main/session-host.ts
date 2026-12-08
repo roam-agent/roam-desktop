@@ -11,12 +11,13 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import type { WebContents } from "electron";
 import "./sdk-shim.ts";
 import { createHtmlDiagramTool } from "./diagram-tool.ts";
 import { createImagePreviewTool } from "./image-tool.ts";
+import { relocateSessionFile, removeSessionCopies } from "./session-store.ts";
 import type { AgentSession, AgentSessionEvent, InlineExtension, PermissionModeState, AgentSessionRuntime, SessionInfo, SettingsManager, SlashCommandInfo } from "@roam-agent/roam-sdk";
 import { composePromptText } from "../shared/attachments.ts";
 import {
@@ -259,20 +260,42 @@ export class SessionHost {
 	/**
 	 * Create the SDK runtime for a tab if needed. When resumePath is given the
 	 * session is rebuilt around that transcript (messages + model/thinking are
-	 * restored from disk by the SDK).
+	 * restored from disk by the SDK). `opts.mode` says what happens to that
+	 * transcript: `fork` writes a copy into the tab's folder and leaves the
+	 * source untouched, `relocate` moves it into the tab's folder first (the
+	 * transcript keeps its id and entries, and its stored folder becomes the
+	 * tab's), and the default opens it where it lies.
 	 */
 	async ensureSession(
 		tabId: string,
 		resumePath?: string,
-		opts?: { skipProfileRestore?: boolean },
+		opts?: { skipProfileRestore?: boolean; mode?: "fork" | "relocate" },
 	): Promise<EnsureResult> {
 		const tab = this.getTab(tabId);
 		if (tab.runtime) {
 			return this.describe(tab);
 		}
 
-		const sessionManager = resumePath ? SessionManager.open(resumePath, undefined, tab.cwd) : undefined;
+		const mode = opts?.mode ?? "open";
+		const sourcePath =
+			resumePath && mode === "relocate" ? relocateSessionFile(resumePath, tab.cwd) : resumePath;
+		const sessionManager = sourcePath
+			? mode === "fork"
+				? SessionManager.forkFrom(sourcePath, tab.cwd)
+				: SessionManager.open(sourcePath, undefined, tab.cwd)
+			: undefined;
 		if (sessionManager) tab.cwd = sessionManager.getCwd();
+
+		// A stored transcript can name a folder this machine lacks (written on
+		// another machine, or the folder moved since). The SDK refuses to build a
+		// runtime around a missing cwd and throws MissingSessionCwdError; its CLI
+		// answers that by offering continue/fork into a folder that exists, and the
+		// renderer does the same (pickResumeFolder) before creating a tab. Reaching
+		// this point with a missing folder is stale state, so name the folder
+		// instead of surfacing the SDK's error.
+		if (!existsSync(tab.cwd)) {
+			throw new Error(`Session folder '${tab.cwd}' does not exist. Pick a folder to open this session in.`);
+		}
 
 		// Resume-time profile restoration: legacy transcripts don't record a
 		// profile, only the model. If the tab's current profile doesn't own the
@@ -831,9 +854,15 @@ export class SessionHost {
 	}
 
 	/**
-	 * Load a `.roam` archive into the session dir (TUI /import). An archive whose
-	 * session is still open in a tab is refused — restoring it would overwrite
-	 * the transcript under the live runtime.
+	 * Load a `.roam` archive into the session store (TUI /import). An archive
+	 * whose session is still open in a tab is refused — restoring it would
+	 * overwrite the transcript under the live runtime.
+	 *
+	 * The SDK replaces an earlier copy of the same id only in the partition it
+	 * writes to, and a transcript exported on another machine names a folder that
+	 * is not absolute here, so the partition the CLI picked and the one this app
+	 * picks differ: the same archive imported twice would leave two rows. The
+	 * sweep after the import drops the other copies, making the import a replace.
 	 */
 	async importSession(filePath: string): Promise<ImportedSessionDTO> {
 		const share = this.share();
@@ -843,7 +872,9 @@ export class SessionHost {
 				throw new Error(`Session ${archive.header.id} is open in another tab — close it before loading it again.`);
 			}
 		}
-		return share.importSessionArchive(filePath);
+		const imported = share.importSessionArchive(filePath);
+		const removed = removeSessionCopies(imported.path, imported.id, imported.path);
+		return removed.length > 0 ? { ...imported, replaced: true } : imported;
 	}
 
 	async clearQueue(tabId: string): Promise<QueueDTO> {

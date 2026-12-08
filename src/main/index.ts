@@ -3,7 +3,7 @@
  * All SDK sessions live here (SessionHost); the renderer only sees DTOs.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -440,7 +440,7 @@ function registerIpc(): void {
 	// Profile mutations refresh the native menu + broadcast via profileStore.onChanged.
 	ipcMain.handle(IPC.invoke.panelApply, (_e, tabId: string, request: PanelApplyRequestDTO) => panelStore.apply(tabId, request));
 	ipcMain.handle(IPC.invoke.createTab, (_e, opts: { cwd?: string; profileName?: string | null }) => sessionHost.createTab(opts));
-	ipcMain.handle(IPC.invoke.ensureSession, (_e, tabId: string, resumePath?: string) => sessionHost.ensureSession(tabId, resumePath));
+	ipcMain.handle(IPC.invoke.ensureSession, (_e, tabId: string, resumePath?: string, opts?: { mode?: "fork" | "relocate" }) => sessionHost.ensureSession(tabId, resumePath, opts));
 	ipcMain.handle(IPC.invoke.prompt, (_e, tabId: string, text: string, attachments?: string[], mode?: "steer" | "followUp") => sessionHost.prompt(tabId, text, attachments, mode));
 	ipcMain.handle(IPC.invoke.abort, (_e, tabId: string) => sessionHost.abort(tabId));
 	ipcMain.handle(IPC.invoke.runBash, (_e, tabId: string, requestId: string, command: string, excludeFromContext: boolean) => sessionHost.runBash(tabId, requestId, command, excludeFromContext));
@@ -514,9 +514,9 @@ function registerIpc(): void {
 			const filePath = picked.filePaths[0];
 			if (picked.canceled || !filePath) return { cancelled: true };
 			const imported = await sessionHost.importSession(filePath);
-			// An archive from another machine can name a folder this one lacks; the
-			// renderer still opens the tab but says so (tools need a real cwd).
-			return { cancelled: false, ...imported, cwdExists: existsSync(imported.cwd) };
+			// A transcript from another machine can name a folder this one lacks; the
+			// renderer asks where to open it (resumeSession) before creating a tab.
+			return { cancelled: false, ...imported };
 		} catch (err) {
 			return { cancelled: false, error: err instanceof Error ? err.message : String(err) };
 		}
@@ -610,14 +610,24 @@ function registerIpc(): void {
 	ipcMain.handle(IPC.invoke.getCompaction, () => sessionHost.getCompactionSettings());
 	ipcMain.handle(IPC.invoke.setCompaction, (_e, patch: CompactionPatch) => sessionHost.setCompactionSettings(patch));
 
-	ipcMain.handle(IPC.invoke.pickDirectory, async () => {
+	ipcMain.handle(IPC.invoke.pickDirectory, async (_e, opts?: { title?: string; buttonLabel?: string }) => {
 		if (!mainWindow) return undefined;
 		const result = await dialog.showOpenDialog(mainWindow, {
-			title: "Select a folder for CWD",
-			buttonLabel: "Start chat here",
+			title: opts?.title ?? "Select a folder for CWD",
+			buttonLabel: opts?.buttonLabel ?? "Start chat here",
 			properties: ["openDirectory", "createDirectory"],
 		});
 		return result.canceled ? undefined : result.filePaths[0];
+	});
+
+	// Session resume needs a folder that exists: a transcript can name one this
+	// machine lacks (written elsewhere, or moved since).
+	ipcMain.handle(IPC.invoke.folderExists, (_e, dir: string) => {
+		try {
+			return statSync(dir).isDirectory();
+		} catch {
+			return false;
+		}
 	});
 
 	ipcMain.handle(IPC.invoke.pickFiles, async () => {
@@ -678,10 +688,12 @@ function registerIpc(): void {
 		return (await openInNewTab(parsed.href)) ? "" : "Could not open the link in the default browser";
 	});
 
-	// One-segment directory listing for the composer's @-menu, clamped to the
-	// tab's cwd, prefix-filtered *before* the cap so "keep typing to narrow"
-	// can surface entries beyond it. Type-ahead UIs treat vanished/locked dirs
-	// as "no suggestions", so errors resolve to an empty listing.
+	// One-segment directory listing for the composer's @-menu, prefix-filtered
+	// *before* the cap so "keep typing to narrow" can surface entries beyond it.
+	// Typed traversal ("@../") is honored: the resolved dir may sit outside the
+	// tab's cwd, and relBase then carries the ".." segments back to the caller.
+	// Type-ahead UIs treat vanished/locked dirs as "no suggestions", so errors
+	// resolve to an empty listing.
 	ipcMain.handle(IPC.invoke.listDir, async (_e, tabId: string, subpath: string, prefixRaw?: string): Promise<ListDirResultDTO> => {
 		const empty: ListDirResultDTO = { entries: [], truncated: false };
 		let cwd: string;
@@ -690,11 +702,18 @@ function registerIpc(): void {
 		} catch {
 			return empty; // unknown tab
 		}
-		const resolved = path.resolve(cwd, subpath ?? "");
-		if (resolved !== cwd && !resolved.startsWith(cwd.endsWith(path.sep) ? cwd : cwd + path.sep)) return empty;
+		const rawSubpath = subpath ?? "";
+		// "~" is the home directory, not a folder named "~": "@~" and "@~/x" browse from
+		// there, like the TUI's @-mention does.
+		const tilde = rawSubpath === "~" || rawSubpath.startsWith("~/");
+		const base = tilde ? homedir() : cwd;
+		const resolved = tilde ? path.normalize(`${base}${rawSubpath.slice(1)}`) : path.resolve(cwd, rawSubpath);
 		let relBase: string;
 		try {
-			relBase = path.relative(cwd, resolved).split(path.sep).join("/");
+			// A tilde listing keeps "~" in its paths so the composer splices them straight back
+			// into the token ("@~/Documents"); cwd listings stay cwd-relative ("../sibling").
+			const rel = path.relative(base, resolved).split(path.sep).join("/");
+			relBase = !tilde ? rel : rel ? `~/${rel}` : "~";
 			const dirents = await readdir(resolved, { withFileTypes: true });
 			const prefix = (typeof prefixRaw === "string" ? prefixRaw : "").toLowerCase();
 			// Dotfiles stay hidden unless the user is explicitly typing them.
@@ -715,7 +734,12 @@ function registerIpc(): void {
 						continue;
 					}
 				}
-				entries.push({ name: dirent.name, relPath: relBase ? `${relBase}/${dirent.name}` : dirent.name, isDir });
+				entries.push({
+					name: dirent.name,
+					relPath: relBase ? `${relBase}/${dirent.name}` : dirent.name,
+					absPath: path.join(resolved, dirent.name),
+					isDir,
+				});
 			}
 			entries.sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) : a.isDir ? -1 : 1));
 			const truncated = entries.length > MAX_LIST_DIR_ENTRIES;

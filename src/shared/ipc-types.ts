@@ -282,8 +282,6 @@ export interface SessionExportResultDTO {
 export interface SessionImportResultDTO extends Partial<ImportedSessionDTO> {
 	cancelled: boolean;
 	error?: string;
-	/** False when the archive's folder does not exist on this machine. */
-	cwdExists?: boolean;
 }
 
 /** Where a loaded session archive landed (SessionHost.importSession). */
@@ -481,11 +479,13 @@ export interface MenuActionDTO {
 	action: "new-tab" | "close-active-tab" | "prev-tab" | "next-tab" | "toggle-sidebar" | "toggle-filetree" | "edit-externally" | "reload-history" | "focus-composer" | "search-messages" | "search-history" | "toggle-blocks";
 }
 
-/** One entry of a tab-cwd directory listing (for the composer's @-menu). */
+/** One entry of a directory listing (for the composer's @-menu). */
 export interface DirEntryDTO {
 	name: string;
-	/** cwd-relative, forward-slash separated (e.g. "src/main/index.ts"). */
+	/** cwd-relative, forward-slash separated (e.g. "src/main/index.ts", "../sibling/x", "~/notes.txt"). */
 	relPath: string;
+	/** Absolute path, resolved in main (traversal, "~", symlinks) for attachments. */
+	absPath: string;
 	isDir: boolean;
 }
 
@@ -712,6 +712,7 @@ export const IPC = {
 		readImage: "attachment:readImage",
 		saveAttachment: "attachment:save",
 		listDir: "fs:listDir",
+		folderExists: "fs:folderExists",
 		revealPath: "shell:revealPath",
 		openPath: "shell:openPath",
 		openExternal: "shell:openExternal",
@@ -771,7 +772,16 @@ export interface PiApi {
 	 *  built during component construction already know the OS. */
 	platform: string;
 	createTab(opts: { cwd?: string; profileName?: string | null }): Promise<TabDescriptor>;
-	ensureSession(tabId: string, resumePath?: string): Promise<EnsureResult>;
+	/** Build the tab's runtime. `resumePath` opens that transcript; `opts.mode`
+	 *  says what happens to it: `fork` copies it into the tab's folder and leaves
+	 *  the original untouched, `relocate` moves it into the tab's folder (same
+	 *  session id and entries, stored folder becomes the tab's), default opens it
+	 *  where it lies. */
+	ensureSession(
+		tabId: string,
+		resumePath?: string,
+		opts?: { mode?: "fork" | "relocate" },
+	): Promise<EnsureResult>;
 	/** `mode` decides queueing when a turn is already streaming (default followUp). */
 	/** Send a prompt; resolves once the main process has handed it to the session
 	 *  (after any compaction retry), with the disposition + expanded queued text. */
@@ -886,7 +896,9 @@ export interface PiApi {
 	getCompactionSettings(): Promise<CompactionSettingsDTO>;
 	/** Apply a partial compaction patch; resolves to the full updated snapshot. */
 	setCompactionSettings(patch: CompactionPatch): Promise<CompactionSettingsDTO>;
-	pickDirectory(): Promise<string | undefined>;
+	pickDirectory(opts?: { title?: string; buttonLabel?: string }): Promise<string | undefined>;
+	/** Whether `dir` is an existing folder (session resume needs a real cwd). */
+	folderExists(dir: string): Promise<boolean>;
 	/** Native multi-file picker for prompt attachments; absolute paths ([] on cancel). */
 	pickFiles(): Promise<string[]>;
 	/** Base64 data URL for an image attachment preview; undefined when unreadable. */

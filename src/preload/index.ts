@@ -17,7 +17,7 @@ const api: PiApi = {
 	// OS before its first paint. See src/renderer/src/keyhints.ts.
 	platform: process.platform,
 	createTab: (opts) => ipcRenderer.invoke(IPC.invoke.createTab, opts),
-	ensureSession: (tabId, resumePath) => ipcRenderer.invoke(IPC.invoke.ensureSession, tabId, resumePath),
+	ensureSession: (tabId, resumePath, opts) => ipcRenderer.invoke(IPC.invoke.ensureSession, tabId, resumePath, opts),
 	prompt: (tabId, text, attachments, mode) => ipcRenderer.invoke(IPC.invoke.prompt, tabId, text, attachments, mode),
 	abort: (tabId) => ipcRenderer.invoke(IPC.invoke.abort, tabId),
 	runBash: (tabId, requestId, command, excludeFromContext) => ipcRenderer.invoke(IPC.invoke.runBash, tabId, requestId, command, excludeFromContext),
@@ -72,7 +72,7 @@ const api: PiApi = {
 	openInEditor: (text) => ipcRenderer.invoke(IPC.invoke.openInEditor, text),
 	getCompactionSettings: () => ipcRenderer.invoke(IPC.invoke.getCompaction),
 	setCompactionSettings: (patch) => ipcRenderer.invoke(IPC.invoke.setCompaction, patch),
-	pickDirectory: () => ipcRenderer.invoke(IPC.invoke.pickDirectory),
+	pickDirectory: (opts) => ipcRenderer.invoke(IPC.invoke.pickDirectory, opts),
 	pickFiles: () => ipcRenderer.invoke(IPC.invoke.pickFiles),
 	readImage: (path) => ipcRenderer.invoke(IPC.invoke.readImage, path),
 	saveAttachment: (name, dataUrl) => ipcRenderer.invoke(IPC.invoke.saveAttachment, name, dataUrl),
@@ -84,6 +84,7 @@ const api: PiApi = {
 		}
 	},
 	listDir: (tabId, subpath, prefix) => ipcRenderer.invoke(IPC.invoke.listDir, tabId, subpath, prefix),
+	folderExists: (dir) => ipcRenderer.invoke(IPC.invoke.folderExists, dir),
 	revealPath: (path) => ipcRenderer.invoke(IPC.invoke.revealPath, path),
 	openPath: (path) => ipcRenderer.invoke(IPC.invoke.openPath, path),
 	openExternal: (url) => ipcRenderer.invoke(IPC.invoke.openExternal, url),

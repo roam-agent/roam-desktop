@@ -180,6 +180,17 @@ async function restartAllSessions(): Promise<void> {
 					const ensure = await window.pi.ensureSession(tab.tabId, resumePath);
 					store.applyEnsure(tab, ensure);
 				} catch (err) {
+					// A folder that went away while the app was closed leaves a tab that
+					// cannot run anything; History is where reopening asks for a folder.
+					if (!(await window.pi.folderExists(snap.cwd))) {
+						store.removeTab(tab.tabId);
+						await window.pi.closeTab(tab.tabId);
+						dialogs.notify(
+							`Session folder ${snap.cwd} no longer exists — open the session from History to pick a folder.`,
+							"error",
+						);
+						continue;
+					}
 					// Keep the fresh tab (same cwd/profile/draft) so one bad
 					// transcript doesn't take the others down with it.
 					dialogs.notify(`Failed to resume session: ${String((err as Error).message ?? err)}`, "error");
@@ -205,33 +216,66 @@ function selectTabByOffset(offset: number): void {
 	if (target) store.setActive(target);
 }
 
-async function resumeSession(item: Pick<SessionListItemDTO, "id" | "cwd" | "path">): Promise<boolean> {
+/** Folder choice for a transcript whose stored folder is gone, mirroring the
+ *  CLI's continue/fork prompt (session-cwd there). The CLI can offer its own
+ *  process cwd as the target; the desktop has no equivalent, so both choices
+ *  ask for a folder with the native folder chooser. Null means the user
+ *  cancelled — nothing is opened. */
+async function pickResumeFolder(
+	missingCwd: string,
+): Promise<{ cwd: string; mode: "relocate" | "fork" } | null> {
+	const choice = await dialogs.selectLocal(
+		"Session folder not found",
+		[
+			{ id: "continue", label: "Continue in a chosen folder… (the session moves there)" },
+			{ id: "fork", label: "Fork into a chosen folder… (new session ID, original kept)" },
+		],
+		`Stored session working directory does not exist: ${missingCwd}`,
+	);
+	if (!choice) return null;
+	const cwd = await window.pi.pickDirectory({ title: "Open session in", buttonLabel: "Open here" });
+	return cwd ? { cwd, mode: choice === "fork" ? "fork" : "relocate" } : null;
+}
+
+async function resumeSession(
+	item: Pick<SessionListItemDTO, "id" | "cwd" | "path">,
+): Promise<"opened" | "cancelled" | "failed"> {
 	// Already open: bring that tab to front instead of duplicating the session.
 	const liveTabId = store.liveSessions.get(item.id);
 	if (liveTabId && store.tabs.has(liveTabId)) {
 		store.setActive(liveTabId);
-		return true;
+		return "opened";
 	}
+	// A transcript can name a folder this machine lacks (written on another
+	// machine, or the folder moved since). The SDK refuses to build a runtime
+	// around a missing cwd; resolve it into a real folder before the tab exists.
+	const current = await window.pi.folderExists(item.cwd);
+	const target: { cwd: string; mode?: "fork" | "relocate" } | null = current
+		? { cwd: item.cwd }
+		: await pickResumeFolder(item.cwd);
+	if (!target) return "cancelled";
 	// Resume into a new tab so the history entry keeps its own context.
 	// Sessions are shared across profile agent dirs, so the default profile
 	// can load any listed session.
-	const profileName = await resolveProfileForDir(item.cwd);
+	const profileName = await resolveProfileForDir(target.cwd);
 	if (!profileName) {
 		dialogs.notify(NO_DEFAULT_PROFILE_MSG, "error");
-		return false;
+		return "failed";
 	}
-	const desc = await window.pi.createTab({ cwd: item.cwd, profileName });
+	const desc = await window.pi.createTab({ cwd: target.cwd, profileName });
 	const tab = store.addTab(desc);
 	try {
-		const result = await window.pi.ensureSession(tab.tabId, item.path);
+		const result = await window.pi.ensureSession(tab.tabId, item.path, { mode: target.mode });
 		store.applyEnsure(tab, result);
 	} catch (err) {
 		store.removeTab(tab.tabId);
 		await window.pi.closeTab(tab.tabId);
 		dialogs.notify(`Failed to resume session: ${String((err as Error).message ?? err)}`, "error");
-		return false;
+		return "failed";
 	}
-	return true;
+	if (target.mode === "fork") dialogs.notify(`Forked into ${target.cwd}.`, "info");
+	if (target.mode === "relocate") dialogs.notify(`Session moved to ${target.cwd}.`, "info");
+	return "opened";
 }
 
 /** History banner's Load button: restore a `.roam` archive (the TUI's
@@ -246,18 +290,12 @@ async function loadSession(): Promise<void> {
 			return;
 		}
 		if (!result.id || !result.cwd || !result.path) return;
-		const opened = await resumeSession({ id: result.id, cwd: result.cwd, path: result.path });
+		const outcome = await resumeSession({ id: result.id, cwd: result.cwd, path: result.path });
 		sidebarRef?.refresh();
-		if (!opened) {
-			dialogs.notify("Session loaded, but it could not be opened.", "error");
-			return;
-		}
-		dialogs.notify(
-			result.cwdExists === false
-				? `Session loaded and opened in a new tab. Its folder ${result.cwd} does not exist here, so the tab cannot run tools until you change folder.`
-				: "Session loaded and opened in a new tab.",
-			result.cwdExists === false ? "error" : "info",
-		);
+		// A cancelled folder choice is not a failure: the archive is already in
+		// History, so the user can open it there when they know where it goes.
+		if (outcome === "opened") dialogs.notify("Session loaded and opened in a new tab.", "info");
+		if (outcome === "cancelled") dialogs.notify("Session added to History; not opened.", "info");
 	} catch (err) {
 		dialogs.notify(`Load failed: ${String((err as Error).message ?? err)}`, "error");
 	}
@@ -417,7 +455,9 @@ function init(): void {
 		.catch(() => undefined);
 	const sidebar = new Sidebar(
 		$("#sidebar"),
-		(item) => void resumeSession(item),
+		// A resume that moves the transcript (folder choice for a missing cwd)
+		// changes what History lists, so refresh once the tab is up.
+		(item) => void resumeSession(item).finally(() => sidebar.refresh()),
 		(item) => void deleteHistorySession(item),
 		() => void loadSession(),
 	);

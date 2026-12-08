@@ -931,12 +931,13 @@ export class Composer {
 			return;
 		}
 		const slash = tok.raw.lastIndexOf("/");
-		const dir = tok.raw.slice(0, slash + 1);
-		const filter = tok.raw.slice(slash + 1);
-		// The menu is clamped to the cwd tree; typed traversal is not honored.
-		if (dir.split("/").includes("..")) {
-			this.closeAtMenu();
-			return;
+		let dir = tok.raw.slice(0, slash + 1);
+		let filter = tok.raw.slice(slash + 1);
+		// "~" is the home directory itself, so "@~doc" browses home and narrows within
+		// it, exactly like "@~/doc"; treating it as a plain filter matches nothing.
+		if (dir === "" && filter.startsWith("~")) {
+			dir = "~";
+			filter = filter.slice(1);
 		}
 		const prev = this.at;
 		if (prev && prev.dir === dir && prev.filter === filter) {
@@ -1097,7 +1098,6 @@ export class Composer {
 	}
 
 	private attachFromAt(entry: DirEntryDTO): void {
-		const abs = this.absolutePath(entry.relPath);
 		// Keep a visible inline reference in the sentence; the chip carries the
 		// read instruction to the agent. The trailing space ends the token and
 		// the suppress flag stops the menu from reopening on the inserted path.
@@ -1108,14 +1108,9 @@ export class Composer {
 		}
 		this.suppressAtNext = true;
 		this.replaceAtToken(inline);
-		if (abs) this.addAttachment(abs, entry.isDir);
-	}
-
-	/** Entries arrive cwd-relative; attachments are absolute paths. */
-	private absolutePath(relPath: string): string | undefined {
-		const cwd = store.active?.cwd;
-		if (!cwd || !relPath) return undefined;
-		return cwd === "/" ? `/${relPath}` : `${cwd}/${relPath}`;
+		// Main resolves each entry once (tilde, traversal, symlinks), so the chip uses
+		// its absolute path instead of re-deriving one from the display path.
+		this.addAttachment(entry.absPath, entry.isDir);
 	}
 
 	private closeAtMenu(): void {

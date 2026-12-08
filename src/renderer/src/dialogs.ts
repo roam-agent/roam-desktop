@@ -229,8 +229,13 @@ export class Dialogs {
 	}
 
 	/** Option list; resolves the chosen id, or undefined on cancel. */
-	selectLocal(title: string, items: { id: string; label: string; disabled?: boolean }[]): Promise<string | undefined> {
+	selectLocal(
+		title: string,
+		items: { id: string; label: string; disabled?: boolean }[],
+		message?: string,
+	): Promise<string | undefined> {
 		return this.showLocal<string>((box, finish, _accept, overlay) => {
+			if (message) box.append(el("div", "dialog-message", message));
 			renderOptionList(
 				box,
 				overlay,
