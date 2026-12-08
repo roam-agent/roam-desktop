@@ -75,3 +75,34 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: devops/scripts/publish-github.sh patch
+
+      # Push an ntfy notification once the installers are ready (or the publish
+      # failed) — same mechanism as the local deploy/pack scripts' ntfy-me
+      # helper, inlined here because the runner has no ntfy-me. The topic is a
+      # repo secret (the repo is public, so it can't live in this file); the
+      # step silently skips when the secret is unset, and a failing push only
+      # warns — it never changes the job outcome.
+      - name: Notify that packages are ready
+        if: always()
+        shell: bash
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [ -z "${NTFY_TOPIC:-}" ]; then
+            echo "NTFY_TOPIC secret not set — skipping notification"
+            exit 0
+          fi
+          if [ "$JOB_STATUS" = "success" ]; then
+            VERSION="$(node -p "require('./package.json').version")"
+            TITLE="Roam v${VERSION} packages ready"
+            MESSAGE="DMG + MSI published: https://github.com/${{ github.repository }}/releases/tag/v${VERSION}"
+          else
+            TITLE="Roam release publish failed"
+            MESSAGE="Run failed (${{ github.run_id }}): https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          fi
+          curl --silent --output /dev/null \
+            -H "Title: ${TITLE}" \
+            -d "${MESSAGE}" \
+            "https://ntfy.sh/${NTFY_TOPIC}" \
+            || echo "::warning::ntfy notification failed (non-fatal)"
