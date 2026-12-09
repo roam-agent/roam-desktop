@@ -144,7 +144,7 @@ function init(): void {
 	};
 	content.append(pkgToolRows);
 
-	let pkgBusy = false; // a mutation is running — buttons disabled
+	let pkgBusy = false; // a mutation is running — every entry point is locked
 	let pkgCancelling = false; // a cancel was requested, the op hasn't settled yet
 	let pkgLoaded = false;
 	let pkgList: PackageDTO[] | null = null;
@@ -297,6 +297,8 @@ function init(): void {
 			empty.append(el("div", "pkg-empty-title", "No packages installed"));
 			empty.append(el("div", "pkg-empty-sub", "Add an npm package, a git repo, or a local path — anything `pipi install` accepts."));
 			const cta = el("button", "dialog-btn dialog-btn-primary", "Add package") as HTMLButtonElement;
+			cta.disabled = pkgBusy; // the running op owns the window
+			cta.title = pkgBusy ? LOCKED_HINT : "";
 			cta.addEventListener("click", openAddPackageDialog);
 			empty.append(cta);
 			pkgListBox.append(empty);
@@ -321,14 +323,16 @@ function init(): void {
 			const toolMissing =
 				(cls === "npm" && pkgTools !== null && !pkgTools.npm) || (cls === "git" && pkgTools !== null && !pkgTools.git);
 
+			// One package operation at a time: while one runs, every other row's
+			// buttons are off (the store refuses a concurrent op as well).
 			const actions = el("div", "pkg-row-actions");
 			const updateBtn = el("button", "dialog-btn", "Update") as HTMLButtonElement;
-			updateBtn.title = toolMissing ? TOOL_HINTS[cls as "npm" | "git"] : "Upgrade this package";
+			updateBtn.title = pkgBusy ? LOCKED_HINT : toolMissing ? TOOL_HINTS[cls as "npm" | "git"] : "Upgrade this package";
 			updateBtn.disabled = pkgBusy || toolMissing;
-			updateBtn.addEventListener("click", () => runPkgOp(`Updating ${pkg.source}`, window.pi.updatePackages(pkg.source)));
+			updateBtn.addEventListener("click", () => runPkgOp(`Updating ${pkg.source}`, () => window.pi.updatePackages(pkg.source)));
 			const removeBtn = el("button", "dialog-btn dialog-btn-danger", "Remove") as HTMLButtonElement;
 			removeBtn.disabled = pkgBusy || toolMissing;
-			removeBtn.title = toolMissing ? TOOL_HINTS[cls as "npm" | "git"] : "Remove this package";
+			removeBtn.title = pkgBusy ? LOCKED_HINT : toolMissing ? TOOL_HINTS[cls as "npm" | "git"] : "Remove this package";
 			removeBtn.addEventListener("click", () => openRemovePackageDialog(pkg.source));
 			actions.append(updateBtn, removeBtn);
 			row.append(actions);
@@ -336,27 +340,48 @@ function init(): void {
 		}
 	};
 
+	const LOCKED_HINT = "Wait for the running operation to finish";
+
+	/**
+	 * Busy chrome: while an op runs, everything that could start another one is
+	 * disabled — the toolbar, the empty-state CTA, and each row's buttons
+	 * (re-rendered from `pkgBusy`). The store refuses a concurrent op too, so
+	 * this is about the window reading as locked, not the only guard.
+	 */
+	const setBusyChrome = (): void => {
+		pkgAddBtn.disabled = pkgBusy;
+		pkgAddBtn.title = pkgBusy ? LOCKED_HINT : "";
+		pkgUpdateAllBtn.disabled = pkgBusy || pkgList === null || pkgList.length === 0;
+		if (pkgList !== null) renderPackages(pkgList); // rows + empty CTA follow pkgBusy
+		syncCancelBtn();
+	};
+
 	/** One mutation lifecycle: busy flag + status line, then list refresh. */
 	const errorMessage = (err: unknown): string =>
 		String((err as Error)?.message ?? err).replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, "");
 	/** Keep in sync with `PACKAGE_CANCELLED` in src/main/packages.ts. */
 	const PACKAGE_CANCELLED = "Cancelled.";
-	const runPkgOp = (label: string, op: Promise<PackageDTO[]>): void => {
+	const runPkgOp = (label: string, start: () => Promise<PackageDTO[]>): void => {
+		if (pkgBusy) return; // one op at a time — a stray start never queues a second
 		pkgBusy = true;
 		pkgCancelling = false;
-		pkgAddBtn.disabled = true;
-		pkgUpdateAllBtn.disabled = true;
-		if (pkgList !== null) renderPackages(pkgList); // re-render with disabled buttons
+		setBusyChrome();
 		setPkgStatus(`${label}…`);
-		op.then(
+		const settle = (): void => {
+			pkgBusy = false;
+			pkgCancelling = false;
+			setBusyChrome();
+		};
+		void start().then(
 			(list) => {
 				pkgList = list;
 				pkgLoaded = true;
-				renderPackages(list);
+				settle();
 				setPkgStatus("");
 			},
 			(err) => {
 				const message = errorMessage(err);
+				settle();
 				if (message === PACKAGE_CANCELLED) {
 					// A killed install can leave a half-written checkout behind, so
 					// re-read rather than trusting the stale list.
@@ -367,14 +392,6 @@ function init(): void {
 				setPkgStatus(message, "error");
 			},
 		);
-		op.finally(() => {
-			pkgBusy = false;
-			pkgCancelling = false;
-			pkgAddBtn.disabled = false;
-			pkgUpdateAllBtn.disabled = pkgList !== null && pkgList.length === 0;
-			if (pkgList !== null) renderPackages(pkgList);
-			syncCancelBtn();
-		});
 	};
 
 	const refreshPackages = (): void => {
@@ -491,6 +508,7 @@ function init(): void {
 	};
 
 	const openAddPackageDialog = (): void => {
+		if (pkgBusy) return; // the running op owns the window
 		document.querySelector(".dialog-overlay")?.remove();
 		const overlay = el("div", "dialog-overlay");
 		const box = el("div", "dialog-box dialog-form");
@@ -533,7 +551,7 @@ function init(): void {
 				return;
 			}
 			overlay.remove();
-			runPkgOp(`Installing ${source}`, window.pi.installPackage(source));
+			runPkgOp(`Installing ${source}`, () => window.pi.installPackage(source));
 		};
 		install.addEventListener("click", submit);
 		input.addEventListener("keydown", (e) => {
@@ -552,6 +570,7 @@ function init(): void {
 	};
 
 	const openRemovePackageDialog = (source: string): void => {
+		if (pkgBusy) return; // the running op owns the window
 		document.querySelector(".dialog-overlay")?.remove();
 		const overlay = el("div", "dialog-overlay");
 		const box = el("div", "dialog-box dialog-form");
@@ -561,7 +580,7 @@ function init(): void {
 		const remove = el("button", "dialog-btn dialog-btn-danger", "Remove");
 		remove.addEventListener("click", () => {
 			overlay.remove();
-			runPkgOp(`Removing ${source}`, window.pi.removePackage(source));
+			runPkgOp(`Removing ${source}`, () => window.pi.removePackage(source));
 		});
 		const cancel = el("button", "dialog-btn", "Cancel");
 		cancel.addEventListener("click", () => overlay.remove());
@@ -575,7 +594,7 @@ function init(): void {
 	};
 
 	pkgAddBtn.addEventListener("click", openAddPackageDialog);
-	pkgUpdateAllBtn.addEventListener("click", () => runPkgOp("Updating all packages", window.pi.updatePackages()));
+	pkgUpdateAllBtn.addEventListener("click", () => runPkgOp("Updating all packages", () => window.pi.updatePackages()));
 	// Every line the main-process store records lands here: SDK progress events
 	// plus host notices (failures, cancellation, close refusals).
 	window.pi.onPackagesLog((entry) => {

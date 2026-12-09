@@ -2817,6 +2817,36 @@ iframe.diagram-embed-html {
 	padding: 3px 10px;
 }
 
+/* A running package op locks every other entry point. The base .dialog-btn keeps
+   its colors when disabled, so dim + de-hover every package-window button
+   explicitly — otherwise a locked window still reads as clickable. */
+.pkg-row-actions .dialog-btn:disabled,
+.pkg-toolbar .dialog-btn:disabled,
+.pkg-empty .dialog-btn:disabled,
+.pkg-log .dialog-btn:disabled,
+.pkg-status .dialog-btn:disabled {
+	opacity: 0.45;
+	cursor: default;
+	background: var(--bg);
+	border-color: var(--border);
+	color: var(--text-dim);
+}
+
+/* Filled variants keep their fill so the lock still reads as "this button";
+   the dimming above carries the disabled state. */
+.pkg-toolbar .dialog-btn-primary:disabled,
+.pkg-empty .dialog-btn-primary:disabled {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: #fff;
+}
+
+.pkg-row-actions .dialog-btn-danger:disabled {
+	background: var(--danger);
+	border-color: var(--danger);
+	color: #fff;
+}
+
 .pkg-badge {
 	flex: none;
 	font-size: 11px;

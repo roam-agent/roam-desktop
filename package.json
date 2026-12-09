@@ -47,6 +47,8 @@
     "test:mcp-config": "node scripts/test-mcp-config.mjs",
     "test:profile-memory": "node scripts/test-profile-memory.mjs",
     "test:packages": "node scripts/test-packages-cancel.mjs",
+    "test:packages-lock": "node scripts/test-packages-lock.mjs",
+    "test:packages-store": "node scripts/test-packages-store.mjs",
     "test:packages-log": "node scripts/test-packages-log.mjs",
     "test:package-sync": "node scripts/test-package-sync.mjs"
   },

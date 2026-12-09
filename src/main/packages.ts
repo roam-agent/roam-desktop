@@ -18,6 +18,13 @@ const sdk = await import("@roam-agent/roam-sdk");
  * stable and in sync with `packages-app.ts`.
  */
 export const PACKAGE_CANCELLED = "Cancelled.";
+/**
+ * Rejection for a second install/remove/update while one is running. The window
+ * disables its buttons, so this only fires for out-of-band callers (a reopened
+ * window, a reloaded renderer) — better a visible refusal than a call that
+ * silently queues behind the running op and resets its activity log.
+ */
+export const PACKAGE_BUSY = "Another package operation is running — wait for it to finish.";
 
 /** Lines kept in the activity log — a long `git clone` can emit hundreds. */
 const PACKAGE_LOG_LIMIT = 500;
@@ -214,6 +221,8 @@ function signalPid(pid: number, force: boolean): void {
 export class PackageStore {
 	/** Serializes install/remove/update so concurrent ops can never interleave. */
 	private queue: Promise<unknown> = Promise.resolve();
+	/** Ops enqueued but not yet settled (0 or 1 — a second one is refused, see enqueue). */
+	private pending = 0;
 	/** The op holding the queue (null while idle) — the cancellation slot. */
 	private current: OpSlot | null = null;
 	/** Activity log, oldest first; bounded by PACKAGE_LOG_LIMIT. */
@@ -235,7 +244,7 @@ export class PackageStore {
 
 	/** True while an install/remove/update runs — the Packages window refuses to close then. */
 	get busy(): boolean {
-		return this.current !== null;
+		return this.pending > 0;
 	}
 
 	/**
@@ -427,8 +436,10 @@ export class PackageStore {
 		}
 	}
 
-	/** Tail-chain mutex shared by all three mutations. */
+	/** Tail-chain mutex shared by all three mutations — exactly one op at a time. */
 	private enqueue<T>(op: (slot: OpSlot) => Promise<T>): Promise<T> {
+		if (this.pending > 0) return Promise.reject(new Error(PACKAGE_BUSY));
+		this.pending++;
 		const run = (): Promise<T> =>
 			this.withManualToolPath(async () => {
 				const slot: OpSlot = {
@@ -440,8 +451,8 @@ export class PackageStore {
 					timers: [],
 				};
 				this.current = slot;
-				// Clear when the op actually starts (not when it is queued), so a
-				// queued op cannot wipe the running one's output.
+				// One op at a time: every operation starts a fresh record, so a second
+				// request must never wipe the running one's output.
 				this.resetLog();
 				try {
 					return await op(slot);
@@ -455,6 +466,11 @@ export class PackageStore {
 			() => undefined,
 			() => undefined,
 		);
-		return next;
+		// Settle the guard on the chain, not inside the callback: a throwing
+		// pre-flight (unreadable settings, PATH setup) would otherwise leave the
+		// store locked against every later op.
+		return next.finally(() => {
+			this.pending--;
+		});
 	}
 }
