@@ -27,7 +27,7 @@ On launch you land on the **Roam** screen — type what you want to work on and 
 - **Paperclip** — attach files or folder paths to your message.
 - **⋯ menu** — per-session capabilities: rename, clone (branch with full history), change folder (`/cd`), fork from message, rewind, and create/improve `AGENTS.md` (`/init`).
 - **✎** — round-trip the draft through your external editor (also ⌘⌥E / Ctrl+Alt+E).
-- **`/`** — typing a slash at line start pops the session-executable commands (extension commands, prompt templates, skills) with arrow-key selection.
+- **`/`** — typing a slash at line start pops the session-executable commands (extension commands, prompt templates, skills) with arrow-key selection. The path argument of `/export` and `/cd` gets the same file/folder picker as an `@` mention: it pops right after the command's space and completes cwd-relative paths (plus `~/`, typed `../`, and absolute paths; `/cd` lists directories only). Enter on a folder walks into it, Enter on a file completes the path.
 - **Steering** — sending while the agent is still working queues the message as *steer* (redirect now) or *follow-up* (run after); the "⇢ next: …" chip in the status strip toggles the mode, ✕ clears the queue.
 
 ### Status strip & tool output

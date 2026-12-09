@@ -9,7 +9,9 @@
  * copied files) into the textarea; pathless payloads (clipboard images,
  * browser drags) are persisted via `attachment:save` and attach by path.
  * An "@"-triggered file/folder picker menu rooted at the active tab's cwd
- * inserts an inline @path reference *and* adds an attachment chip; a
+ * inserts an inline @path reference *and* adds an attachment chip; the same
+ * picker opens for the path argument of "/export" and "/cd" (a bare path, no
+ * chip — see findSlashPathArg); a
  * "/" at the start of any word opens the slash-command menu (extension commands, prompt
  * templates and skills — the session-executable set — plus the "/compact"
  * builtin, which submit() intercepts like the pi TUI and never sends).
@@ -120,6 +122,37 @@ function findSlashToken(value: string, caret: number): { slashStart: number; raw
 	return token.startsWith("/") ? { slashStart: i, raw: token } : null;
 }
 
+/** Slash commands whose argument is a filesystem path, completed by the same
+ *  picker as "@" (cwd-rooted, "~/" for home, "../" traversal — plus absolute
+ *  paths, which mention mode rejects). `dirsOnly` narrows "/cd" to
+ *  directories: a file can never be its argument. */
+const SLASH_PATH_ARG: Record<string, { dirsOnly: boolean }> = {
+	export: { dirsOnly: false },
+	cd: { dirsOnly: true },
+};
+
+/** Detect a path-argument token: the (trimmed) draft starts with a
+ *  path-taking slash command followed by a space, and the caret sits in the
+ *  argument after it. The argument may contain spaces (spaced paths), like
+ *  the "@" token. */
+function findSlashPathArg(value: string, caret: number): { argStart: number; raw: string; dirsOnly: boolean } | null {
+	const lead = value.length - value.trimStart().length;
+	const m = /^\/(\w+)/.exec(value.slice(lead, caret));
+	if (!m) return null;
+	const spec = SLASH_PATH_ARG[m[1]!];
+	if (!spec) return null;
+	const cmdEnd = lead + m[0].length;
+	// The command word must be complete — a space/tab (not a newline: submit
+	// intercepts only "<cmd> <arg>" on one line) separates it from the arg.
+	if (cmdEnd >= value.length || !/[^\S\n]/.test(value[cmdEnd]!)) return null;
+	if (caret <= cmdEnd) return null;
+	let argStart = cmdEnd;
+	while (argStart < caret && /[^\S\n]/.test(value[argStart]!)) argStart++;
+	const raw = value.slice(argStart, caret);
+	if (raw.includes("\n") || raw.length > MAX_AT_TOKEN) return null;
+	return { argStart, raw, dirsOnly: spec.dirsOnly };
+}
+
 /** Session capabilities the composer's ⋯ menu exposes; wired to IPC in main.ts. */
 export interface TabActions {
 	rename(tab: TabState): void;
@@ -136,8 +169,14 @@ export interface TabActions {
 }
 
 interface AtState {
-	/** Index of the "@" in the textarea value. */
+	/** Index of the token start (the "@", or the first argument character) in the textarea value. */
 	atStart: number;
+	/** "mention" = the "@" attach picker (splices "@path", adds a chip);
+	 *  "pathArg" = the argument of a path-taking slash command ("/export …",
+	 *  "/cd …") — same picker, splices a bare path, never adds a chip. */
+	mode: "mention" | "pathArg";
+	/** "/cd" completes directories only — a file can never be its argument. */
+	dirsOnly: boolean;
 	/** Token text up to and including the last "/" — the dir to list ("" = cwd). */
 	dir: string;
 	/** Token text after the last "/" — prefix filter on entry names. */
@@ -919,14 +958,20 @@ export class Composer {
 		}
 		const value = this.textarea.value;
 		const caret = this.textarea.selectionStart ?? value.length;
-		const tok = findAtToken(value, caret);
-		if (!tok || tok.raw.startsWith("/")) {
+		// An explicit "@" wins over path-arg completion ("/export @foo" attaches).
+		const mention = findAtToken(value, caret);
+		const arg = mention ? null : findSlashPathArg(value, caret);
+		const tok = mention ?? (arg ? { atStart: arg.argStart, raw: arg.raw } : null);
+		// Absolute paths are path-arg only — the "@" mention is an attach picker
+		// rooted at the cwd tree ("../" and "~" still cross it).
+		if (!tok || (mention !== null && tok.raw.startsWith("/"))) {
 			this.closeAtMenu();
 			return;
 		}
+		const mode = mention ? ("mention" as const) : ("pathArg" as const);
 		// A token that starts with an inserted mention ("@path " + prose) is
 		// finished — reject synchronously so the menu never flashes open.
-		if (/\s/.test(tok.raw) && this.completedAt.some((t) => `@${tok.raw}`.startsWith(t))) {
+		if (mention && /\s/.test(tok.raw) && this.completedAt.some((t) => `@${tok.raw}`.startsWith(t))) {
 			this.closeAtMenu();
 			return;
 		}
@@ -939,14 +984,15 @@ export class Composer {
 			dir = "~";
 			filter = filter.slice(1);
 		}
+		const dirsOnly = arg?.dirsOnly ?? false;
 		const prev = this.at;
-		if (prev && prev.dir === dir && prev.filter === filter) {
+		if (prev && prev.mode === mode && prev.dirsOnly === dirsOnly && prev.dir === dir && prev.filter === filter) {
 			// Same token (caret nudge, or edits outside it shifted indices): keep
 			// the arrow-key selection, just refresh the splice offset.
 			prev.atStart = tok.atStart;
 			return;
 		}
-		this.at = { atStart: tok.atStart, dir, filter, entries: [], truncated: false, loading: false, active: 0 };
+		this.at = { atStart: tok.atStart, mode, dirsOnly, dir, filter, entries: [], truncated: false, loading: false, active: 0 };
 		this.refreshAtEntries();
 	}
 
@@ -990,8 +1036,9 @@ export class Composer {
 		const at = this.at;
 		if (!at) return;
 		at.loading = false;
-		// Main already applied the prefix filter.
-		at.entries = res.entries;
+		// Main already applied the prefix filter; "/cd" narrows to directories —
+		// a file can never be its argument.
+		at.entries = at.dirsOnly ? res.entries.filter((e) => e.isDir) : res.entries;
 		at.truncated = res.truncated;
 		// Prose like "hi @bob there": an unmatched token that contains spaces is
 		// almost certainly not a path — drop the menu so Enter keeps sending.
@@ -1017,8 +1064,9 @@ export class Composer {
 			name.textContent = entry.name;
 			name.title = entry.relPath || at.dir;
 			row.append(icon, name);
-			if (entry.isDir) {
+			if (entry.isDir && at.mode === "mention") {
 				// Enter navigates into dirs; attaching one is the paperclip button.
+				// (No attach affordance while completing a path argument.)
 				const attach = document.createElement("button");
 				attach.className = "at-row-attach";
 				attach.title = `Attach folder "${entry.name}"`;
@@ -1080,12 +1128,12 @@ export class Composer {
 		}
 	}
 
-	/** Replace the token (including its "@") with new text, then re-evaluate. */
+	/** Replace the token (including its trigger) with new text, then re-evaluate. */
 	private replaceAtToken(newText: string): void {
 		const at = this.at;
 		if (!at) return;
 		const value = this.textarea.value;
-		const end = at.atStart + 1 + at.dir.length + at.filter.length;
+		const end = at.atStart + (at.mode === "mention" ? 1 : 0) + at.dir.length + at.filter.length;
 		this.textarea.value = value.slice(0, at.atStart) + newText + value.slice(end);
 		const caret = at.atStart + newText.length;
 		this.textarea.setSelectionRange(caret, caret);
@@ -1094,10 +1142,18 @@ export class Composer {
 	}
 
 	private navigateAt(entry: DirEntryDTO): void {
-		this.replaceAtToken(`@${entry.relPath}/`);
+		this.replaceAtToken(`${this.at?.mode === "pathArg" ? "" : "@"}${entry.relPath}/`);
 	}
 
 	private attachFromAt(entry: DirEntryDTO): void {
+		// Completing a command argument picks a bare path — no "@", no chip. The
+		// trailing space ends the token and the suppress flag stops the menu from
+		// reopening on the inserted path (same anti-flash as the mention below).
+		if (this.at?.mode === "pathArg") {
+			this.suppressAtNext = true;
+			this.replaceAtToken(`${entry.relPath} `);
+			return;
+		}
 		// Keep a visible inline reference in the sentence; the chip carries the
 		// read instruction to the agent. The trailing space ends the token and
 		// the suppress flag stops the menu from reopening on the inserted path.
@@ -1129,6 +1185,13 @@ export class Composer {
 		const caret = this.textarea.selectionStart ?? value.length;
 		const tok = findSlashToken(value, caret);
 		if (!tok) {
+			this.closeSlashMenu();
+			return;
+		}
+		// A "/" word inside the argument of a path-taking command ("/export
+		// /tmp/…") is a path, not a command — the path picker owns that region.
+		const arg = findSlashPathArg(value, caret);
+		if (arg && tok.slashStart >= arg.argStart) {
 			this.closeSlashMenu();
 			return;
 		}

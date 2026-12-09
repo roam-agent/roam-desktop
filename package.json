@@ -19,6 +19,7 @@
     "test:session-menu": "node scripts/test-session-menu.mjs",
     "test:session-store": "node scripts/test-session-store.mjs",
     "test:slash-export": "node scripts/test-slash-export.mjs",
+    "test:slash-paths": "node scripts/test-slash-path-args.mjs",
     "test:history-load": "node scripts/test-history-load.mjs",
     "test:paste": "node scripts/test-composer-paste.mjs",
     "test:bash": "node scripts/test-bash-mode.mjs",

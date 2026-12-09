@@ -712,7 +712,12 @@ function registerIpc(): void {
 		try {
 			// A tilde listing keeps "~" in its paths so the composer splices them straight back
 			// into the token ("@~/Documents"); cwd listings stay cwd-relative ("../sibling").
-			const rel = path.relative(base, resolved).split(path.sep).join("/");
+			// An absolute subpath ("/cd /Users/…") keeps its absolute form — a relative
+			// path back to the cwd would splice nonsense into the draft.
+			const absolute = !tilde && path.isAbsolute(rawSubpath);
+			const rel = absolute
+				? resolved.split(path.sep).join("/")
+				: path.relative(base, resolved).split(path.sep).join("/");
 			relBase = !tilde ? rel : rel ? `~/${rel}` : "~";
 			const dirents = await readdir(resolved, { withFileTypes: true });
 			const prefix = (typeof prefixRaw === "string" ? prefixRaw : "").toLowerCase();
@@ -736,7 +741,8 @@ function registerIpc(): void {
 				}
 				entries.push({
 					name: dirent.name,
-					relPath: relBase ? `${relBase}/${dirent.name}` : dirent.name,
+					// relBase can end in "/" (a filesystem root): join without doubling it.
+					relPath: relBase ? `${relBase.replace(/\/$/, "")}/${dirent.name}` : dirent.name,
 					absPath: path.join(resolved, dirent.name),
 					isDir,
 				});
