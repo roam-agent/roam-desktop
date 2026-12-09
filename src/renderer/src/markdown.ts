@@ -161,7 +161,7 @@ export function installInlineCodeCopy(): void {
 			clearTimeout(hideTimer);
 			return;
 		}
-		const code = el?.closest?.(".md code");
+		const code = el?.closest?.(".md code, .msg-notice code");
 		// Only true inline snippets: fenced blocks have their own button.
 		if (code instanceof HTMLElement && !code.closest("pre")) show(code);
 		else if (!btn.hidden) hide(e);

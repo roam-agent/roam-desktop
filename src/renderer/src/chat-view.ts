@@ -267,7 +267,19 @@ function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement 
 }
 
 function renderNoticeItem(text: string): HTMLElement {
-	return el("div", "msg msg-notice", text);
+	const row = el("div", "msg msg-notice");
+	// `code` spans (e.g. the exported file's path) render as inline snippets —
+	// the shared hover copy button picks them up via the .msg-notice selector.
+	for (const [i, part] of text.split(/`([^`]+)`/).entries()) {
+		if (i % 2 === 1) {
+			const code = document.createElement("code");
+			code.textContent = part;
+			row.append(code);
+		} else if (part) {
+			row.append(document.createTextNode(part));
+		}
+	}
+	return row;
 }
 
 /** Stable fold-override id for a task card (survives transcript rebuilds). */

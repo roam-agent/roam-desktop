@@ -967,6 +967,15 @@ body {
 	font-style: italic;
 }
 
+/* Inline snippet inside a notice (e.g. the exported session's path). */
+.msg-notice code {
+	background: var(--bg-code);
+	border-radius: 4px;
+	padding: 1px 5px;
+	font-style: normal;
+	word-break: break-all;
+}
+
 /* Composer "!" bash mode block (chat-view renderBashItem) */
 .bash-block {
 	margin: 4px 0 10px;

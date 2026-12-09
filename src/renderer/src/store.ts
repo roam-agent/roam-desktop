@@ -453,6 +453,16 @@ class Store {
 		tab.permissionMode = meta.permissionMode;
 	}
 
+	/** Local notice row (e.g. the /export confirmation): same rendering as the
+	 *  SDK-event notices, but produced renderer-side. Backtick spans in `text`
+	 *  render as inline code snippets (chat-view renderNoticeItem). */
+	addNotice(tabId: string, text: string): void {
+		const tab = this.tabs.get(tabId);
+		if (!tab) return;
+		tab.items.push({ kind: "notice", text, ts: Date.now() });
+		this.emit({ type: "chat", tabId });
+	}
+
 	/** Optimistic permission-mode update after window.pi.setPermissionMode. */
 	applyPermissionMode(tabId: string, mode: PermissionMode): void {
 		const tab = this.tabs.get(tabId);

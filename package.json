@@ -36,6 +36,7 @@
     "test:panel": "node scripts/test-panel-card.mjs",
     "test:keys": "node scripts/test-key-hints.mjs",
     "test:codecopy": "node scripts/test-code-copy.mjs",
+    "test:export": "node scripts/test-export-notice.mjs",
     "test:dialogs": "node scripts/test-dialogs.mjs",
     "test:steer-queue": "node scripts/test-steer-queue.mjs",
     "test:steer-e2e": "node scripts/test-steer-e2e.mjs",

@@ -426,7 +426,9 @@ const tabActions: TabActions = {
 					dialogs.notify(`Export failed: ${result.error}`, "error");
 					return;
 				}
-				dialogs.notify(`Session exported to ${result.path}`, "info");
+				// TUI parity (/export prints into the transcript): the confirmation
+				// is a chat notice with the dumped path as a copyable snippet.
+				store.addNotice(tab.tabId, `Exported session to \`${result.path}\``);
 			} catch (err) {
 				dialogs.notify(`Export failed: ${String((err as Error).message ?? err)}`, "error");
 			}
