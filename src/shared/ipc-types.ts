@@ -66,6 +66,38 @@ export interface ImageCardDTO {
 }
 
 /**
+ * Passage with comments beside it, lifted from the text_comment tool result's
+ * `details` (pi packages/plus/src/extensions/text-comment/types.ts). Offsets
+ * are code-point indices into `text`, so the renderer slices `[...text]` and
+ * keeps anchors aligned with the passage it was given.
+ */
+export interface TextCommentCardDTO {
+	title?: string;
+	/** Origin of the passage (file, page, URL) shown in the head rule. */
+	source?: string;
+	format: "prose" | "code";
+	text: string;
+	/** Resolved spans, in reading order; `overlapsWith` marks a note whose span
+	 *  is already covered by an earlier marker (its number is dropped). */
+	places: {
+		num: number;
+		kind: TextCommentKind;
+		summary: string;
+		body?: string;
+		anchor: string;
+		from: number;
+		to: number;
+		overlapsWith?: number;
+	}[];
+	/** Anchors the SDK could not resolve, with the reason it reported. */
+	unplaced: { anchor: string; kind: TextCommentKind; summary: string; reason: string }[];
+}
+
+/** Comment colouring: term (accent), note (link), risk (warning) — the same
+ *  three kinds the TUI block paints. */
+export type TextCommentKind = "term" | "note" | "risk";
+
+/**
  * Background-task completion rendered as a tool card. Mirrors the SDK's
  * BackgroundTaskCompletionDetails (pi packages/plus background-tasks.ts),
  * shape-detected from the roam.task-finished custom message's `details`.
@@ -99,6 +131,9 @@ export interface ChatMessageDTO {
 	/** Image lifted from the preview_image tool result's `details` (base64 in
 	 *  the transcript); the renderer shows an inline figure instead of a tool row. */
 	image?: ImageCardDTO;
+	/** Passage with anchored comments lifted from the text_comment tool result's
+	 *  `details`; the renderer draws the passage with each comment beside it. */
+	textComment?: TextCommentCardDTO;
 	customType?: string;
 	display?: boolean;
 	/** Tool-shaped background-task completion lifted from the roam.task-finished
@@ -427,7 +462,7 @@ export type SanitizedEvent =
 	| { type: "message_end"; message: ChatMessageDTO }
 	| { type: "tool_execution_start"; toolCallId: string; toolName: string; argsPreview: string }
 	| { type: "tool_execution_update"; toolCallId: string; partialResultPreview: string }
-	| { type: "tool_execution_end"; toolCallId: string; resultPreview: string; isError: boolean; diagram?: DiagramCardDTO; image?: ImageCardDTO; diff?: string }
+	| { type: "tool_execution_end"; toolCallId: string; resultPreview: string; isError: boolean; diagram?: DiagramCardDTO; image?: ImageCardDTO; textComment?: TextCommentCardDTO; diff?: string }
 	| { type: "agent_start" }
 	| { type: "agent_end"; willRetry: boolean }
 	| { type: "agent_settled" }

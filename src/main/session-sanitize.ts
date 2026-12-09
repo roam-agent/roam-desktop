@@ -5,7 +5,17 @@
  * traffic ~two orders of magnitude smaller.
  */
 
-import type { ChatMessageDTO, ContentBlockDTO, DiagramCardDTO, ImageCardDTO, SanitizedEvent, TaskCompletionCardDTO, UpdateDTO } from "../shared/ipc-types.ts";
+import type {
+	ChatMessageDTO,
+	ContentBlockDTO,
+	DiagramCardDTO,
+	ImageCardDTO,
+	SanitizedEvent,
+	TaskCompletionCardDTO,
+	TextCommentCardDTO,
+	TextCommentKind,
+	UpdateDTO,
+} from "../shared/ipc-types.ts";
 
 /**
  * Structural stand-in for the SDK's AgentMessage union (the type itself is not
@@ -146,6 +156,66 @@ function imageCardFromDetails(details: unknown): ImageCardDTO | undefined {
 }
 
 /**
+ * Lift the text_comment tool's `details` (pi packages/plus/src/extensions/
+ * text-comment/types.ts) into the DTO the renderer draws as a passage with
+ * its comments beside it. Shape-detected rather than name-gated, like the
+ * image card: a `text` string plus a `placed` array of anchored spans is the
+ * shape only this tool emits. Comment bodies and the passage ride verbatim —
+ * they are what the user reads — bounded only by the tool's own caps.
+ */
+function textCommentCardFromDetails(details: unknown): TextCommentCardDTO | undefined {
+	if (!details || typeof details !== "object") return undefined;
+	const d = details as Record<string, unknown>;
+	if (typeof d.text !== "string" || !Array.isArray(d.placed)) return undefined;
+	const places: TextCommentCardDTO["places"] = [];
+	for (const raw of d.placed as unknown[]) {
+		if (!raw || typeof raw !== "object") continue;
+		const p = raw as Record<string, unknown>;
+		if (typeof p.anchor !== "string" || typeof p.summary !== "string") continue;
+		if (typeof p.from !== "number" || typeof p.to !== "number") continue;
+		const place: TextCommentCardDTO["places"][number] = {
+			num: typeof p.num === "number" ? p.num : places.length + 1,
+			kind: commentKind(p.kind),
+			summary: p.summary,
+			anchor: p.anchor,
+			from: p.from,
+			to: p.to,
+		};
+		if (typeof p.body === "string" && p.body) place.body = p.body;
+		if (typeof p.overlapsWith === "number") place.overlapsWith = p.overlapsWith;
+		places.push(place);
+	}
+	const unplaced: TextCommentCardDTO["unplaced"] = [];
+	if (Array.isArray(d.unplaced)) {
+		for (const raw of d.unplaced as unknown[]) {
+			if (!raw || typeof raw !== "object") continue;
+			const u = raw as Record<string, unknown>;
+			unplaced.push({
+				anchor: typeof u.anchor === "string" ? u.anchor : "",
+				kind: commentKind(u.kind),
+				summary: typeof u.summary === "string" ? u.summary : "",
+				reason: typeof u.reason === "string" ? u.reason : "could not be placed",
+			});
+		}
+	}
+	if (places.length === 0 && unplaced.length === 0) return undefined;
+	const card: TextCommentCardDTO = {
+		format: d.format === "code" ? "code" : "prose",
+		text: d.text,
+		places,
+		unplaced,
+	};
+	if (typeof d.title === "string" && d.title) card.title = d.title;
+	if (typeof d.source === "string" && d.source) card.source = d.source;
+	return card;
+}
+
+/** The three comment kinds the block colours; anything else reads as a note. */
+function commentKind(value: unknown): TextCommentKind {
+	return value === "term" || value === "risk" ? value : "note";
+}
+
+/**
  * Lift a tool result's unified diff (edit's `details.diff`) into a DTO field.
  * Shared by the toolResult message DTO and the `tool_execution_end` event —
  * the carded tool row renders git-diff style from the ToolBlock, so the diff
@@ -265,6 +335,8 @@ export function messageToDTO(message: AnyAgentMessage): ChatMessageDTO {
 		if (diagram) dto.diagram = diagram;
 		const image = imageCardFromDetails(details);
 		if (image) dto.image = image;
+		const textComment = textCommentCardFromDetails(details);
+		if (textComment) dto.textComment = textComment;
 	}
 	// A background-task completion arrives as a roam.task-finished custom
 	// message whose `details` are tool-shaped (the SDK wraps it as the
@@ -388,6 +460,7 @@ export function sanitizeEvent(event: Record<string, unknown>): SanitizedEvent | 
 				isError: event.isError === true,
 				diagram: diagramCardFromDetails(details),
 				image: imageCardFromDetails(details),
+				textComment: textCommentCardFromDetails(details),
 				diff: toolDiffFromDetails(details),
 			};
 		}

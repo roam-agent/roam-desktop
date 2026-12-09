@@ -22,6 +22,11 @@
 	--diff-del-bg: rgba(248, 81, 73, 0.15);
 	--diff-ctx: #8a8f98;
 	--diff-ln: #6e7681;
+	/* text_comment block: one colour per comment kind, the same three the TUI
+	   block paints (term, note, risk). */
+	--tc-term: #b48ef0;
+	--tc-note: #74a9ff;
+	--tc-risk: #e2a34d;
 	--radius: 8px;
 }
 
@@ -1244,6 +1249,311 @@ iframe.diagram-embed-html {
 
 .diagram-open:hover {
 	text-decoration: underline;
+}
+
+/* text_comment block (src/renderer/src/text-comment-view.ts): the passage with
+   each comment beside the span it explains. Cards are absolutely positioned by
+   the view (gutter mode) and joined to their markers by an elbow leader; below
+   the split width they fall back into the flow under the passage. */
+.tc-block {
+	margin: 8px 0 4px;
+	max-width: 100%;
+	padding: 9px 14px 11px;
+	border: 1px solid var(--border, #2e3238);
+	border-radius: 8px;
+	background: var(--bg-code, #2b2f36);
+	font-size: 13px;
+	color: var(--text, #d7dae0);
+}
+
+.tc-head {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	margin-bottom: 9px;
+	padding-bottom: 7px;
+	border-bottom: 1px solid var(--border, #2e3238);
+	font-size: 11px;
+}
+
+.tc-name {
+	flex: 0 0 auto;
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	color: var(--text-dim, #8a8f98);
+}
+
+.tc-title {
+	min-width: 0;
+	color: var(--text, #d7dae0);
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tc-source {
+	flex: 0 0 auto;
+	margin-left: auto;
+	color: var(--text-dim, #8a8f98);
+	white-space: nowrap;
+}
+
+.tc-body {
+	position: relative;
+}
+
+/* Wide block: passage left, notes in a fixed gutter right — the TUI's layout. */
+.tc-body.tc-split {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 232px;
+	column-gap: 30px;
+	align-items: start;
+}
+
+.tc-passage {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	line-height: 1.62;
+}
+
+.tc-passage.tc-code {
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-size: 12.5px;
+	line-height: 1.55;
+}
+
+/* Highlighted span: a tint of its kind colour, so several anchors in
+   different kinds stay distinguishable without another label. */
+.tc-span {
+	--tc-kind: var(--tc-term, #b48ef0);
+	border-radius: 2px;
+	padding-bottom: 1px;
+	background: color-mix(in srgb, var(--tc-kind) 15%, transparent);
+	border-bottom: 1px solid color-mix(in srgb, var(--tc-kind) 48%, transparent);
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+.tc-span.kind-note {
+	--tc-kind: var(--tc-note, #74a9ff);
+}
+
+.tc-span.kind-risk {
+	--tc-kind: var(--tc-risk, #e2a34d);
+}
+
+.tc-span.tc-hl {
+	background: color-mix(in srgb, var(--tc-kind) 30%, transparent);
+}
+
+.tc-mark {
+	margin-left: 1px;
+	font-size: 0.78em;
+	font-weight: 600;
+	color: var(--tc-term, #b48ef0);
+	cursor: help;
+}
+
+.tc-mark.kind-note {
+	color: var(--tc-note, #74a9ff);
+}
+
+.tc-mark.kind-risk {
+	color: var(--tc-risk, #e2a34d);
+}
+
+.tc-mark.tc-hl {
+	text-decoration: underline;
+}
+
+.tc-notes {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.tc-card {
+	--tc-kind: var(--tc-term, #b48ef0);
+	padding-left: 9px;
+	border-left: 2px solid color-mix(in srgb, var(--tc-kind) 55%, transparent);
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--text-dim, #8a8f98);
+}
+
+.tc-card.kind-note {
+	--tc-kind: var(--tc-note, #74a9ff);
+}
+
+.tc-card.kind-risk {
+	--tc-kind: var(--tc-risk, #e2a34d);
+}
+
+.tc-card.tc-hl {
+	border-left-color: var(--tc-kind);
+}
+
+/* Gutter mode: cards are measured and placed by the view. */
+.tc-split .tc-notes {
+	position: relative;
+}
+
+.tc-split .tc-card {
+	position: absolute;
+	left: 0;
+	right: 0;
+}
+
+/* Stacked mode: reading order under the passage; the superscript numbers are
+   the only link back to the text. */
+.tc-body:not(.tc-split) .tc-notes {
+	display: flex;
+	flex-direction: column;
+	gap: 9px;
+	margin-top: 13px;
+}
+
+.tc-card-line {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+}
+
+.tc-card-num {
+	flex: 0 0 auto;
+	color: var(--tc-kind);
+	font-weight: 600;
+}
+
+.tc-card-summary {
+	min-width: 0;
+	color: var(--text, #d7dae0);
+	font-weight: 600;
+}
+
+.tc-card-kind {
+	flex: 0 0 auto;
+	margin-left: auto;
+	padding-left: 6px;
+	font-size: 9.5px;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--tc-kind);
+	opacity: 0.85;
+}
+
+.tc-card-quote {
+	margin-top: 2px;
+	font-style: italic;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* A long comment clamps to four lines; clicking the card unfolds it. */
+.tc-card-body {
+	margin: 3px 0 0;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 4;
+	overflow: hidden;
+}
+
+.tc-card.tc-clampable {
+	cursor: pointer;
+}
+
+.tc-card.tc-open .tc-card-body {
+	display: block;
+	-webkit-line-clamp: none;
+	overflow: visible;
+}
+
+/* Elbow leaders from each marker to its card, drawn over the gutter gap. */
+.tc-leaders {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	overflow: visible;
+	pointer-events: none;
+}
+
+.tc-leader {
+	fill: none;
+	stroke: var(--tc-term, #b48ef0);
+	stroke-width: 1;
+	opacity: 0.45;
+}
+
+.tc-leader.kind-note {
+	stroke: var(--tc-note, #74a9ff);
+}
+
+.tc-leader.kind-risk {
+	stroke: var(--tc-risk, #e2a34d);
+}
+
+/* Anchors that did not resolve: reported, never silently dropped. */
+.tc-unplaced {
+	margin-top: 11px;
+	padding-top: 8px;
+	border-top: 1px dashed var(--border, #2e3238);
+	font-size: 11.5px;
+	color: var(--text-dim, #8a8f98);
+}
+
+.tc-unplaced-title {
+	margin-bottom: 4px;
+	font-size: 9.5px;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	opacity: 0.8;
+}
+
+.tc-unplaced-row {
+	--tc-kind: var(--tc-term, #b48ef0);
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+}
+
+.tc-unplaced-row.kind-note {
+	--tc-kind: var(--tc-note, #74a9ff);
+}
+
+.tc-unplaced-row.kind-risk {
+	--tc-kind: var(--tc-risk, #e2a34d);
+}
+
+.tc-unplaced-kind {
+	flex: 0 0 auto;
+	font-size: 9.5px;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--tc-kind);
+}
+
+.tc-unplaced-anchor {
+	min-width: 0;
+	font-style: italic;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tc-unplaced-reason {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.tc-unplaced-summary {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	opacity: 0.75;
 }
 
 /* preview_image inline figure: the image scales down to the message width,
@@ -3258,6 +3568,9 @@ iframe.diagram-embed-html {
 		--diff-del-bg: rgba(255, 129, 130, 0.18);
 		--diff-ctx: #656d76;
 		--diff-ln: #8c959f;
+		--tc-term: #8250df;
+		--tc-note: #0969da;
+		--tc-risk: #9a6700;
 	}
 
 	.dialog-overlay {

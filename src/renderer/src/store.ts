@@ -20,6 +20,7 @@ import type {
 	SessionMetaDTO,
 	TaskCompletionCardDTO,
 	TabDescriptor,
+	TextCommentCardDTO,
 	TaskDTO,
 	UpdateDTO,
 } from "../../shared/ipc-types.ts";
@@ -37,6 +38,9 @@ export interface ToolBlock {
 	/** preview_image result figure (from tool_execution_end.image): the row
 	 *  renders the inline image instead of the JSON/ASCII previews. */
 	image?: ImageCardDTO;
+	/** text_comment result block (from tool_execution_end.textComment): the row
+	 *  renders the passage with its comments beside it instead of a preview. */
+	textComment?: TextCommentCardDTO;
 	/** edit result unified diff (from tool_execution_end.diff, upgraded by the
 	 *  toolResult message): the card renders git-diff style instead of the raw
 	 *  JSON args + result text. */
@@ -238,6 +242,7 @@ function rebuildToolBlocks(tab: TabState): void {
 			...(text.trim() ? { resultPreview: capToolResultCard(text) } : {}),
 			...(message.diagram ? { diagram: message.diagram } : {}),
 			...(message.image ? { image: message.image } : {}),
+			...(message.textComment ? { textComment: message.textComment } : {}),
 			...(message.diff ? { diff: message.diff } : {}),
 		});
 	}
@@ -730,6 +735,7 @@ class Store {
 						if (text.trim()) tool.resultPreview = capToolResultCard(text);
 						if (event.message.diagram) tool.diagram = event.message.diagram;
 						if (event.message.image) tool.image = event.message.image;
+						if (event.message.textComment) tool.textComment = event.message.textComment;
 						if (event.message.diff) tool.diff = event.message.diff;
 					}
 				}
@@ -767,6 +773,7 @@ class Store {
 					tool.resultPreview = event.resultPreview;
 					if (event.diagram) tool.diagram = event.diagram;
 					if (event.image) tool.image = event.image;
+					if (event.textComment) tool.textComment = event.textComment;
 					if (event.diff) tool.diff = event.diff;
 					this.emit({ type: "chat", tabId });
 				}

@@ -10,6 +10,7 @@ import { thumbSrc, thumbSrcSync } from "./image-thumb.ts";
 import { renderDiffView, renderAddedFile } from "./diff-view.ts";
 import { renderDiagramEmbed } from "./diagram-view.ts";
 import { renderImageEmbed } from "./image-view.ts";
+import { renderTextCommentBlock } from "./text-comment-view.ts";
 import { renderMarkdownToHtml, enhanceCodeBlocks, escapeHtml } from "./markdown.ts";
 import { notify } from "./dialogs.ts";
 import { renderPanelCard } from "./panel-view.ts";
@@ -424,7 +425,7 @@ const JUMP_END_PX = 120;
 
 const HIDDEN_BLOCKS: ReadonlyArray<{ type: string; exceptToolNames?: readonly string[] }> = [
 	{ type: "thinking" },
-	{ type: "toolCall", exceptToolNames: ["edit", "write", "preview_image", "draw_diagram"] },
+	{ type: "toolCall", exceptToolNames: ["edit", "write", "preview_image", "draw_diagram", "text_comment"] },
 ];
 
 /** Tool names whose rows survive the Blocks toggle — derived from HIDDEN_BLOCKS. */
@@ -579,6 +580,12 @@ function renderAssistantBlocks(
 					container.append(renderImageEmbed(tool.image));
 					break;
 				}
+				// And for text_comment: the passage with its comments beside it is the
+				// answer, so it renders in place of the tool row too.
+				if (tool?.textComment && status !== "error") {
+					container.append(renderTextCommentBlock(tool.textComment));
+					break;
+				}
 				container.append(
 					renderToolRow(tab, block.id, block.name, toolFold ? toolFold.isOpen(block.id, block.name) : false, toolFold?.onToggle)
 				);
@@ -689,6 +696,12 @@ function renderToolResultItem(tab: TabState, message: ChatMessageDTO): HTMLEleme
 	// same inline figure as the live path.
 	if (!message.isError && message.image) {
 		row.append(renderImageEmbed(message.image));
+		return row;
+	}
+	// Resumed text_comment transcript without the assistant toolCall alongside:
+	// same passage-with-comments figure as the live path.
+	if (!message.isError && message.textComment) {
+		row.append(renderTextCommentBlock(message.textComment));
 		return row;
 	}
 	const label = el("div", "toolresult-label", `${message.isError ? "✗" : "✓"} ${name}`);

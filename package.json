@@ -13,6 +13,7 @@
     "test:thinking": "node scripts/test-thinking-dom.mjs",
     "test:tools": "node scripts/test-tool-fold.mjs",
     "test:diagram": "node scripts/test-diagram-card.mjs",
+    "test:text-comment": "node scripts/test-text-comment.mjs",
     "test:tasks": "node scripts/test-task-card.mjs",
     "test:panels": "node scripts/test-panel-fold.mjs",
     "test:history": "node scripts/test-composer-history.mjs",
@@ -50,7 +51,7 @@
     "test:package-sync": "node scripts/test-package-sync.mjs"
   },
   "dependencies": {
-    "@roam-agent/roam-sdk": "^1.0.4",
+    "@roam-agent/roam-sdk": "^1.0.6",
     "dompurify": "^3.2.4",
     "marked": "^15.0.7",
     "typebox": "1.3.27"
