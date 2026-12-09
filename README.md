@@ -32,7 +32,7 @@ On launch you land on the **Roam** screen — type what you want to work on and 
 
 ### Status strip & tool output
 
-Above the chat box the status strip carries the model & thinking-level pickers (the model list is scoped to the tab's profile), a skills popover, manual compact (abortable), the queue chip, the last exchange's usage & cost, and a right-aligned context-usage gauge. In the transcript, thinking blocks and tool executions are collapsible rows — file edits render as colorful diffs, bash runs show their output.
+Above the chat box the status strip carries the model & thinking-level pickers (the model list offers every model the runtime has credentials for — the tab's profile models first, in their configured order — so a profile-created tab can switch to another model without editing the profile), a skills popover, manual compact (abortable), the queue chip, the last exchange's usage & cost, and a right-aligned context-usage gauge. In the transcript, thinking blocks and tool executions are collapsible rows — file edits render as colorful diffs, bash runs show their output.
 
 ### History sidebar (left)
 
@@ -44,7 +44,7 @@ The active session's working folder as a lazy tree. Agent edits appear automatic
 
 ### Profiles & settings
 
-Profiles (model/provider credentials, in `~/.pi/profiles.json`, materialized to isolated agent dirs like the `pipi` CLI's) are managed from the native app menu; each tab shows its profile as a badge. **⌘,** opens Settings: **Editors** (picker of installed blocking-GUI editors for the ✎ button), **Compaction** (auto-compact on/off, compact-at threshold, context floor and window cap — the same controls as the TUI `/settings`). Light & dark themes follow the system by default, with a manual override under **View → Theme**.
+Profiles (model/provider credentials, in `~/.pi/profiles.json`, materialized to isolated agent dirs like the `pipi` CLI's) are managed from the native app menu; each tab shows its profile as a badge. A profile's models are edited as a row list: each row is a free-text model id with a **▾** drop list of the models the SDK reports for that profile's provider (the `roam --as <name> --list-models` data) — anything else can still be typed, so an off-catalogue endpoint stays usable. The first filled row is the default (badged); right-click a row for **Set as default** (moves it to the top) or **Remove model**; **+ Add model** holds up to three. **⌘,** opens Settings: **Editors** (picker of installed blocking-GUI editors for the ✎ button), **Compaction** (auto-compact on/off, compact-at threshold, context floor and window cap — the same controls as the TUI `/settings`). Light & dark themes follow the system by default, with a manual override under **View → Theme**.
 
 ### Shortcuts
 
@@ -66,11 +66,11 @@ Every button that has a shortcut shows the chord in its hover tooltip.
 
 - **Multiple tabs**, one agent session per tab
 - **Session history sidebar** managed through SDK APIs (`SessionManager.listAll` / `search` / `deleteSession`): flat list ordered by last activity (newest first), a search box matching titles and full transcript content via the SDK, streaming indicator per open session, the active tab's session highlighted, click activates an already-open tab (or resumes into a new one); transcripts are not deletable from the UI; drag the panel's right edge to resize it (double-click restores the default; the width is persisted), reload the list with the header ⟳ button or ⌘R/Ctrl+R, and hide or show it with the header « button or ⌘B/Ctrl+B (hidden, only a » button remains at the window's edge)
-- **Profile management** delegated to `@roam-agent/roam-sdk`'s pi-hub profile API (profiles in `~/.pi/profiles.json`), via the native app menu and a per-tab profile badge
+- **Profile management** delegated to `@roam-agent/roam-sdk`'s pi-hub profile API (profiles in `~/.pi/profiles.json`), via the native app menu and a per-tab profile badge; a profile's model rows pair a free-text id field with a **▾** suggestion list fed by the SDK's `listAvailableModels` (typing any id stays legal), and a right-click row menu sets the default or removes the model
 - Full streaming chat UI: markdown rendering, collapsible thinking blocks, tool execution rows, compaction and retry notices
 - **Session capabilities** per tab, driven by SDK APIs — a "⋯" menu right of the paperclip in the composer: rename, clone (in-place branch with full history), change folder (`/cd`), fork from message, rewind, create/improve `AGENTS.md` (`/init`)
 - **Chat box**: a fixed 3-line rounded input (long drafts scroll inside) whose bottom strip carries the paperclip, the "⋯" session menu and the ✎ external-editor button on the left and a round Send (↑, Esc = Stop while streaming) on the right; the chatbox and its status line are per-tab — drafts and pending attachments park and restore as you switch tabs
-- **Composer status strip** (above the chat box): model & thinking-level pickers (the model list is scoped to the tab's profile models), skills popover (click to insert `/skill:name`), manual compact with abort-while-compacting, the send-mode/queue chip, the last exchange's usage & cost, and a right-aligned context-usage gauge
+- **Composer status strip** (above the chat box): model & thinking-level pickers (the model list shows all runtime-available models, the tab profile's own models first), skills popover (click to insert `/skill:name`), manual compact with abort-while-compacting, the send-mode/queue chip, the last exchange's usage & cost, and a right-aligned context-usage gauge
 - **Slash-command menu**: typing `/` at the start of a line pops the session-executable commands (extension commands, prompt templates, skills) with arrow-key selection, like the TUI
 - **Steering queue**: sending while the agent streams queues the message as steer or follow-up — the "⇢ next: …" chip in the status strip toggles the mode and ✕ clears the queue
 - **Compaction settings** under Settings (⌘,) → Compaction: auto-compact on/off (default profile's agent dir, shared with pipi), compact-at threshold, context floor and context-window cap — same controls as the TUI `/settings`

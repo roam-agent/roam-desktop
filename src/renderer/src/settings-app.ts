@@ -10,6 +10,7 @@
 import "../styles.css";
 import type { CompactionPatch, CompactionSettingsDTO, PermissionMode, ProfileDTO, ProfilesDataDTO, ThemeMode } from "../../shared/ipc-types.ts";
 import { buildMcpPane } from "./mcp-pane.ts";
+import { attachModelPicker, createModelField, openModelRowMenu } from "./model-picker.ts";
 import { ProfileForm } from "./profile-form.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
@@ -38,25 +39,31 @@ const MAX_MODEL_CHIPS = 3;
 // "+ model" chip once reached.
 const MAX_PROFILE_MODELS = 3;
 
-/** Compact prompt for adding one model to a profile. Errors (duplicate,
- *  empty, fourth model) show inline; success closes the dialog and the card
+/** Compact prompt for adding one model to a profile. The id is free text (a
+ *  custom endpoint is legal); the ▾ list suggests the profile's available
+ *  models (SDK listing) narrowed to its provider. Errors (duplicate, empty,
+ *  fourth model) show inline; success closes the dialog and the card
  *  re-renders via the profilesChanged broadcast. */
-function openAddModelDialog(name: string): void {
+function openAddModelDialog(name: string, provider?: string): void {
 	document.querySelector(".dialog-overlay")?.remove();
 	const overlay = el("div", "dialog-overlay");
 	const box = el("div", "dialog-box dialog-form");
 	box.append(el("div", "dialog-title", `Add model to '${name}'`));
 	const row = el("label", "form-row");
 	row.append(el("span", "form-label", "Model"));
-	const input = el("input", "form-input") as HTMLInputElement;
-	input.placeholder = "model-id";
-	row.append(input);
+	const field = createModelField("model id — pick or type any");
+	row.append(field.wrap);
+	attachModelPicker({
+		input: field.input,
+		toggle: field.toggle,
+		load: () => window.pi.listProfileModels(name, provider || undefined),
+	});
 	const errorRow = el("div", "form-error");
 	const buttons = el("div", "dialog-buttons");
 	const add = el("button", "dialog-btn dialog-btn-primary", "Add");
 	const cancel = el("button", "dialog-btn", "Cancel");
 	const submit = (): void => {
-		const model = input.value.trim();
+		const model = field.input.value.trim();
 		if (!model) {
 			errorRow.textContent = "Model is required.";
 			return;
@@ -69,9 +76,11 @@ function openAddModelDialog(name: string): void {
 			});
 	};
 	add.addEventListener("click", submit);
-	input.addEventListener("keydown", (e) => {
-		if (e.key === "Enter") submit();
-		if (e.key === "Escape") overlay.remove();
+	field.input.addEventListener("keydown", (e) => {
+		// The suggestion popup (document-level capture handler) owns Enter when open.
+		const pickerOpen = !!document.querySelector(".model-picker-popup");
+		if (e.key === "Enter" && !pickerOpen) submit();
+		if (e.key === "Escape" && !pickerOpen) overlay.remove();
 	});
 	cancel.addEventListener("click", () => overlay.remove());
 	buttons.append(add, cancel);
@@ -81,7 +90,7 @@ function openAddModelDialog(name: string): void {
 		if (e.target === overlay) overlay.remove();
 	});
 	document.body.append(overlay);
-	input.focus();
+	field.input.focus();
 }
 
 type Categories = { label: string; pane: HTMLElement }[];
@@ -152,8 +161,9 @@ function init(): void {
 			if (profile.provider) card.append(el("div", "settings-card-meta", profile.provider));
 
 			// Configured models as chips: the active one is highlighted, clicking
-			// another makes it the default, and every chip carries a × that
-			// removes the model (deleting the default promotes the next one).
+			// another makes it the default, right-clicking opens a row menu (Set as
+			// default / Remove — the explicit gesture), and every chip carries a ×
+			// that removes the model (deleting the default promotes the next one).
 			// Cards re-render via the profilesChanged broadcast, so no manual
 			// refresh here.
 			const models = profile.models ?? [];
@@ -170,13 +180,25 @@ function init(): void {
 							.catch((err) => console.warn(`[settings] setDefaultModel failed for '${name}'`, err));
 					});
 				}
+				const setDefault = (): void => {
+					if (isActive) return;
+					void window.pi
+						.setProfileDefaultModel(name, model)
+						.catch((err) => console.warn(`[settings] setDefaultModel failed for '${name}'`, err));
+				};
+				const remove = (): void => {
+					void window.pi
+						.removeProfileModel(name, model)
+						.catch((err) => console.warn(`[settings] removeModel failed for '${name}'`, err));
+				};
+				chip.addEventListener("contextmenu", (e) => {
+					openModelRowMenu(e, { isDefault: isActive, onDefault: setDefault, onRemove: remove });
+				});
 				const removeBtn = el("span", "model-chip-x", "×");
 				removeBtn.title = "Remove model";
 				removeBtn.addEventListener("click", (e) => {
 					e.stopPropagation();
-					void window.pi
-						.removeProfileModel(name, model)
-						.catch((err) => console.warn(`[settings] removeModel failed for '${name}'`, err));
+					remove();
 				});
 				chip.append(removeBtn);
 				return chip;
@@ -190,7 +212,7 @@ function init(): void {
 				addChip.title = "Add a model to this profile";
 				addChip.addEventListener("click", (e) => {
 					e.stopPropagation();
-					openAddModelDialog(name);
+					openAddModelDialog(name, profile.provider);
 				});
 				chips.append(addChip);
 			}

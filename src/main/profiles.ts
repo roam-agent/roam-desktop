@@ -16,8 +16,8 @@
 import "./sdk-shim.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import type { Profile, ProfilesData } from "@roam-agent/roam-sdk";
-import type { ProfileAuthStatusDTO, ProfileDTO, ProfilesDataDTO } from "../shared/ipc-types.ts";
+import type { AvailableModel, Profile, ProfilesData } from "@roam-agent/roam-sdk";
+import type { ProfileAuthStatusDTO, ProfileDTO, ProfileModelOptionDTO, ProfilesDataDTO } from "../shared/ipc-types.ts";
 
 /**
  * Whether a profile's settings.json spells out a `packages` key. Absent means the
@@ -218,6 +218,48 @@ export class ProfileStore {
 		const message = removeProfileModel(name, model);
 		this.afterChange(name);
 		return message;
+	}
+
+	/**
+	 * Models the profile form suggests in its drop list — the SDK's
+	 * listAvailableModels, i.e. exactly what `roam --as <name> --list-models`
+	 * reports for the profile (credential-filtered; no network refresh). A
+	 * stored profile is listed through its materialized dir; a draft (form-only)
+	 * profile lists from the dir a login already wrote, else from the base agent
+	 * dir. `provider` narrows the result because profile models are bare ids
+	 * resolved against the profile's provider. Suggestions only: the form still
+	 * accepts an id the list does not contain.
+	 */
+	async availableModels(name: string | null, provider?: string): Promise<ProfileModelOptionDTO[]> {
+		const stored = name ? findProfile(name) : undefined;
+		const draftDir = name ? profileDirFor(name) : undefined;
+		const scope =
+			stored && name
+				? { profile: name }
+				: draftDir && (existsSync(path.join(draftDir, "auth.json")) || existsSync(path.join(draftDir, "models.json")))
+					? { agentDir: draftDir }
+					: {};
+		let models: readonly AvailableModel[];
+		try {
+			models = await sdk.listAvailableModels(scope);
+		} catch (err) {
+			// A missing/blank dir simply offers no suggestions — the form keeps its
+			// free-text entry, so a failed listing must not block editing.
+			console.warn("[profiles] model listing failed", err);
+			return [];
+		}
+		const providerFilter = provider?.trim();
+		const scoped = providerFilter ? models.filter((model) => model.provider === providerFilter) : models;
+		return sdk.searchModels(scoped).map((model) => ({
+			provider: model.provider,
+			id: model.id,
+			name: model.name,
+			label: model.label,
+			contextWindow: model.contextWindow,
+			maxTokens: model.maxTokens,
+			reasoning: model.reasoning,
+			input: [...model.input],
+		}));
 	}
 
 	/**

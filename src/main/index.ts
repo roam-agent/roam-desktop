@@ -539,6 +539,9 @@ function registerIpc(): void {
 	ipcMain.handle(IPC.invoke.setDefaultModel, (_e, name: string, model: string) => profileStore.setDefaultModel(name, model));
 	ipcMain.handle(IPC.invoke.addModel, (_e, name: string, model: string) => profileStore.addModel(name, model));
 	ipcMain.handle(IPC.invoke.removeModel, (_e, name: string, model: string) => profileStore.removeModel(name, model));
+	ipcMain.handle(IPC.invoke.listProfileModels, (_e, name: string | null, provider?: string) =>
+		profileStore.availableModels(name, provider),
+	);
 
 	// Provider login (OAuth / interactive api-key setup) driven from the profile form.
 	ipcMain.handle(IPC.invoke.loginProfile, (_e, name: string, provider?: string) => loginBridge.login(name, provider));

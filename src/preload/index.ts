@@ -55,6 +55,7 @@ const api: PiApi = {
 	setProfileDefaultModel: (name, model) => ipcRenderer.invoke(IPC.invoke.setDefaultModel, name, model),
 	addProfileModel: (name, model) => ipcRenderer.invoke(IPC.invoke.addModel, name, model),
 	removeProfileModel: (name, model) => ipcRenderer.invoke(IPC.invoke.removeModel, name, model),
+	listProfileModels: (name, provider) => ipcRenderer.invoke(IPC.invoke.listProfileModels, name, provider),
 	loginProfile: (name, provider) => ipcRenderer.invoke(IPC.invoke.loginProfile, name, provider),
 	abortLogin: (name) => ipcRenderer.invoke(IPC.invoke.abortLogin, name),
 	getProfileAuthStatus: (name) => ipcRenderer.invoke(IPC.invoke.authStatus, name),

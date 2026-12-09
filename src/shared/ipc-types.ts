@@ -351,6 +351,19 @@ export interface ProfilesDataDTO {
 	default?: string;
 }
 
+/** One entry of the profile form's model drop list, straight from the SDK's
+ *  listAvailableModels (the `roam --as <name> --list-models` data). */
+export interface ProfileModelOptionDTO {
+	provider: string;
+	id: string;
+	name?: string;
+	label?: string;
+	contextWindow: number;
+	maxTokens: number;
+	reasoning?: boolean;
+	input: ("text" | "image")[];
+}
+
 // ---------------------------------------------------------------------------
 // Provider login (AuthInteraction) bridge — see main/auth-bridge.ts
 // ---------------------------------------------------------------------------
@@ -725,6 +738,7 @@ export const IPC = {
 		setDefaultModel: "profiles:setDefaultModel",
 		addModel: "profiles:addModel",
 		removeModel: "profiles:removeModel",
+		listProfileModels: "profiles:listModels",
 		loginProfile: "profiles:login",
 		abortLogin: "profiles:loginAbort",
 		authStatus: "profiles:authStatus",
@@ -890,6 +904,15 @@ export interface PiApi {
 	addProfileModel(name: string, model: string): Promise<string>;
 	/** Remove a model from a profile; the default promotes to the next remaining model. */
 	removeProfileModel(name: string, model: string): Promise<string>;
+	/**
+	 * Models the profile form offers in its drop list (SDK listAvailableModels).
+	 * A stored profile is listed through its materialized dir (same data as
+	 * `roam --as <name> --list-models`); an unsaved draft falls back to its login
+	 * dir, else the base agent dir. `provider` narrows to the form's provider
+	 * choice (profile models are bare ids resolved against it). Free-typed ids
+	 * outside the list stay legal — the picker only suggests.
+	 */
+	listProfileModels(name: string | null, provider?: string): Promise<ProfileModelOptionDTO[]>;
 	/**
 	 * Run the SDK's interactive provider login for a profile (OAuth or api-key
 	 * setup). `provider` overrides the stored profile's — lets an unsaved form

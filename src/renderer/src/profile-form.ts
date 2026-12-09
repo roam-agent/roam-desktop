@@ -2,16 +2,23 @@
  * Profile form modal: creates and edits roam profiles. Opened from the
  * Settings panel and reused by the delete flow (with confirm).
  *
- * The form exposes five fields (name, provider, model IDs, API key, base URL)
+ * The form exposes five fields (name, provider, models, API key, base URL)
  * and a provider-login path: `Sign in` runs the SDK's interactive login
  * (OAuth when the provider offers it, else api-key setup) against the
  * profile's agent dir without saving the profile — a draft only gets the dir
  * (dropped if the form closes unsaved), and once a login is in place the API
  * key and base URL are ignored on save, because the credential lives in
  * auth.json and a stored token would overwrite it during materialization.
+ *
+ * Models are edit rows, not a comma-separated string: each row is a free-text
+ * id with a drop list of the profile's available models (SDK
+ * listProfileModels, i.e. `roam --as <name> --list-models`), the first row is
+ * the default, and right-clicking a row offers "Set as default". An id the
+ * list does not contain is a legal value (custom endpoint / newer model).
  */
 
-import type { AuthPromptDTO, ProfileAuthStatusDTO, ProfileDTO } from "../../shared/ipc-types.ts";
+import type { AuthPromptDTO, ProfileAuthStatusDTO, ProfileDTO, ProfileModelOptionDTO } from "../../shared/ipc-types.ts";
+import { attachModelPicker, closeModelPickers, createModelField, openModelRowMenu } from "./model-picker.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
 	const node = document.createElement(tag);
@@ -41,12 +48,10 @@ const PROVIDERS = [
  */
 const MASKED_TOKEN = "••••••••••••";
 
-/** Parsed model list; rejects the >3 case the SDK's addProfileModel enforces. */
-function parseModels(raw: string, errorRow: HTMLElement): string[] | null {
-	const models = raw
-		.split(",")
-		.map((model) => model.trim())
-		.filter(Boolean);
+/** Parsed model rows: trimmed, de-duplicated, in display order — the first row
+ *  is the default. Rejects the >3 case the SDK's addProfileModel enforces. */
+function normalizeModels(values: string[], errorRow: HTMLElement): string[] | null {
+	const models = [...new Set(values.map((model) => model.trim()).filter(Boolean))];
 	if (models.length > 3) {
 		errorRow.textContent = "A profile can have at most 3 models.";
 		return null;
@@ -172,13 +177,117 @@ export class ProfileForm {
 		// ---- Models ----
 		box.append(el("div", "settings-section-title", "Models"));
 
-		const modelRow = el("label", "form-row");
-		modelRow.append(el("span", "form-label", "Model IDs"));
-		const modelInput = el("input", "form-input") as HTMLInputElement;
-		modelInput.placeholder = "comma-separated — first is the default";
-		modelInput.value = opts.existing?.profile.model ?? opts.existing?.profile.models?.join(", ") ?? "";
-		modelRow.append(modelInput);
-		box.append(modelRow);
+		const modelList = el("div", "model-list");
+		interface ModelRow {
+			row: HTMLElement;
+			input: HTMLInputElement;
+			badge: HTMLElement;
+			remove: HTMLButtonElement;
+		}
+		const modelRows: ModelRow[] = [];
+		const pickers: { refresh: () => void }[] = [];
+
+		const addModel = el("button", "dialog-btn model-add-btn", "+ Add model") as HTMLButtonElement;
+		addModel.type = "button";
+		const syncAddButton = (): void => {
+			addModel.disabled = modelRows.length >= 3;
+			addModel.title = addModel.disabled ? "A profile can have at most 3 models." : "Add another model row";
+		};
+
+		/** The profile's available models — the SDK listing behind
+		 *  `roam --as <name> --list-models` — narrowed to the form's provider
+		 *  (profile models are bare ids resolved against it). */
+		const loadModelOptions = async (): Promise<ProfileModelOptionDTO[]> => {
+			const target = state.savedName ?? (nameInput.value.trim() || null);
+			try {
+				return await window.pi.listProfileModels(target, providerInput.value || undefined);
+			} catch {
+				// A listing failure only costs suggestions: the fields stay free-form.
+				return [];
+			}
+		};
+
+		/** Row order is the model order: the first filled row is the default. */
+		const syncDefaults = (): void => {
+			const first = modelRows.find((entry) => entry.input.value.trim());
+			for (const entry of modelRows) {
+				entry.badge.hidden = entry !== first;
+				entry.badge.title = "Default model";
+			}
+		};
+
+		const addModelRow = (value = ""): void => {
+			const row = el("div", "model-row");
+			const field = createModelField("model id — pick or type any", value);
+			const badge = el("span", "model-default-badge", "default");
+			const remove = el("button", "model-row-remove", "\u00d7") as HTMLButtonElement;
+			remove.type = "button";
+			remove.title = "Remove this model";
+			row.append(field.wrap, badge, remove);
+			modelList.append(row);
+			const entry: ModelRow = { row, input: field.input, badge, remove };
+			modelRows.push(entry);
+			pickers.push(
+				attachModelPicker({
+					input: field.input,
+					toggle: field.toggle,
+					load: loadModelOptions,
+					onPicked: syncDefaults,
+				}),
+			);
+			remove.addEventListener("click", () => {
+				const index = modelRows.indexOf(entry);
+				if (index >= 0) modelRows.splice(index, 1);
+				row.remove();
+				// Keep one row so the section never disappears; clearing the value is
+				// how the last model is removed.
+				if (modelRows.length === 0) addModelRow();
+				syncDefaults();
+				syncAddButton();
+			});
+			field.input.addEventListener("input", syncDefaults);
+			// Right-click a model (or its input) to promote it to default; the
+			// first filled row in DOM order is what buildProfile saves as `model`.
+			row.addEventListener("contextmenu", (event) => {
+				const isDefault = modelRows.find((candidate) => candidate.input.value.trim()) === entry;
+				openModelRowMenu(event, {
+					isDefault,
+					canRemove: modelRows.length > 1,
+					onDefault: () => {
+						modelList.prepend(row);
+						modelRows.splice(modelRows.indexOf(entry), 1);
+						modelRows.unshift(entry);
+						syncDefaults();
+					},
+					onRemove: () => remove.click(),
+				});
+			});
+			syncDefaults();
+			syncAddButton();
+		};
+
+		// Existing models in their stored order, with the stored default first
+		// (the old single-input form dropped every model but `model` here).
+		const initialModels = [...(opts.existing?.profile.models ?? [])];
+		const storedDefault = opts.existing?.profile.model;
+		if (storedDefault) {
+			const at = initialModels.indexOf(storedDefault);
+			if (at > 0) initialModels.splice(at, 1);
+			if (at !== 0) initialModels.unshift(storedDefault);
+		}
+		for (const id of initialModels.slice(0, 3)) addModelRow(id);
+		if (modelRows.length === 0) addModelRow();
+
+		const modelFoot = el("div", "model-section-foot");
+		modelFoot.append(addModel, el("span", "form-hint", "First row is the default \u00b7 right-click a model to set it"));
+		const modelSection = el("div", "model-section");
+		modelSection.append(modelList, modelFoot);
+		box.append(modelSection);
+		addModel.addEventListener("click", () => addModelRow());
+		// Provider changes what the listing scopes to; drop the cached options.
+		providerInput.addEventListener("change", () => {
+			for (const picker of pickers) picker.refresh();
+		});
 
 		// ---- Credentials: API key / base URL  or  provider sign-in ----
 		box.append(el("div", "settings-section-title", "Credentials"));
@@ -262,7 +371,10 @@ export class ProfileForm {
 		};
 
 		const buildProfile = (): ProfileDTO | null => {
-			const models = parseModels(modelInput.value, errorRow);
+			const models = normalizeModels(
+				modelRows.map((entry) => entry.input.value),
+				errorRow,
+			);
 			if (models === null) return null;
 			const profile: ProfileDTO = {};
 			if (providerInput.value) profile.provider = providerInput.value;
@@ -380,6 +492,8 @@ export class ProfileForm {
 			if (state.loginRunning && loginTargetName) void window.pi.abortLogin(loginTargetName).catch(() => undefined);
 			unsubscribe?.();
 			unsubscribe = null;
+			// Suggestion popups/menus live on <body> and outlive the overlay.
+			closeModelPickers();
 			dismiss();
 			// A never-saved form's draft agent dirs (login attempts) are dropped;
 			// main double-checks the profile is unstored before removing.

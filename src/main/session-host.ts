@@ -920,26 +920,38 @@ export class SessionHost {
 		const snapshot = session.modelRuntime
 			.getAvailableSnapshot()
 			.map((model) => ({ ref: modelRef(model), current: modelRef(model) === current }));
-		// The picker shows exactly the models set on the tab's profile (pi-hub
-		// stores bare ids there, provider on the profile) — the host filters,
-		// regardless of how many models the SDK snapshot returns. Profile ids
-		// the provider's catalogue doesn't list are still shown, marked
-		// unavailable (not selectable), like the pi TUI does. Tabs without a
-		// profile, or with none configured, see the full snapshot.
+		// The picker lists every model the runtime considers available, not only
+		// the ids set on the tab's profile: /model is a per-session switch, so a
+		// profile-created tab must still be able to try another credentialed
+		// model without editing the profile first ("available models show up even
+		// when they are not set in profile settings"). Configured ids stay on top
+		// in their profile order, and profile ids the catalogue does not list are
+		// shown as unavailable (the profile default may point at an off-catalog
+		// endpoint), like the pi TUI does.
 		const scope = this.profiles.profileModels(tab.profileName);
-		if (!scope || scope.ids.length === 0) return snapshot;
-		const available = new Set(snapshot.map((entry) => entry.ref));
+		const byRef = new Map(snapshot.map((entry) => [entry.ref, entry]));
 		const listed: ModelRefDTO[] = [];
-		for (const id of scope.ids) {
-			// Without a profile provider a bare id can only be matched against
-			// the snapshot; unresolvable ones have no name to list.
-			const ref = scope.provider ? `${scope.provider}/${id}` : snapshot.find((entry) => modelRefSuffix(entry.ref) === id)?.ref;
-			if (!ref) continue;
-			listed.push({ ref, current: ref === current, available: available.has(ref) });
+		const seen = new Set<string>();
+		const add = (entry: ModelRefDTO): void => {
+			if (seen.has(entry.ref)) return;
+			seen.add(entry.ref);
+			listed.push(entry);
+		};
+		if (scope) {
+			for (const id of scope.ids) {
+				// Without a profile provider a bare id can only be matched against
+				// the snapshot; unresolvable ones have no ref to list.
+				const ref =
+					(scope.provider ? `${scope.provider}/${id}` : undefined) ??
+					snapshot.find((entry) => modelRefSuffix(entry.ref) === id)?.ref;
+				if (!ref) continue;
+				add(byRef.get(ref) ?? { ref, current: ref === current, available: false });
+			}
 		}
-		// Keep the current selection visible even if it fell out of scope
-		// (e.g. the session fell back after the profile model was removed).
-		if (current && !listed.some((entry) => entry.current)) listed.unshift({ ref: current, current: true, available: true });
+		for (const entry of [...snapshot].sort((a, b) => a.ref.localeCompare(b.ref))) add(entry);
+		// Keep the current selection visible even when the runtime no longer
+		// offers it (e.g. the session fell back after the model was removed).
+		if (current) add({ ref: current, current: true, available: true });
 		return listed;
 	}
 
