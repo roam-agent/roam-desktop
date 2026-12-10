@@ -4,17 +4,18 @@
  * One directory level is fetched at a time through the same fs:listDir IPC
  * as the composer's @-menu (it clamps listings to the tab's cwd, resolves
  * symlinked dirs, and caps huge listings), so no new main-process surface is
- * needed. The header ⌂ opens the selected row (or the cwd itself when
- * nothing is selected) in Finder/Explorer — folders open in place, files are
- * revealed highlighted inside their parent; ⟳ re-lists every expanded directory; ⌘/Ctrl+⌥/Alt+B
- * (View → Toggle File Tree) collapses the panel to a floating chip, like the
- * history sidebar's ⌘B. The tree re-syncs when the active tab or its cwd
+ * needed. The header keeps one control (» collapse); the row context menu owns
+ * "Reveal in Finder", and the tree re-lists itself when the agent touches
+ * files. ⌘/Ctrl+⌥/Alt+B (View → Toggle File Tree) collapses the panel to a
+ * floating chip, like the history sidebar's ⌘B. The tree re-syncs when the active tab or its cwd
  * changes (tab switch, /cd, resume) and debounce-refreshes on chat activity
  * so files the agent creates/edited show up.
  */
 
 import type { DirEntryDTO } from "../../shared/ipc-types.ts";
 import { notify } from "./dialogs.ts";
+import { icon } from "./icons.ts";
+import { openPopupMenu } from "./model-picker.ts";
 import { store } from "./store.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
@@ -28,8 +29,25 @@ const FILETREE_MIN = 180;
 const FILETREE_MAX = 520;
 const FILETREE_DEFAULT = 240;
 
-/** Shared with main.ts, which clamps the persisted width before first paint. */
-export function clampFiletreeWidth(px: number): number {
+/** Last path segment; tolerates a trailing slash and Windows separators. */
+function baseName(path: string): string {
+	const parts = path.replace(/[\\/]+$/, "").split(/[\\/]/);
+	return parts[parts.length - 1] || path;
+}
+
+/** Source files get the code-marked glyph; everything else the plain sheet. */
+const CODE_EXT = new Set([
+	"ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs",
+	"css", "scss", "html", "json", "sh", "bash", "zsh",
+	"py", "rb", "go", "rs", "java", "kt", "swift", "c", "h", "cc", "cpp",
+	"yml", "yaml", "toml", "sql",
+]);
+function codeFile(name: string): boolean {
+	const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+	return CODE_EXT.has(ext);
+}
+
+/** Shared with main.ts, which clamps the persisted width before first paint. */export function clampFiletreeWidth(px: number): number {
 	return Math.min(FILETREE_MAX, Math.max(FILETREE_MIN, Number.isFinite(px) ? px : FILETREE_DEFAULT));
 }
 
@@ -60,15 +78,20 @@ export class FileTree {
 	/** Per-directory "listing was capped" flags. */
 	private truncated = new Set<string>();
 	/**
-	 * relPath of the highlighted row, or null for none. The ⌂ button targets
-	 * this item (falling back to the cwd), so "pick a file, hit ⌂" lands on
-	 * exactly that file in the system explorer.
+	 * relPath of the highlighted row, or null for none. Selection is the panel's
+	 * own breadcrumb ("this is the file the agent is working in"): files only, as
+	 * in the prototype — a folder click is an expand, never a selection.
 	 */
 	private selected: string | null = null;
+
 	private loading = false;
 	/** Bumped on every refresh; renders from a stale pass are dropped. */
 	private loadSeq = 0;
 	private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+	/** Fired after every render so the rail can mirror this panel's visibility. */
+	private stateListener: (() => void) | null = null;
+	/** Set by the host: hand a row's path to the composer as an attachment. */
+	onAttach: ((entry: DirEntryDTO) => void) | null = null;
 
 	constructor(root: HTMLElement) {
 		this.root = root;
@@ -218,18 +241,8 @@ export class FileTree {
 		}
 		// The agent can delete/rename the highlighted file out from under the
 		// selection; a stale target would reveal nothing, so drop it instead.
-		if (this.selected !== null && this.selected !== "" && !this.isListed(this.selected)) this.selected = null;
+		if (this.selected !== null && !this.isListed(this.selected)) this.selected = null;
 		this.render();
-	}
-
-	/** True while the selected target is a directory (the cwd root counts). */
-	private selectedIsDir(): boolean {
-		if (this.selected === null || this.selected === "") return true;
-		for (const entries of this.children.values()) {
-			const entry = entries.find((e) => e.relPath === this.selected);
-			if (entry) return entry.isDir;
-		}
-		return false;
 	}
 
 	/** True while relPath appears in any currently loaded listing. */
@@ -238,14 +251,6 @@ export class FileTree {
 			if (entries.some((e) => e.relPath === rel)) return true;
 		}
 		return false;
-	}
-
-	/** Absolute path of a cwd-relative entry path ("" / null = the cwd itself). */
-	private absPath(rel: string | null): string {
-		const cwd = store.active?.cwd ?? "";
-		if (!cwd || !rel) return cwd;
-		const base = cwd.endsWith("/") || cwd.endsWith("\\") ? cwd.slice(0, -1) : cwd;
-		return `${base}/${rel}`;
 	}
 
 	private expandDir(rel: string): void {
@@ -270,6 +275,16 @@ export class FileTree {
 		this.render();
 	}
 
+	/** Is the tree actually on screen (a tab is open and it is not folded)? */
+	isOpen(): boolean {
+		return !this.hidden && !this.collapsed;
+	}
+
+	/** Rail mirror: called after each render, once the panel's state is settled. */
+	onStateChange(listener: () => void): void {
+		this.stateListener = listener;
+	}
+
 	render(): void {
 		// render() rebuilds the list node from scratch on every state change
 		// (selection, expand/collapse, refresh), so carry the scroll offset over
@@ -283,59 +298,48 @@ export class FileTree {
 		this.root.classList.toggle("filetree-hidden", this.hidden);
 		this.root.classList.toggle("filetree-collapsed", this.hidden || this.collapsed);
 
+		// Rail mirror: the left edge shows whether the tree is really on screen.
+		this.stateListener?.();
 		// Hidden (no open tab): render nothing — not even the expand chip.
 		if (this.hidden) return;
 
 		// Collapsed: a floating expand chip over the chat's top-right corner.
 		if (this.collapsed) {
-			const expand = el("button", "filetree-expand", "«");
+			const expand = el("button", "filetree-expand");
 			expand.title = "Show files (⌘⌥B)";
+			expand.setAttribute("aria-label", "Show files");
+			expand.append(icon("panel", "sm"));
 			expand.addEventListener("click", () => this.toggle());
 			this.root.append(expand);
 			return;
 		}
 
 		const tab = store.active;
-		const header = el("div", "sidebar-header");
-		header.append(el("span", "sidebar-header-title", "Files"));
-		// ⌂ targets the selected row, or the cwd when nothing is highlighted.
-		// A folder is opened in place (Finder/Explorer window on that folder);
-		// a file is revealed highlighted inside its parent.
-		const revealTarget = this.absPath(this.selected);
-		const revealName = this.selected ? this.selected.split("/").pop() : tab?.cwd ?? "";
-		const targetIsDir = this.selectedIsDir();
-		const openBtn = el("button", "sidebar-refresh", "⌂");
-		openBtn.title = revealTarget
-			? targetIsDir
-				? `Open '${revealName}' in system file explorer`
-				: `Reveal '${revealName}' in system file explorer`
-			: "No folder to reveal";
-		openBtn.toggleAttribute("disabled", !revealTarget);
-		openBtn.addEventListener("click", () => {
-			if (!revealTarget) return;
-			const action = targetIsDir ? window.pi.openPath(revealTarget) : window.pi.revealPath(revealTarget);
-			void action.then((error) => {
-				if (error) notify(`Could not open '${revealTarget}': ${error}`, "error");
-			});
-		});
-		const refreshBtn = el("button", "sidebar-refresh", "⟳");
-		refreshBtn.title = "Refresh file tree";
-		refreshBtn.addEventListener("click", () => void this.refresh());
-		const collapseBtn = el("button", "sidebar-refresh", "»");
+		// Header: a folder glyph beside a small, semibold title, and the hide
+		// control pushed to the right edge — the prototype's context-panel head.
+		const header = el("div", "filetree-head");
+		const title = el("div", "filetree-title");
+		title.append(icon("folder", "sm"), el("span", "filetree-title-text", "Files"));
+		header.append(title);
+		// Only the hide control lives here: revealing a row and refreshing the
+		// tree both exist on the row context menu / on chat activity, so a header
+		// pair would just duplicate them (and the header stays one line). The
+		// panel glyph is flipped: this panel slides out to the right.
+		const collapseBtn = el("button", "panel-hide");
 		collapseBtn.title = "Hide files (⌘⌥B)";
+		collapseBtn.setAttribute("aria-label", "Hide files");
+		collapseBtn.append(icon("panel", "flip"));
 		collapseBtn.addEventListener("click", () => this.toggle());
-		header.append(openBtn, refreshBtn, collapseBtn);
+		header.append(collapseBtn);
 		this.root.append(header, this.resizer);
 
+		// The cwd line names the folder, not the path: the path is long enough to
+		// push the panel's right edge out, and it already lives in the tab tooltip
+		// and this row's title. Display only, like the prototype's `.ctx-cwd`.
 		const cwdLabel = el("div", "filetree-cwd");
-		cwdLabel.textContent = tab ? tab.cwd || "(no folder)" : "";
-		cwdLabel.title = tab ? `${tab.cwd} · click to select the folder itself (⌂ opens it)` : "";
-		if (this.selected === "") cwdLabel.classList.add("filetree-cwd-selected");
-		cwdLabel.addEventListener("click", () => {
-			if (!store.active) return;
-			this.selected = "";
-			this.render();
-		});
+		cwdLabel.append(icon("folder-open", "sm"));
+		cwdLabel.append(el("span", "filetree-cwd-name", tab ? baseName(tab.cwd) : ""));
+		cwdLabel.title = tab ? tab.cwd : "";
 		this.root.append(cwdLabel);
 
 		if (!tab) {
@@ -351,68 +355,136 @@ export class FileTree {
 			if (rootEntries && rootEntries.length === 0 && !this.loading) {
 				list.append(el("div", "sidebar-empty", "Empty folder"));
 			} else if (rootEntries) {
-				for (const entry of rootEntries) list.append(this.renderEntry(entry, 0));
-				if (this.truncated.has("")) list.append(this.renderTruncated(0));
+				for (const entry of rootEntries) list.append(this.renderEntry(entry));
+				if (this.truncated.has("")) list.append(this.renderTruncated());
 			} else if (!this.loading) {
 				list.append(el("div", "sidebar-empty", "Loading…"));
 			}
 		}
 		this.root.append(list);
 		list.scrollTop = prevScroll;
+		// Foot: the two gestures that are not obvious from a row's shape. The
+		// panel is too narrow for a hint row per state, so this one line holds.
+		this.root.append(el("div", "filetree-foot", "Double-click reveals · right-click for actions"));
+		this.stateListener?.();
 	}
 
-	private renderEntry(entry: DirEntryDTO, depth: number): HTMLElement {
+	private renderEntry(entry: DirEntryDTO): HTMLElement {
 		const isOpen = this.expanded.has(entry.relPath);
-		const row = el("div", "filetree-row");
-		row.style.paddingLeft = `${10 + depth * 14}px`;
+		// A <button> so the row is focusable and Enter reveals it; the styling is
+		// the same either way.
+		const row = el("button", "filetree-row") as HTMLButtonElement;
+		row.type = "button";
+		row.dataset.rel = entry.relPath;
 		if (this.selected === entry.relPath) row.classList.add("filetree-selected");
 
-		const arrow = el("span", "filetree-arrow", entry.isDir ? (isOpen ? "▾" : "▸") : "");
-		row.append(arrow);
-		row.append(el("span", entry.isDir ? "filetree-name filetree-dir" : "filetree-name", entry.name));
+		// Caret slot is reserved on files too, so names line up down the column.
+		// Only directories get a glyph: a file row's slot stays empty.
+		const caret = el("span", "filetree-caret");
+		if (entry.isDir) {
+			caret.classList.toggle("open", isOpen);
+			caret.append(icon("chev-right", "filetree-chev"));
+		}
+		row.append(caret);
+		if (entry.isDir) row.append(icon("folder", "filetree-folder"));
+		else row.append(icon(codeFile(entry.name) ? "file-code" : "file", "filetree-file"));
+		row.append(el("span", "filetree-name", entry.name));
 		row.title = entry.relPath;
+
+		// Right-click row menu (the prototype's): hand the row to the prompt,
+		// reveal it, or copy its path — files and folders alike.
+		row.addEventListener("contextmenu", (event) => {
+			event.preventDefault();
+			this.markSelected(entry.relPath);
+			openPopupMenu(
+				event.clientX,
+				event.clientY,
+				[
+					{
+						icon: "at",
+						label: `Attach ${entry.isDir ? "folder" : "file"} to prompt`,
+						hint: "@",
+						onSelect: () => {
+							this.onAttach?.(entry);
+							notify("Added to prompt", entry.name);
+						},
+					},
+					{
+						icon: "folder",
+						label: "Reveal in Finder",
+						onSelect: () => void window.pi.revealPath(entry.absPath),
+					},
+					{ separator: true },
+					{
+						icon: "copy",
+						label: "Copy path",
+						onSelect: () => {
+							void navigator.clipboard.writeText(entry.absPath);
+							notify("Path copied", entry.relPath);
+						},
+					},
+				],
+				{ width: 232 },
+			);
+		});
 
 		if (entry.isDir) {
 			row.classList.add("filetree-row-dir");
-			// A directory click both highlights (the ⌂ target) and toggles
-			// expansion; expandDir/collapseDir do the re-render.
+			// A folder click is an expand, never a selection (the prototype keeps
+			// the highlight for files: it marks what the agent is touching).
 			row.addEventListener("click", () => {
-				this.selected = entry.relPath;
 				if (isOpen) this.collapseDir(entry.relPath);
 				else this.expandDir(entry.relPath);
 			});
+			// Folders already reveal by expanding on double-click, so the finder
+			// hand-off is reserved for files (a double-click never toggles twice).
 			if (isOpen) {
 				const children = this.children.get(entry.relPath);
+				// The row and its subtree are siblings in the layout: the wrapper is
+				// `display:contents`, so only the children carry the indent rule.
+				const node = el("div", "filetree-node");
 				const wrap = el("div", "filetree-children");
-				wrap.append(row);
+				node.append(row);
 				if (children) {
-					if (children.length === 0) wrap.append(this.renderPlaceholder("Empty folder", depth + 1));
-					for (const child of children) wrap.append(this.renderEntry(child, depth + 1));
-					if (this.truncated.has(entry.relPath)) wrap.append(this.renderTruncated(depth + 1));
+					if (children.length === 0) wrap.append(this.renderPlaceholder("Empty folder"));
+					for (const child of children) wrap.append(this.renderEntry(child));
+					if (this.truncated.has(entry.relPath)) wrap.append(this.renderTruncated());
 				} else {
-					wrap.append(this.renderPlaceholder("Loading…", depth + 1));
+					wrap.append(this.renderPlaceholder("Loading…"));
 				}
-				return wrap;
+				node.append(wrap);
+				return node;
 			}
 			return row;
 		}
 
-		// Files: click highlights; clicking the highlighted row again clears it
-		// so ⌂ falls back to the folder itself.
+		// Files: click highlights, and the highlight stays until another row takes
+		// it (the prototype's single-select). A double-click hands the file to the
+		// Finder — the panel's foot says so.
 		row.addEventListener("click", () => {
-			this.selected = this.selected === entry.relPath ? null : entry.relPath;
+			this.selected = entry.relPath;
 			this.render();
 		});
+		row.addEventListener("dblclick", () => void window.pi.revealPath(entry.absPath));
 		return row;
 	}
 
-	private renderPlaceholder(text: string, depth: number): HTMLElement {
-		const node = el("div", "filetree-row filetree-placeholder", text);
-		node.style.paddingLeft = `${24 + depth * 14}px`;
-		return node;
+	/**
+	 * Move the highlight without a re-render: used by the context menu, where a
+	 * full rebuild would drop the row the pointer is still on.
+	 */
+	private markSelected(rel: string): void {
+		this.selected = rel;
+		for (const row of this.root.querySelectorAll<HTMLElement>(".filetree-row")) {
+			row.classList.toggle("filetree-selected", row.dataset.rel === rel);
+		}
 	}
 
-	private renderTruncated(depth: number): HTMLElement {
-		return this.renderPlaceholder("… more (kept out of the listing)", depth);
+	private renderPlaceholder(text: string): HTMLElement {
+		return el("div", "filetree-row filetree-placeholder", text);
+	}
+
+	private renderTruncated(): HTMLElement {
+		return this.renderPlaceholder("… more (kept out of the listing)");
 	}
 }

@@ -31,8 +31,18 @@
  */
 
 import { isImagePath, MAX_ATTACHMENTS } from "../../shared/attachments.ts";
-import type { ChatMessageDTO, CommandDTO, DirEntryDTO, ListDirResultDTO, PermissionMode, SkillDTO } from "../../shared/ipc-types.ts";
+import type {
+	ChatMessageDTO,
+	CommandDTO,
+	DirEntryDTO,
+	ListDirResultDTO,
+	ModelRefDTO,
+	PermissionMode,
+	ProfilesDataDTO,
+	SkillDTO,
+} from "../../shared/ipc-types.ts";
 import type { Dialogs } from "./dialogs.ts";
+import { icon } from "./icons.ts";
 import { thumbSrc } from "./image-thumb.ts";
 import { formatTokens, store, type TabState } from "./store.ts";
 import { searchSvg } from "./message-search.ts";
@@ -44,8 +54,26 @@ const MAX_AT_TOKEN = 256;
 const MAX_DND_SAVE_BYTES = 25 * 1024 * 1024;
 
 /** Shift+Tab cycles forward through this order (the SDK's canonical order). */
-const PERMISSION_ORDER: PermissionMode[] = ["bypass", "acceptEdits", "auto", "plan"];
-const PERMISSION_UI: Record<PermissionMode, { chip: string; hint: string }> = {
+export const PERMISSION_ORDER: PermissionMode[] = ["bypass", "acceptEdits", "auto", "plan"];
+/** Right-hand hints for the thinking menu, keyed by the SDK's level ids. */
+const THINKING_HINTS: Record<string, string> = {
+	off: "no reasoning",
+	minimal: "lightest",
+	low: "light",
+	medium: "balanced",
+	high: "slower",
+};
+
+/** Row glyph per model family: fast Haiku gets the ⚡, OpenAI-style ids a
+ *  cube, reasoning Claude models the spark. */
+function modelGlyph(model: string): string {
+	const id = model.toLowerCase();
+	if (id.includes("haiku") || id.includes("mini")) return "bolt";
+	if (id.startsWith("gpt") || id.includes("codex") || id.startsWith("o1") || id.startsWith("o3")) return "cube";
+	return "sparkle";
+}
+
+export const PERMISSION_UI: Record<PermissionMode, { chip: string; hint: string }> = {
 	// Plain text glyphs — ⚡ and ⏸ would render as fixed-color emoji and
 	// ignore the chip's CSS tint.
 	bypass: { chip: "» bypass", hint: "every tool runs without asking" },
@@ -189,6 +217,7 @@ interface AtState {
 
 export class Composer {
 	private textarea: HTMLTextAreaElement;
+	private root: HTMLElement;
 	private box: HTMLElement;
 	private button: HTMLButtonElement;
 	private attachButton: HTMLButtonElement;
@@ -236,8 +265,7 @@ export class Composer {
 	private historyStash = "";
 	private onSend: (text: string, attachments: string[], mode?: "steer" | "followUp") => void;
 	private dialogs: Dialogs;
-	// status strip widgets (built in the constructor / buildToolbar)
-	private toolbar: HTMLElement;
+	// status widgets (built in the constructor / buildMeta)
 	private modelBtn!: HTMLButtonElement;
 	private thinkingBtn!: HTMLButtonElement;
 	private skillsBtn!: HTMLButtonElement;
@@ -249,6 +277,10 @@ export class Composer {
 	private ctxLabel!: HTMLElement;
 	private queueChip!: HTMLButtonElement;
 	private queueClearBtn!: HTMLButtonElement;
+	private queueRow!: HTMLElement;
+	// Steer ⇄ Queue switch, visible only while a turn is running.
+	private deliverEl!: HTMLElement;
+	private deliverButtons: HTMLButtonElement[] = [];
 	private usageChip!: HTMLElement;
 	// permission-mode chip in the chat box's bottom strip (constructor)
 	private permissionBtn!: HTMLButtonElement;
@@ -258,6 +290,13 @@ export class Composer {
 	private sendMode: "steer" | "followUp" = "steer";
 	private skillsPopover: HTMLElement | null = null;
 	private closeSkillsPopover: (() => void) | null = null;
+	/** The one open chip menu (model / thinking) — the skills popover's sibling. */
+	private chipMenu: HTMLElement | null = null;
+	private closeChipMenuFn: (() => void) | null = null;
+	/** Session profile moved out of the tab pill: the chip is the tab's profile. */
+	private profileBtn!: HTMLButtonElement;
+	private profiles: ProfilesDataDTO = { profiles: {} };
+	private onProfilePick: ((tab: TabState, profileName: string) => void) | null = null;
 
 	constructor(root: HTMLElement, onSend: (text: string, attachments: string[], mode?: "steer" | "followUp") => void, dialogs: Dialogs) {
 		this.onSend = onSend;
@@ -303,6 +342,54 @@ export class Composer {
 		this.button = document.createElement("button");
 		this.button.className = "composer-send";
 		this.button.textContent = "Send";
+
+		// Agent work-block visibility: thinking blocks and all tool activity.
+		// Hidden blocks are replaced by a "Running…" spinner while a turn streams.
+		this.blocksBtn = document.createElement("button");
+		this.blocksBtn.className = "composer-icon-btn blocks-btn";
+		// The prototype's stacked-diamonds glyph: the work-block layer stack.
+		// Same 16px optical size as the attach/pencil/search glyphs beside it.
+		this.blocksBtn.append(icon("layers"));
+		this.blocksBtn.title = "Show or hide the agent's work blocks (thinking and tool activity) in the chat";
+		this.blocksBtn.setAttribute("aria-label", "Toggle work blocks");
+		this.blocksBtn.addEventListener("click", () => this.toggleBlocks());
+
+		// Steer ⇄ Queue: the delivery mode for the NEXT message while a turn runs.
+		// Idle turns have no choice to make, so the switch is hidden then and a
+		// plain ⏎ just sends.
+		this.deliverEl = document.createElement("div");
+		this.deliverEl.className = "deliver";
+		this.deliverEl.setAttribute("role", "radiogroup");
+		this.deliverEl.setAttribute("aria-label", "Delivery mode while the agent is working");
+		this.deliverEl.hidden = true;
+		for (const mode of ["steer", "followUp"] as const) {
+			const item = document.createElement("button");
+			item.className = "deliver-item";
+			item.dataset.mode = mode === "steer" ? "steer" : "queue";
+			item.setAttribute("role", "radio");
+			item.setAttribute("aria-checked", mode === "steer" ? "true" : "false");
+			item.textContent = mode === "steer" ? "Steer" : "Queue";
+			item.title =
+				mode === "steer"
+					? "Steer — the agent reads this at its next step"
+					: "Queue — delivered when this turn ends";
+			item.addEventListener("click", () => this.setSendMode(mode));
+			this.deliverButtons.push(item);
+			this.deliverEl.append(item);
+		}
+
+		// Pending-message status: shows the mode for the next message and the
+		// number still queued; the ✕ drops them. Lives in the queue row above the
+		// box, not in either band — it reports the turn in flight, not the draft.
+		this.queueChip = this.chipButton("⇢", "Queue status", () => {
+			this.setSendMode(this.sendMode === "steer" ? "followUp" : "steer");
+		});
+		this.queueChip.hidden = true;
+		this.queueClearBtn = this.chipButton("✕", "Drop all queued messages", () => {
+			const tabId = store.activeTabId;
+			if (tabId) void window.pi.clearQueue(tabId).catch((err) => this.showError(err));
+		});
+		this.queueClearBtn.hidden = true;
 
 		this.attachmentsRow = document.createElement("div");
 		this.attachmentsRow.className = "composer-attachments";
@@ -364,22 +451,47 @@ export class Composer {
 			}
 		});
 
-		// Permission-mode dropdown in the bottom strip, left of ✎; Shift+Tab cycles forward.
+		// Permission-mode dropdown: first chip of the meta band, left of the
+		// capability chips; Shift+Tab cycles forward.
 		this.permissionBtn = document.createElement("button");
 		this.permissionBtn.className = "permission-btn";
 		this.permissionBtn.addEventListener("click", () => this.openPermissionMenu(this.permissionBtn));
-		// One rounded chat box: textarea on top, button strip pinned to its
-		// bottom (clip / ⋯ / permission / ✎ left, send right) — pi-hub composer style.
-		const controls = document.createElement("div");
-		controls.className = "composer-controls";
-		controls.append(this.attachButton, this.sessionMenuBtn, this.permissionBtn, this.editorBtn, this.searchBtn, this.button);
+		// One rounded chat box with TWO bands inside it:
+		//   meta   — what this session IS (permission · model · thinking · skills …
+		//            context), quiet and secondary;
+		//   actions — what you can DO (blocks · attach · editor · search · ⋯ …
+		//            [Steer|Queue] · send).
+		// One width-constrained row cannot hold both sets plus Send: at the ~820px
+		// dock width the send disc escaped the rounded corner. Splitting the bands
+		// keeps the send cluster in the bottom-right corner at every width while
+		// costing roughly the same height as the old toolbar-above-the-box layout.
+		const meta = this.buildMeta();
+		const actions = document.createElement("div");
+		actions.className = "composer-actions";
+		const actionSpacer = document.createElement("span");
+		actionSpacer.className = "toolbar-spacer";
+		actions.append(
+			this.blocksBtn,
+			this.attachButton,
+			this.editorBtn,
+			this.searchBtn,
+			this.sessionMenuBtn,
+			actionSpacer,
+			this.deliverEl,
+			this.button,
+		);
 		const box = document.createElement("div");
 		box.className = "composer-box";
-		box.append(this.textarea, controls);
+		box.append(this.textarea, meta, actions);
 		this.box = box;
-		this.toolbar = this.buildToolbar();
-		this.toolbar.hidden = true;
-		root.append(this.attachmentsRow, this.atMenu, this.slashMenu, this.toolbar, box);
+		this.root = root;
+		// Queue status sits ABOVE the box, not in either band: it reports pending
+		// messages, which belong to the turn in flight rather than to the draft.
+		this.queueRow = document.createElement("div");
+		this.queueRow.className = "composer-queue-row";
+		this.queueRow.hidden = true;
+		this.queueRow.append(this.queueChip, this.queueClearBtn);
+		root.append(this.attachmentsRow, this.atMenu, this.slashMenu, this.queueRow, box);
 		this.wireDropAndPaste();
 		window.addEventListener("keydown", (e) => {
 			if (e.key !== "Tab" || !e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
@@ -403,36 +515,27 @@ export class Composer {
 		return btn;
 	}
 
-	private buildToolbar(): HTMLElement {
+	private buildMeta(): HTMLElement {
 		const bar = document.createElement("div");
-		bar.className = "composer-toolbar";
+		bar.className = "composer-meta";
 		this.modelBtn = this.chipButton("◈ Model", "Pick the session model", () => void this.pickModel().catch((err) => this.showError(err)));
-		this.thinkingBtn = this.chipButton("✦ Thinking", "Pick the thinking level", () => void this.pickThinking().catch((err) => this.showError(err)));
+		this.thinkingBtn = this.chipButton("✦ Thinking", "Pick the thinking level", () => this.pickThinking());
 		const sep = document.createElement("span");
 		sep.className = "toolbar-sep";
 		const spacer = document.createElement("span");
 		spacer.className = "toolbar-spacer";
 		this.skillsBtn = this.chipButton("⌘ Skills", "Insert a /skill invocation", () => this.toggleSkills());
+		this.skillsBtn.classList.add("chip-skills");
+		// Compact is a slash command (`/compact`); keeping a dedicated chip in the
+		// quiet band would give a rare one-shot action the same weight as the model.
 		this.compactBtn = this.chipButton("⤓ Compact", "Compact the context now", () => void this.onCompact().catch((err) => this.showError(err)));
-		// Agent work-block visibility: thinking blocks and all tool activity.
-		// Hidden blocks are replaced by a "Running…" spinner while a turn streams.
-		this.blocksBtn = this.chipButton("◫ Blocks", "Show or hide the agent's work blocks (thinking and tool activity) in the chat", () => this.toggleBlocks());
-		// Steer status: shows the send mode for the next message (click toggles)
-		// and the pending queue count; clear appears when messages are queued.
-		this.queueChip = this.chipButton("⇢", "Queue status", () => {
-			this.sendMode = this.sendMode === "steer" ? "followUp" : "steer";
-			this.renderQueueStatus(store.active);
-		});
-		this.queueChip.hidden = true;
-		this.queueClearBtn = this.chipButton("✕", "Drop all queued messages", () => {
-			const tabId = store.activeTabId;
-			if (tabId) void window.pi.clearQueue(tabId).catch((err) => this.showError(err));
-		});
-		this.queueClearBtn.hidden = true;
-		bar.append(this.modelBtn, this.thinkingBtn, sep, this.skillsBtn, this.compactBtn, this.blocksBtn, this.queueChip, this.queueClearBtn, spacer);
+		this.compactBtn.hidden = true;
+		this.profileBtn = this.chipButton("● profile", "Session profile — click to switch this tab's profile", () => this.pickProfile());
+		this.profileBtn.classList.add("chip-profile");
+		bar.append(this.profileBtn, this.permissionBtn, sep, this.modelBtn, this.thinkingBtn, this.skillsBtn, spacer);
 		// Last-exchange usage: in / cache-read / output tokens + cost.
 		this.usageChip = document.createElement("span");
-		this.usageChip.className = "composer-chip composer-chip-static";
+		this.usageChip.className = "composer-chip composer-chip-static usage-chip";
 		this.usageChip.hidden = true;
 		// Context gauge: mini fill bar + percent, right-aligned.
 		this.ctxChip = document.createElement("span");
@@ -451,6 +554,39 @@ export class Composer {
 
 	setActions(actions: TabActions): void {
 		this.actions = actions;
+	}
+
+	/** Profile list for the composer's profile chip (main pushes it on change). */
+	setProfiles(data: ProfilesDataDTO): void {
+		this.profiles = data;
+		this.sync();
+	}
+
+	onPickProfile(handler: (tab: TabState, profileName: string) => void): void {
+		this.onProfilePick = handler;
+	}
+
+	private pickProfile(): void {
+		const tab = store.active;
+		if (!tab) return;
+		const menu = this.openChipMenu(this.profileBtn, 236);
+		const rows: HTMLElement[] = [this.chipHead("Session profile")];
+		const names = Object.keys(this.profiles.profiles ?? {}).sort((a, b) => a.localeCompare(b));
+		for (const name of names) {
+			rows.push(
+				this.chipRow({
+					iconName: "bot",
+					label: name,
+					checked: name === tab.profileName,
+					run: () => {
+						this.closeChipMenu();
+						this.onProfilePick?.(tab, name);
+					},
+				}),
+			);
+		}
+		if (names.length === 0) rows.push(this.chipLabel("No profiles configured."));
+		menu.replaceChildren(...rows);
 	}
 
 	/** Session-actions menu, anchored upward (the composer sits at the bottom). */
@@ -559,25 +695,159 @@ export class Composer {
 		this.dialogs.notify(`Error: ${String((err as Error).message ?? err)}`, "error");
 	}
 
+	/**
+	 * Model / thinking pickers, drawn as the composer's own popover menus
+	 * (head caption, rows with a glyph, a right-hand hint and a ✓ on the
+	 * current value) rather than a centered dialog — same lifetime rules as
+	 * the skills popover: one open at a time, dismissed outside or by Escape.
+	 */
+	private openChipMenu(anchor: HTMLElement, width: number): HTMLElement {
+		this.closeChipMenu();
+		const menu = document.createElement("div");
+		menu.className = "chip-pop";
+		menu.style.minWidth = `${width}px`;
+		const rect = anchor.getBoundingClientRect();
+		const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+		menu.style.left = `${left}px`;
+		menu.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+		document.body.append(menu);
+		const dismiss = (e: MouseEvent): void => {
+			if (!menu.contains(e.target as Node)) this.closeChipMenu();
+		};
+		const escape = (e: KeyboardEvent): void => {
+			if (e.key === "Escape") this.closeChipMenu();
+		};
+		document.addEventListener("mousedown", dismiss);
+		document.addEventListener("keydown", escape);
+		this.chipMenu = menu;
+		this.closeChipMenuFn = () => {
+			document.removeEventListener("mousedown", dismiss);
+			document.removeEventListener("keydown", escape);
+			menu.remove();
+			this.chipMenu = null;
+			this.closeChipMenuFn = null;
+		};
+		return menu;
+	}
+
+	private closeChipMenu(): void {
+		this.closeChipMenuFn?.();
+	}
+
+	private chipHead(text: string): HTMLElement {
+		const head = document.createElement("div");
+		head.className = "cp-head";
+		head.textContent = text;
+		return head;
+	}
+
+	private chipLabel(text: string): HTMLElement {
+		const label = document.createElement("div");
+		label.className = "cp-label";
+		label.textContent = text;
+		return label;
+	}
+
+	private chipRow(opts: {
+		iconName?: string;
+		label: string;
+		hint?: string;
+		checked?: boolean;
+		disabled?: boolean;
+		title?: string;
+		run?: () => void;
+	}): HTMLButtonElement {
+		const row = document.createElement("button");
+		row.type = "button";
+		row.className = "cp-row";
+		if (opts.title) row.title = opts.title;
+		if (opts.checked) {
+			row.classList.add("cp-row-on");
+			row.setAttribute("aria-checked", "true");
+		}
+		if (opts.iconName) row.append(icon(opts.iconName, "sm"));
+		const name = document.createElement("span");
+		name.className = "cp-name";
+		name.textContent = opts.label;
+		row.append(name);
+		if (opts.hint) {
+			const hint = document.createElement("span");
+			hint.className = "cp-hint";
+			hint.textContent = opts.hint;
+			row.append(hint);
+		}
+		if (opts.checked) row.append(icon("check", "sm", "cp-check"));
+		if (opts.disabled) row.disabled = true;
+		else if (opts.run) row.addEventListener("click", opts.run);
+		return row;
+	}
+
+	private chipSeparator(): HTMLElement {
+		const sep = document.createElement("div");
+		sep.className = "cp-sep";
+		return sep;
+	}
+
 	private async pickModel(): Promise<void> {
 		const tab = store.active;
 		if (!tab) return;
-		const models = await window.pi.listModels(tab.tabId);
-		const chosen = await this.dialogs.selectLocal("Model", [
-			{ id: "", label: "→ cycle to the next model" },
-			...models.map((model) => ({
-				id: model.ref,
-				// Profile id the provider doesn't list: shown, not selectable (pi TUI parity).
-				label: `${model.current ? "● " : "  "}${model.ref}${model.available === false ? " (unavailable)" : ""}`,
-				disabled: model.available === false,
-			})),
-		]);
-		if (chosen === undefined) return;
-		const ref = await window.pi.setModel(tab.tabId, chosen);
-		this.dialogs.notify(`Model: ${ref || "(none)"}`, "info");
+		const menu = this.openChipMenu(this.modelBtn, 288);
+		const loading = this.chipLabel("Loading models…");
+		menu.append(this.chipHead("Available models"), loading);
+		let models: ModelRefDTO[];
+		try {
+			models = await window.pi.listModels(tab.tabId);
+		} catch (err) {
+			this.showError(err);
+			this.closeChipMenu();
+			return;
+		}
+		// The menu may have been dismissed while the SDK was answering.
+		if (this.chipMenu !== menu) return;
+		const rows: HTMLElement[] = [this.chipHead("Available models")];
+		let provider = "";
+		for (const model of models) {
+			// Refs are "<provider>/<model>"; the provider is the group caption,
+			// the bare model id the row — as the TUI lists them.
+			const slash = model.ref.indexOf("/");
+			const group = slash > 0 ? model.ref.slice(0, slash) : "";
+			const id = slash > 0 ? model.ref.slice(slash + 1) : model.ref;
+			if (group && group !== provider) {
+				rows.push(this.chipLabel(group));
+				provider = group;
+			}
+			rows.push(
+				this.chipRow({
+					iconName: modelGlyph(id),
+					label: id,
+					hint: model.available === false ? "unavailable" : model.current ? "current" : "",
+					checked: model.current,
+					disabled: model.available === false,
+					title: model.ref,
+					run: () => void this.chooseModel(tab, model.ref),
+				}),
+			);
+		}
+		if (models.length === 0) rows.push(this.chipLabel("No models for this profile."));
+		rows.push(
+			this.chipSeparator(),
+			this.chipRow({ iconName: "bolt", label: "Cycle to the next model", run: () => void this.chooseModel(tab, "") }),
+			this.chipRow({ iconName: "gear", label: "Manage models…", run: () => void window.pi.openSubWindow("settings") }),
+		);
+		menu.replaceChildren(...rows);
 	}
 
-	private async pickThinking(): Promise<void> {
+	private async chooseModel(tab: TabState, ref: string): Promise<void> {
+		this.closeChipMenu();
+		try {
+			const applied = await window.pi.setModel(tab.tabId, ref);
+			this.dialogs.notify(`Model: ${applied || "(none)"}`, "info");
+		} catch (err) {
+			this.showError(err);
+		}
+	}
+
+	private pickThinking(): void {
 		const tab = store.active;
 		const levels = tab?.meta?.availableThinkingLevels ?? [];
 		if (!tab || levels.length === 0) {
@@ -585,12 +855,33 @@ export class Composer {
 			return;
 		}
 		const current = tab.meta?.thinkingLevel;
-		const chosen = await this.dialogs.selectLocal(
-			"Thinking level",
-			levels.map((level) => ({ id: level, label: `${level === current ? "● " : "  "}${level}` })),
+		const menu = this.openChipMenu(this.thinkingBtn, 262);
+		const rows: HTMLElement[] = [this.chipHead("Thinking level")];
+		for (const level of levels) {
+			rows.push(
+				this.chipRow({
+					iconName: level === "off" ? "dot" : level === "high" ? "layers" : "bot",
+					label: level,
+					hint: THINKING_HINTS[level] ?? "",
+					checked: level === current,
+					run: () => void this.chooseThinking(tab, level),
+				}),
+			);
+		}
+		rows.push(
+			this.chipSeparator(),
+			this.chipRow({ iconName: "info", label: "Thinking stays folded", hint: "after a turn", disabled: true }),
 		);
-		if (chosen === undefined) return;
-		await window.pi.setThinkingLevel(tab.tabId, chosen);
+		menu.replaceChildren(...rows);
+	}
+
+	private async chooseThinking(tab: TabState, level: string): Promise<void> {
+		this.closeChipMenu();
+		try {
+			await window.pi.setThinkingLevel(tab.tabId, level);
+		} catch (err) {
+			this.showError(err);
+		}
 	}
 
 	private toggleSkills(): void {
@@ -664,6 +955,31 @@ export class Composer {
 		this.closeSkillsPopover?.();
 	}
 
+	/**
+	 * Attach a path chosen outside the composer (the Files panel's row menu).
+	 * The mention branch of attachFromAt minus the token rewrite: no `@` menu is
+	 * open, so the reference lands at the caret as plain text — the chip, not the
+	 * token, is what carries the resolved path to the agent.
+	 */
+	attachFromTree(entry: DirEntryDTO): void {
+		const inline = `@${entry.relPath}${entry.isDir ? "/" : ""} `;
+		if (!this.completedAt.includes(inline)) {
+			this.completedAt.push(inline);
+			if (this.completedAt.length > 50) this.completedAt.shift();
+		}
+		// Otherwise the menu reopens on the inserted text and swallows the next key.
+		this.suppressAtNext = true;
+		const value = this.textarea.value;
+		const caret = this.textarea.selectionStart ?? value.length;
+		// A reference glued to a word would read as part of it.
+		const gap = caret > 0 && !/\s/.test(value.slice(caret - 1, caret)) ? " " : "";
+		this.textarea.value = value.slice(0, caret) + gap + inline + value.slice(this.textarea.selectionEnd ?? caret);
+		const next = caret + gap.length + inline.length;
+		this.textarea.setSelectionRange(next, next);
+		this.addAttachment(entry.absPath, entry.isDir);
+		this.textarea.focus();
+	}
+
 	/** Insert text at the textarea caret (used by the skills popover). */
 	private insertAtCaret(text: string): void {
 		const value = this.textarea.value;
@@ -719,16 +1035,32 @@ export class Composer {
 		store.emit({ type: "chat", tabId: tab.tabId });
 	}
 
+	/** Switch the delivery mode for the next message (Steer ⇄ Queue). */
+	setSendMode(mode: "steer" | "followUp"): void {
+		this.sendMode = mode;
+		this.renderQueueStatus(store.active);
+	}
+
 	private renderQueueStatus(active: TabState | undefined): void {
 		const steering = active?.queue.steering ?? [];
 		const followUp = active?.queue.followUp ?? [];
 		const queued = steering.length + followUp.length;
-		const show = Boolean(active) && (active?.streaming === true || queued > 0);
+		const streaming = Boolean(active) && active?.streaming === true;
+		// The switch only exists mid-turn: idle, ⏎ just sends.
+		this.deliverEl.hidden = !streaming;
+		for (const btn of this.deliverButtons) {
+			const on = (btn.dataset.mode === "steer") === (this.sendMode === "steer");
+			btn.classList.toggle("active", on);
+			btn.setAttribute("aria-checked", on ? "true" : "false");
+		}
+		// The chip reports the queue, not the mode — the switch already says the mode.
+		const show = Boolean(active) && queued > 0;
 		this.queueChip.hidden = !show;
-		this.queueClearBtn.hidden = !show || queued === 0;
+		this.queueClearBtn.hidden = !show;
+		this.queueRow.hidden = !show;
 		if (!show || !active) return;
 		const modeLabel = this.sendMode === "steer" ? "steer" : "follow-up";
-		this.queueChip.textContent = `⇢ next: ${modeLabel}${queued ? ` · ${queued} queued` : ""}`;
+		this.queueChip.textContent = `⇢ ${queued} queued`;
 		const lines: string[] = [];
 		for (const text of steering) lines.push(`Steering: ${text}`);
 		for (const text of followUp) lines.push(`Follow-up: ${text}`);
@@ -739,7 +1071,7 @@ export class Composer {
 			this.sendMode === "steer"
 				? "interrupts at the next turn boundary"
 				: "runs only after the agent stops (a long tool loop delays it)";
-		this.queueChip.title = `Next message queues as ${modeLabel} and ${when} — click to toggle${lines.length ? `\n\n${lines.join("\n")}` : ""}`;
+		this.queueChip.title = `${queued} pending · next sends as ${modeLabel} and ${when}${lines.length ? `\n\n${lines.join("\n")}` : ""}`;
 	}
 
 	/** Usage of the most recent finalized assistant exchange, if any. */
@@ -818,24 +1150,31 @@ export class Composer {
 		});
 
 		let dragDepth = 0;
-		this.box.addEventListener("dragenter", (e) => {
+		// The whole composer shell is the drop target, not just the input box: a
+		// file dragged at the composer usually lands on the chips band or the
+		// padding around the box, and a drop there has to attach too (nothing else
+		// would happen — the document handler just cancels the navigation).
+		this.root.addEventListener("dragenter", (e) => {
 			if (!e.dataTransfer?.types.includes("Files")) return;
 			e.preventDefault();
 			dragDepth++;
 			this.box.classList.add("composer-drop-active");
 		});
-		this.box.addEventListener("dragover", (e) => {
+		this.root.addEventListener("dragover", (e) => {
 			if (!e.dataTransfer?.types.includes("Files")) return;
 			e.preventDefault(); // required to allow the drop
 			e.dataTransfer.dropEffect = "copy";
 		});
-		this.box.addEventListener("dragleave", () => {
+		this.root.addEventListener("dragleave", (e) => {
+			// Leaving into a child also fires dragleave on the parent — only a
+			// departure from the shell itself ends the gesture.
+			if (e.relatedTarget && this.root.contains(e.relatedTarget as Node)) return;
 			if (--dragDepth <= 0) {
 				dragDepth = 0;
 				this.box.classList.remove("composer-drop-active");
 			}
 		});
-		this.box.addEventListener("drop", (e) => {
+		this.root.addEventListener("drop", (e) => {
 			if (!e.dataTransfer?.types.includes("Files")) return;
 			e.preventDefault();
 			dragDepth = 0;
@@ -849,10 +1188,10 @@ export class Composer {
 		});
 
 		document.addEventListener("dragover", (e) => {
-			if (e.dataTransfer?.types.includes("Files") && !this.box.contains(e.target as Node)) e.preventDefault();
+			if (e.dataTransfer?.types.includes("Files") && !this.root.contains(e.target as Node)) e.preventDefault();
 		});
 		document.addEventListener("drop", (e) => {
-			if (e.dataTransfer?.types.includes("Files") && !this.box.contains(e.target as Node)) e.preventDefault();
+			if (e.dataTransfer?.types.includes("Files") && !this.root.contains(e.target as Node)) e.preventDefault();
 		});
 	}
 
@@ -1559,9 +1898,15 @@ export class Composer {
 	}
 
 	private syncToolbar(active: TabState | undefined): void {
-		this.toolbar.hidden = !active;
-		// Permission chip in the bottom strip: the mode is tab state (set at
+		// Permission chip in the meta band: the mode is tab state (set at
 		// create), so it shows from the first moment — no session required.
+		// The session profile lives here now, not on the tab pill.
+		this.profileBtn.hidden = !active;
+		this.profileBtn.textContent = `● ${active?.profileName ?? "profile"} ▾`;
+		this.profileBtn.title = active?.profileName
+			? `Session profile: ${active.profileName} — click to switch this tab's profile`
+			: "Session profile";
+		this.profileBtn.disabled = !active;
 		this.permissionBtn.hidden = !active;
 		const mode = active?.permissionMode ?? "bypass";
 		const permissionUi = PERMISSION_UI[mode];
@@ -1586,11 +1931,12 @@ export class Composer {
 		}
 		this.compactBtn.disabled = !active;
 		const blocksHidden = active ? !active.showBlocks : false;
-		this.blocksBtn.textContent = blocksHidden ? "◪ Blocks hidden" : "◫ Blocks";
+		this.blocksBtn.classList.toggle("on", !blocksHidden);
+		this.blocksBtn.classList.toggle("blocks-off", blocksHidden);
+		this.blocksBtn.setAttribute("aria-pressed", blocksHidden ? "false" : "true");
 		this.blocksBtn.title = blocksHidden
 			? "Thinking and tool blocks are hidden — click to show them (⌘⇧H)"
 			: "Hide thinking and tool blocks ⌘⇧H (a spinner shows while the agent runs)";
-		this.blocksBtn.classList.toggle("composer-chip-off", blocksHidden);
 		this.blocksBtn.disabled = !active;
 		const usage = active?.meta?.contextUsage;
 		if (usage && usage.percent !== null) {

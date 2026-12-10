@@ -524,7 +524,7 @@ export interface DialogRequestDTO {
 }
 
 export interface MenuActionDTO {
-	action: "new-tab" | "close-active-tab" | "prev-tab" | "next-tab" | "toggle-sidebar" | "toggle-filetree" | "edit-externally" | "reload-history" | "focus-composer" | "search-messages" | "search-history" | "toggle-blocks";
+	action: "new-tab" | "close-active-tab" | "prev-tab" | "next-tab" | "toggle-sidebar" | "toggle-filetree" | "toggle-theme" | "edit-externally" | "reload-history" | "focus-composer" | "search-messages" | "search-history" | "toggle-blocks" | "command-palette";
 }
 
 /** One entry of a directory listing (for the composer's @-menu). */
@@ -659,6 +659,8 @@ export interface AppSettingsDTO {
 	sidebarCollapsed: boolean;
 	/** File tree panel remembered folded (« chip) across launches. */
 	filetreeCollapsed: boolean;
+	/** Ids of sessions pinned to the top of the history list, oldest pin first. */
+	pinnedSessions: string[];
 	/** Permission mode new tabs start with (Settings → Permissions). */
 	defaultPermissionMode: PermissionMode;
 	/** npm/git install-tool locations (Packages window → Package tools). */
@@ -745,11 +747,13 @@ export const IPC = {
 		cleanProfileDir: "profiles:cleanDir",
 		getSettings: "settings:get",
 		setTheme: "settings:setTheme",
+		openSubWindow: "app:openSubWindow",
 		setEditor: "settings:setEditor",
 		listEditors: "settings:listEditors",
 		setSidebarWidth: "settings:setSidebarWidth",
 		setFiletreeWidth: "settings:setFiletreeWidth",
 		setSidebarCollapsed: "settings:setSidebarCollapsed",
+		setPinnedSessions: "settings:setPinnedSessions",
 		setFiletreeCollapsed: "settings:setFiletreeCollapsed",
 		setDefaultPermissionMode: "settings:setDefaultPermissionMode",
 		setPackageTools: "settings:setPackageTools",
@@ -761,7 +765,9 @@ export const IPC = {
 		readImage: "attachment:readImage",
 		saveAttachment: "attachment:save",
 		listDir: "fs:listDir",
+		/** Per-file git status (modified / untracked) for the Files panel dots. */
 		folderExists: "fs:folderExists",
+		homeDirectory: "app:homeDirectory",
 		revealPath: "shell:revealPath",
 		openPath: "shell:openPath",
 		openExternal: "shell:openExternal",
@@ -807,6 +813,10 @@ export const IPC = {
 		packagesLogClear: "packages:logClear",
 		/** A package install/remove/update succeeded; the main window offers to restart open sessions. */
 		packagesChanged: "packages:changed",
+		/** Sidebar listing rows: partial while a store sweep runs, then the final list. */
+		sessionsRows: "sessions:rows",
+		/** Search matches for one query: partial while the sweep runs, then final. */
+		sessionsSearch: "sessions:search",
 	},
 } as const;
 
@@ -848,8 +858,14 @@ export interface PiApi {
 	 *  under the new profile's agent dir; returns that session's snapshot. */
 	setTabProfile(tabId: string, profileName: string | null): Promise<EnsureResult>;
 	listSessions(): Promise<SessionListItemDTO[]>;
+	/** Rows pushed by the host: the cached/partial listing while a sweep runs
+	 *  (`final` false) and the settled list when it lands. */
+	onSessionsRows(cb: (rows: SessionListItemDTO[], final: boolean) => void): () => void;
 	/** SDK SessionManager.search: name + message text, case-insensitive, newest first. */
 	searchSessions(query: string): Promise<SessionListItemDTO[]>;
+	/** Progressive matches for `query`: the hits found so far (`final` false), then
+	 *  the complete set. Same rows `searchSessions` resolves with. */
+	onSessionsSearch(cb: (query: string, rows: SessionListItemDTO[], final: boolean) => void): () => void;
 	/** Delete a session transcript file (SDK SessionManager.deleteSession). Throws if the session is open in a tab. */
 	deleteSession(path: string): Promise<boolean>;
 	/** "provider/modelId"; empty string cycles to the next available model. Resolves to the new ref. */
@@ -928,6 +944,8 @@ export interface PiApi {
 	cleanProfileDir(name: string): Promise<void>;
 	getSettings(): Promise<AppSettingsDTO>;
 	setTheme(theme: ThemeMode): Promise<void>;
+	/** Open one of the modal sub windows (Settings / Packages / About) from the rail. */
+	openSubWindow(kind: "settings" | "packages" | "about"): Promise<void>;
 	/** External editor command line for the composer ("" = none picked yet). */
 	setEditor(command: string): Promise<void>;
 	/** Installed blocking-GUI editors for the Settings picker. */
@@ -940,6 +958,8 @@ export interface PiApi {
 	setSidebarCollapsed(collapsed: boolean): Promise<void>;
 	/** Persist whether the file tree panel starts folded next launch. */
 	setFiletreeCollapsed(collapsed: boolean): Promise<void>;
+	/** Persist the pinned-session id list (oldest pin first). */
+	setPinnedSessions(ids: string[]): Promise<void>;
 	/** Permission mode new tabs start with (Settings → Permissions). */
 	setDefaultPermissionMode(mode: PermissionMode): Promise<void>;
 	/** Persist npm/git tool-location settings (partial patch; see AppSettings). */
@@ -957,6 +977,8 @@ export interface PiApi {
 	pickDirectory(opts?: { title?: string; buttonLabel?: string }): Promise<string | undefined>;
 	/** Whether `dir` is an existing folder (session resume needs a real cwd). */
 	folderExists(dir: string): Promise<boolean>;
+	/** The user's home directory — the blank state's fallback working folder. */
+	homeDirectory(): Promise<string>;
 	/** Native multi-file picker for prompt attachments; absolute paths ([] on cancel). */
 	pickFiles(): Promise<string[]>;
 	/** Base64 data URL for an image attachment preview; undefined when unreadable. */

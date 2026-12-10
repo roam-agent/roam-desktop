@@ -3,13 +3,16 @@
  * flat and ordered by last activity, newest first. Live sessions show a
  * working (streaming) dot; the active tab's session row is highlighted.
  * The search box runs the SDK's content search (titles + transcript text).
- * Header buttons: ⟳ reload (⌘/Ctrl+R via the menu) and ⟨/⟩ collapse
- * (⌘/Ctrl+B); the right edge drags to resize. Click resumes (or activates the
- * open tab); each row carries a hover-revealed ✕ that asks the host to delete
- * the transcript (confirmed + live-tab-guarded in main.ts).
+ * The head carries two controls: the Load pill (import a `.roam` archive) and
+ * a hide button that folds the panel (⌘/Ctrl+B); the right edge drags to
+ * resize. Click resumes (or activates the open tab); each row carries a
+ * hover-revealed ✕ that asks the host to delete the transcript (confirmed +
+ * live-tab-guarded in main.ts).
  */
 
 import type { SessionListItemDTO } from "../../shared/ipc-types.ts";
+import { icon } from "./icons.ts";
+import { openPopover, popHead, popRow, popSep } from "./menu-pop.ts";
 import { store } from "./store.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
@@ -51,11 +54,31 @@ export class Sidebar {
 	private rail: HTMLElement;
 	private content: HTMLElement;
 	private query = "";
+	/** Signature of the last streamed search push, so identical pushes skip a render. */
+	private searchPushSig = "";
 	private searchTimer: ReturnType<typeof setTimeout> | null = null;
 	private refreshTimer: ReturnType<typeof setTimeout> | null = null;
 	private onResume: (item: SessionListItemDTO) => void;
 	private onDelete: ((item: SessionListItemDTO) => void) | undefined;
+	/** Pin/unpin a session; the host persists the id list and re-renders. */
+	onTogglePin: ((item: SessionListItemDTO) => void) | undefined;
+	/** Per-row verbs that need a live tab (they call SDK capabilities). */
+	onRename: ((item: SessionListItemDTO) => void) | undefined;
+	onFork: ((item: SessionListItemDTO) => void) | undefined;
+	onExport: ((item: SessionListItemDTO) => void) | undefined;
+	private pinned = new Set<string>();
+	/** Pin order (oldest pin first) — the Pinned group keeps it. */
+	private pinOrder: string[] = [];
 	private onLoad: (() => void) | undefined;
+	/** ⌘K pill: opens the command palette. */
+	onPalette: (() => void) | undefined;
+
+	/** Pinned session ids: the Pinned group's contents, oldest pin first. */
+	setPinned(ids: string[]): void {
+		this.pinOrder = [...ids];
+		this.pinned = new Set(ids);
+		this.render();
+	}
 
 	constructor(
 		root: HTMLElement,
@@ -74,7 +97,8 @@ export class Sidebar {
 		// that way even if the type ever flips back).
 		this.searchInput = el("input", "sidebar-search") as HTMLInputElement;
 		this.searchInput.type = "text";
-		this.searchInput.placeholder = "Search titles & content…";
+		this.searchInput.placeholder = "Search sessions…";
+		this.searchInput.classList.add("sidebar-search-input");
 		this.searchInput.title = "Search history (⌘⇧F)";
 		this.searchInput.addEventListener("input", () => {
 			this.query = this.searchInput.value;
@@ -88,7 +112,7 @@ export class Sidebar {
 		this.searchClear.title = "Clear search";
 		this.searchClear.addEventListener("click", () => this.clearSearch());
 		this.searchWrap = el("div", "sidebar-search-wrap");
-		this.searchWrap.append(this.searchInput, this.searchClear);
+		this.searchWrap.append(icon("search", "sm"), this.searchInput, this.searchClear);
 		this.syncClearButton();
 		this.resizer = this.createResizer();
 		// The chrome (header / search / resizer) is built once and only ever
@@ -100,28 +124,50 @@ export class Sidebar {
 		this.content = el("div", "sidebar-content");
 	}
 
-	private createHeader(): HTMLElement {
+	private createHeader(): HTMLElement {		// The prototype's head: a wordmark block on the left (the app's name is
+		// the panel's title — "History" said nothing the rows did not), then the
+		// two things you can do to the panel itself.
 		const header = el("div", "sidebar-header");
-		header.append(el("span", "sidebar-header-title", "History"));
-		// Load sits left of ⟳: it restores a `.roam` archive (the TUI's
-		// /import) as a new tab, which is a history-panel concern, not a
-		// per-tab action.
-		const loadBtn = el("button", "sidebar-refresh sidebar-load", "⤓");
+		const brand = el("div", "sidebar-brand");
+		const brandRow = el("div", "sidebar-brand-row");
+		brandRow.append(el("span", "sidebar-wordmark", "Roam"), el("span", "sidebar-alpha", "ALPHA"));
+		brand.append(brandRow, el("div", "sidebar-brand-sub", "Agent workspace"));
+		header.append(brand);
+		// Command palette: the prototype's ⌘K pill. Icon + chord, no label —
+		// the chord is the discoverability step and the title spells it out.
+		const paletteBtn = el("button", "sidebar-palette");
+		paletteBtn.title = "Command palette (⌘K)";
+		paletteBtn.setAttribute("aria-label", "Command palette");
+		paletteBtn.append(icon("command", "sm"), el("span", "sidebar-palette-kbd", "⌘K"));
+		paletteBtn.addEventListener("click", () => this.onPalette?.());
+		header.append(paletteBtn);
+		// Load is the one head action kept: it restores a `.roam` archive (the
+		// TUI's /import) as a new tab, which is a history-panel concern rather
+		// than a per-tab one. Reload (⌘R) and collapse (⌘B) are keyboard-only:
+		// a quiet head is the point, and both are one keystroke away.
+		const loadBtn = el("button", "sidebar-load");
 		loadBtn.title = "Load session from a .roam file (import)";
+		loadBtn.setAttribute("aria-label", "Import a session (.roam file)");
+		// Icon-only: the head holds three controls, and the label was the widest
+		// thing in it — the tooltip says what the glyph means.
+		loadBtn.append(icon("import", "sm"));
 		loadBtn.addEventListener("click", () => this.onLoad?.());
-		const refreshBtn = el("button", "sidebar-refresh", "⟳");
-		refreshBtn.title = "Reload history (⌘R)";
-		refreshBtn.addEventListener("click", () => void this.refresh());
-		const collapseBtn = el("button", "sidebar-refresh", "«");
-		collapseBtn.title = "Hide history (⌘B)";
-		collapseBtn.addEventListener("click", () => this.toggle());
-		header.append(loadBtn, refreshBtn, collapseBtn);
+		// Hide is a real control, not a keyboard secret: the panel head is the
+		// only place the eye lands when you want the transcript to be wider.
+		const hideBtn = el("button", "panel-hide");
+		hideBtn.title = "Hide history (⌘B)";
+		hideBtn.setAttribute("aria-label", "Hide history");
+		hideBtn.append(icon("panel"));
+		hideBtn.addEventListener("click", () => this.toggle());
+		header.append(loadBtn, hideBtn);
 		return header;
 	}
 
 	private createRail(): HTMLElement {
-		const expand = el("button", "sidebar-expand", "»");
+		const expand = el("button", "sidebar-expand");
 		expand.title = "Show history (⌘B)";
+		expand.setAttribute("aria-label", "Show history");
+		expand.append(icon("panel", "flip"));
 		expand.addEventListener("click", () => this.toggle());
 		return expand;
 	}
@@ -251,13 +297,49 @@ export class Sidebar {
 	}
 
 	async refresh(): Promise<void> {
+		// Both listing paths take seconds on a big store, so the box can move on
+		// while one runs. A late answer for a query the user already typed past is
+		// dropped — including the empty answer the host gives a superseded search,
+		// which must never land in `store.history` (the newer refresh owns the list).
+		const query = this.query;
+		let rows: SessionListItemDTO[];
 		try {
 			// Content search runs in the SDK (listAll has no transcript text in the DTO).
-			store.history = this.query.trim() ? await window.pi.searchSessions(this.query) : await window.pi.listSessions();
+			rows = query.trim() ? await window.pi.searchSessions(query) : await window.pi.listSessions();
 		} catch (err) {
 			console.warn("[sidebar] failed to list sessions", err);
 			return;
 		}
+		if (query !== this.query) return;
+		store.history = rows;
+		this.render();
+	}
+
+	/**
+	 * Matches the host streamed while a search sweep ran (session-list.ts): the
+	 * hits found so far, then the settled set. Anything for a query the box has
+	 * since moved past is dropped — the newer refresh owns the list.
+	 */
+	applyPushedSearch(query: string, rows: SessionListItemDTO[]): void {
+		const text = query.trim();
+		if (this.query.trim() !== text) return;
+		// The host streams on a cadence, so a sweep whose matches stopped growing
+		// would otherwise rebuild every row for the same set.
+		const sig = `${text}|${rows.length}|${rows[0]?.id ?? ""}|${rows.at(-1)?.id ?? ""}`;
+		if (sig === this.searchPushSig) return;
+		this.searchPushSig = sig;
+		store.history = rows;
+		this.render();
+	}
+
+	/**
+	 * Rows pushed by the host (session-list.ts): the cached or partial listing
+	 * while a store sweep runs, then the settled list. Search owns the list
+	 * while a query is live — its matches are not the unfiltered rows.
+	 */
+	applyPushedRows(rows: SessionListItemDTO[]): void {
+		if (this.query.trim()) return;
+		store.history = rows;
 		this.render();
 	}
 
@@ -284,7 +366,27 @@ export class Sidebar {
 			return;
 		}
 		const list = el("div", "sidebar-list");
-		for (const item of store.history) list.append(this.renderItem(item));
+		// Pinned rows come first under their own group; the time buckets skip
+		// them so no session ever shows up twice.
+		const pinnedItems = this.pinnedOrder(store.history);
+		const rest = store.history.filter((item) => !this.pinned.has(item.id));
+		if (pinnedItems.length > 0) {
+			list.append(el("div", "sidebar-group", "Pinned"));
+			for (const item of pinnedItems) {
+				const row = this.renderItem(item);
+				row.classList.add("sidebar-item-pinned");
+				list.append(row);
+			}
+		}
+		let bucket = "";
+		for (const item of rest) {
+			const group = groupFor(Date.parse(item.modified));
+			if (group !== bucket) {
+				bucket = group;
+				list.append(el("div", "sidebar-group", group));
+			}
+			list.append(this.renderItem(item));
+		}
 		this.content.replaceChildren(list);
 		list.scrollTop = scrollTop;
 	}
@@ -293,12 +395,18 @@ export class Sidebar {
 		const row = el("div", "sidebar-item");
 		const liveTabId = store.liveSessions.get(item.id);
 		if (liveTabId === store.activeTabId) row.classList.add("sidebar-item-active");
+		// Fixed 16px glyph column (the prototype's rhythm): every row carries a
+		// mark, so titles line up whether or not a session is open in a tab.
+		const glyph = el("span", "sidebar-item-glyph");
 		if (liveTabId) {
 			const tab = store.tabs.get(liveTabId);
 			const dot = el("span", tab?.streaming ? "sidebar-dot sidebar-dot-working" : "sidebar-dot");
 			dot.title = tab?.streaming ? "Working…" : "Open in a tab";
-			row.append(dot);
+			glyph.append(dot);
+		} else {
+			glyph.append(icon("message", "sm"));
 		}
+		row.append(glyph);
 
 		const body = el("div", "sidebar-item-body");
 		const title = item.name || item.firstMessage || "(empty session)";
@@ -308,24 +416,102 @@ export class Sidebar {
 			"sidebar-item-meta",
 			`${relativeTime(item.modified)} · ${item.messageCount} msg`,
 		);
+		// A pinned row says so at rest — the group header only explains the list
+		// while every pinned row still reads as an ordinary session.
+		if (this.pinned.has(item.id)) {
+			const pin = el("span", "sidebar-item-pin");
+			pin.title = "Pinned to the top";
+			pin.append(icon("pin", "sm"));
+			meta.prepend(pin, " ");
+		}
 		const cwdSpan = el("span", "sidebar-item-cwd", item.cwd.split(/[/\\]/).filter(Boolean).pop() || item.cwd);
 		cwdSpan.title = item.cwd;
 		meta.append(" · ", cwdSpan);
 		body.append(meta);
 		row.append(body);
 
-		// Delete affordance: hover-revealed ✕ (CSS), must never reach the row's
-		// resume click. The confirm + live-tab refusal live in the onDelete host.
-		const del = el("button", "sidebar-delete", "✕");
+		// Row tools (hover-revealed, like the prototype): ⋯ for the session verbs
+		// and a trash for the one destructive verb. Both swallow the click so a
+		// tool never doubles as "open this session"; confirm + the running-tab
+		// refusal stay in the host.
+		const tools = el("div", "sidebar-item-tools");
+		const menuBtn = el("button", "sidebar-tool") as HTMLButtonElement;
+		menuBtn.type = "button";
+		menuBtn.title = "Session actions";
+		menuBtn.setAttribute("aria-label", "Session actions");
+		menuBtn.append(icon("dots", "sm"));
+		menuBtn.addEventListener("click", (e) => {
+			e.stopPropagation();
+			this.openRowMenu(item, menuBtn);
+		});
+		const del = el("button", "sidebar-tool sidebar-tool-danger") as HTMLButtonElement;
+		del.type = "button";
 		del.title = "Delete session";
+		del.setAttribute("aria-label", "Delete session");
+		del.append(icon("trash", "sm"));
 		del.addEventListener("click", (e) => {
 			e.stopPropagation();
 			this.onDelete?.(item);
 		});
-		row.append(del);
+		tools.append(menuBtn, del);
+		row.append(tools);
 
 		row.title = `${item.cwd}\n${new Date(item.modified).toLocaleString()}`;
 		row.addEventListener("click", () => this.onResume(item));
 		return row;
 	}
+
+	/** Pinned ids in the order they were pinned; unknown ids are ignored. */
+	private pinnedOrder(items: SessionListItemDTO[]): SessionListItemDTO[] {
+		const byId = new Map(items.map((item) => [item.id, item]));
+		const out: SessionListItemDTO[] = [];
+		for (const id of this.pinOrder) {
+			const item = byId.get(id);
+			if (item) out.push(item);
+		}
+		// Pins made in an earlier run (or filtered out of `items`) still show
+		// while their transcript exists — order them after the known ones.
+		for (const item of items) {
+			if (this.pinned.has(item.id) && !this.pinOrder.includes(item.id)) out.push(item);
+		}
+		return out;
+	}
+
+	/**
+	 * The row's ⋯ menu: the prototype's session verbs with the glyphs it used.
+	 * Rename / fork / export drive a live session (they call SDK capabilities on
+	 * a tab), so for a transcript that is not open they are disabled and say
+	 * how to get there — clicking the row is what opens it.
+	 */
+	private openRowMenu(item: SessionListItemDTO, anchor: HTMLElement): void {
+		const live = Boolean(store.liveSessions.get(item.id));
+		const isPinned = this.pinned.has(item.id);
+		const why = live ? undefined : "Open the session first";
+		const menu = openPopover({ anchor, side: "down", width: 236, align: "right" });
+		menu.append(
+			popHead("Session"),
+			popRow({ iconName: "message", label: "Open", run: () => this.onResume(item) }),
+			popRow({ iconName: "pencil", label: "Rename…", disabled: !live, title: why, run: () => this.onRename?.(item) }),
+			popRow({
+				iconName: "pin",
+				label: isPinned ? "Unpin from top" : "Pin to top",
+				checked: isPinned,
+				run: () => this.onTogglePin?.(item),
+			}),
+			popRow({ iconName: "fork", label: "Fork from last message", disabled: !live, title: why, run: () => this.onFork?.(item) }),
+			popRow({ iconName: "export", label: "Export as .roam", disabled: !live, title: why, run: () => this.onExport?.(item) }),
+			popSep(),
+			popRow({ iconName: "trash", label: "Delete session…", danger: true, run: () => this.onDelete?.(item) }),
+		);
+	}
+}
+
+/** History groups, newest bucket first: Today / Yesterday / Earlier. */
+function groupFor(timestamp: number): string {
+	const now = new Date();
+	const then = new Date(timestamp);
+	const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+	if (then.getTime() >= startOfToday) return "Today";
+	if (then.getTime() >= startOfToday - 86_400_000) return "Yesterday";
+	return "Earlier";
 }

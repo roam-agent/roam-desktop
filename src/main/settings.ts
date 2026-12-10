@@ -68,6 +68,16 @@ function asWindowBounds(value: unknown): WindowBounds | undefined {
 	return { x: x as number, y: y as number, width: width as number, height: height as number, maximized: maximized === true };
 }
 
+/** Pinned-session ids: strings only, duplicates dropped, order preserved. */
+function asStringList(value: unknown): string[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const out: string[] = [];
+	for (const entry of value) {
+		if (typeof entry === "string" && entry !== "" && !out.includes(entry)) out.push(entry);
+	}
+	return out;
+}
+
 /** Page zoom factor (1 = 100%); clamped to the sane range Electron offers. */
 function asZoomFactor(value: unknown): number | undefined {
 	if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
@@ -124,11 +134,13 @@ export class AppSettings {
 	private _defaultPermissionMode: PermissionMode = "bypass";
 	/** npm/git install-tool locations (auto-detect on PATH, or a manual binary path). */
 	private _packageTools: PackageToolsSettingsDTO = DEFAULT_PACKAGE_TOOLS;
+	/** Sessions pinned to the top of the history list, oldest pin first. */
+	private _pinnedSessions: string[] = [];
 
 	// Setters mark dirty; save() persists only the touched fields (per store)
 	// and clears the flags. load() writes the caches directly, so a fresh read
 	// is never re-persisted.
-	private dirty = { theme: false, editor: false, sidebarWidth: false, filetreeWidth: false, sidebarCollapsed: false, filetreeCollapsed: false, windowBounds: false, zoomFactor: false, defaultPermissionMode: false, packageTools: false };
+	private dirty = { theme: false, editor: false, sidebarWidth: false, filetreeWidth: false, sidebarCollapsed: false, filetreeCollapsed: false, windowBounds: false, zoomFactor: false, defaultPermissionMode: false, packageTools: false, pinnedSessions: false };
 	private editorManager: SettingsManager | null = null;
 
 	get theme(): ThemeMode {
@@ -223,6 +235,16 @@ export class AppSettings {
 		}
 	}
 
+	get pinnedSessions(): string[] {
+		return this._pinnedSessions;
+	}
+	set pinnedSessions(value: string[]) {
+		const next = asStringList(value) ?? [];
+		if (next.length === this._pinnedSessions.length && next.every((id, i) => id === this._pinnedSessions[i])) return;
+		this._pinnedSessions = next;
+		this.dirty.pinnedSessions = true;
+	}
+
 	get packageTools(): PackageToolsSettingsDTO {
 		return this._packageTools;
 	}
@@ -269,6 +291,7 @@ export class AppSettings {
 		this._zoomFactor = asZoomFactor(block.zoomFactor) ?? this._zoomFactor;
 		this._defaultPermissionMode = asPermissionMode(block.defaultPermissionMode) ?? this._defaultPermissionMode;
 		this._packageTools = asPackageTools(block.packageTools) ?? this._packageTools;
+		this._pinnedSessions = asStringList(block.pinnedSessions) ?? this._pinnedSessions;
 		// Raw persisted value — no $VISUAL/$EDITOR fallback: the picker is the
 		// only source, and openInEditor errors out when nothing is selected.
 		this._editor = this.editors().getExternalEditorSetting() ?? "";
@@ -287,6 +310,7 @@ export class AppSettings {
 		if (this.dirty.zoomFactor) patch.zoomFactor = this._zoomFactor;
 		if (this.dirty.defaultPermissionMode) patch.defaultPermissionMode = this._defaultPermissionMode;
 		if (this.dirty.packageTools) patch.packageTools = this._packageTools;
+		if (this.dirty.pinnedSessions) patch.pinnedSessions = this._pinnedSessions;
 		if (Object.keys(patch).length > 0) {
 			// Sync + locked merge in the SDK store; a throw keeps the flags dirty
 			// so the next save retries.
@@ -300,6 +324,7 @@ export class AppSettings {
 			this.dirty.zoomFactor = false;
 			this.dirty.defaultPermissionMode = false;
 			this.dirty.packageTools = false;
+			this.dirty.pinnedSessions = false;
 		}
 		if (this.dirty.editor) {
 			this.dirty.editor = false;

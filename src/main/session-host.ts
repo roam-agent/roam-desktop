@@ -44,6 +44,7 @@ import {
 import type { DialogBridge } from "./dialogs.ts";
 import type { ProfileStore } from "./profiles.ts";
 import { sanitizeBranchSnapshot, sanitizeEvent, setDiagramSvgRenderer } from "./session-sanitize.ts";
+import { SessionListCache, SessionListSource, SessionSearchQueue } from "./session-list.ts";
 
 // Imported dynamically so the sdk-shim module (a static import above) installs
 // the global require before @roam-agent/roam-sdk's ESM bundle evaluates — static imports
@@ -193,8 +194,23 @@ function toSessionListItem(info: SessionInfo): SessionListItemDTO {
 	};
 }
 
+/** Listing wiring from the app shell (session-list.ts owns the mechanics). */
+export interface SessionListOptions {
+	/** Cache file for the last finished listing; omit for memory-only (tests). */
+	cacheFile?: string | null;
+	/** Push rows to the window while a sweep runs, and when it lands. */
+	publish?: (rows: SessionListItemDTO[], final: boolean) => void;
+	/** Push progressive search matches for a query, then the final set. */
+	publishSearch?: (query: string, rows: SessionListItemDTO[], final: boolean) => void;
+}
+
 export class SessionHost {
 	private tabs = new Map<string, TabHandle>();
+	/** Sidebar rows: cache-first, one store sweep at a time (session-list.ts). */
+	private readonly sessionListCache: SessionListCache;
+	private readonly sessionListSource: SessionListSource;
+	/** Text search: one sweep at a time, newest query preempts the running one. */
+	private readonly sessionSearch: SessionSearchQueue;
 
 	constructor(
 		private getWebContents: (tabId: string) => WebContents | undefined,
@@ -202,7 +218,20 @@ export class SessionHost {
 		private profiles: ProfileStore,
 		/** App-level default for new tabs (Settings → Permissions). */
 		private defaultPermissionMode: () => PermissionMode = () => "bypass",
-	) {}
+		/** Where the sidebar listing is cached, and where its rows are pushed. */
+		sessionList: SessionListOptions = {},
+	) {
+		this.sessionListCache = new SessionListCache(sessionList.cacheFile ?? null);
+		this.sessionListSource = new SessionListSource({
+			cache: this.sessionListCache,
+			scan: (onProgress) => this.scanSessionList(onProgress),
+			publish: sessionList.publish,
+		});
+		this.sessionSearch = new SessionSearchQueue({
+			scan: (query, onMatches, signal) => this.scanSessionSearch(query, onMatches, signal),
+			publish: sessionList.publishSearch,
+		});
+	}
 
 	/** Live tab count — used to decide whether a packages-changed prompt is needed. */
 	get tabCount(): number {
@@ -874,6 +903,9 @@ export class SessionHost {
 		}
 		const imported = share.importSessionArchive(filePath);
 		const removed = removeSessionCopies(imported.path, imported.id, imported.path);
+		// An import is a replace: drop the earlier copies' rows and re-list.
+		this.sessionListCache.patch((items) => items.filter((item) => item.id !== imported.id));
+		this.sessionListSource.rescanInBackground();
 		return removed.length > 0 ? { ...imported, replaced: true } : imported;
 	}
 
@@ -1065,18 +1097,59 @@ export class SessionHost {
 		return this.ensureSession(tabId, sessionFile ?? undefined, { skipProfileRestore: true });
 	}
 
+	/**
+	 * The sidebar's rows. Cache-first: a stored listing is returned immediately
+	 * and a stale one is corrected by a background sweep whose rows are pushed
+	 * to the window (session-list.ts) — a focus refresh never waits on a full
+	 * store parse. Profile agent dirs symlink the shared sessions dir, so the
+	 * default listing (source agent dir) sees sessions from every profile —
+	 * including the ones machine-written headless runs left behind, which are
+	 * not user history.
+	 */
 	async listSessions(): Promise<SessionListItemDTO[]> {
-		// Profile agent dirs symlink the shared sessions dir, so the default
-		// listing (source agent dir) sees sessions from every profile — including
-		// the ones machine-written headless runs left behind, which are not
-		// user history.
-		const infos = await SessionManager.listAll();
+		return this.sessionListSource.list();
+	}
+
+	/** Full-store sweep behind `listSessions` (SessionManager.listAll). */
+	private async scanSessionList(
+		onProgress: (rows: SessionListItemDTO[]) => void,
+	): Promise<SessionListItemDTO[]> {
+		const infos = await SessionManager.listAll((_loaded, _total, partial) => {
+			if (partial) onProgress(partial.filter(isUserSession).map(toSessionListItem));
+		});
 		return infos.filter(isUserSession).map(toSessionListItem);
 	}
 
 	/** SDK-backed search over titles and transcript text (SessionManager.search). */
 	async searchSessions(query: string): Promise<SessionListItemDTO[]> {
-		const infos = await SessionManager.search(query);
+		return this.sessionSearch.search(query);
+	}
+
+	/**
+	 * Full-store sweep behind `searchSessions`. The SDK's search is `listAll` +
+	 * filter, and its progress callback hands over every session parsed so far —
+	 * each already carrying its flattened message text — so the same pass can
+	 * report matches as it goes instead of one block of hits at the end.
+	 */
+	private async scanSessionSearch(
+		query: string,
+		onMatches: (rows: SessionListItemDTO[]) => void,
+		signal: AbortSignal,
+	): Promise<SessionListItemDTO[]> {
+		const needle = query.trim().toLowerCase();
+		const matches = (info: SessionInfo) =>
+			isUserSession(info) &&
+			((info.name?.toLowerCase().includes(needle) ?? false) ||
+				info.firstMessage.toLowerCase().includes(needle) ||
+				(info.allMessagesText ?? "").toLowerCase().includes(needle));
+		const infos = await SessionManager.search(
+			query,
+			undefined,
+			(_loaded, _total, partial) => {
+				if (partial) onMatches(partial.filter(matches).map(toSessionListItem));
+			},
+			signal,
+		);
 		return infos.filter(isUserSession).map(toSessionListItem);
 	}
 
@@ -1094,7 +1167,14 @@ export class SessionHost {
 				throw new Error("This session is open in a tab — close the tab first.");
 			}
 		}
-		return SessionManager.deleteSession(resolved);
+		const deleted = SessionManager.deleteSession(resolved);
+		if (deleted) {
+			// Drop the row now: the cached listing must not resurrect it while the
+			// next background sweep is still running.
+			this.sessionListCache.patch((items) => items.filter((item) => resolvePath(item.path) !== resolved));
+			this.sessionListSource.rescanInBackground();
+		}
+		return deleted;
 	}
 
 	/**

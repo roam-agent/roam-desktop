@@ -3,15 +3,17 @@
  * surface, and owns tab-level actions (new tab, close tab, resume, prompt).
  */
 
-import type { EnsureResult, SessionListItemDTO } from "../../shared/ipc-types.ts";
+import type { EnsureResult, PermissionMode, SessionListItemDTO } from "../../shared/ipc-types.ts";
 import "../styles.css";
 import { ChatView } from "./chat-view.ts";
-import { Composer, type TabActions } from "./composer.ts";
+import { Composer, PERMISSION_ORDER, PERMISSION_UI, type TabActions } from "./composer.ts";
 import { Dialogs } from "./dialogs.ts";
 import { clampFiletreeWidth, FileTree } from "./filetree.ts";
 import { formatKeyHints } from "./keyhints.ts";
-import { NewChatForm } from "./new-chat.ts";
+import { NewChatForm, type NewChatContext } from "./new-chat.ts";
+import { Palette, type PaletteRow } from "./palette.ts";
 import { MessageSearch } from "./message-search.ts";
+import { Rail } from "./rail.ts";
 import { clampSidebarWidth, Sidebar } from "./sidebar.ts";
 import { store, type TabState } from "./store.ts";
 import { TabsBar } from "./tabs.ts";
@@ -66,6 +68,34 @@ async function newTab(firstPrompt?: string): Promise<boolean> {
 	}
 	if (firstPrompt) await sendPrompt(firstPrompt);
 	return true;
+}
+
+/** Start a session from the startup pane, which already knows its folder and
+ *  profile — no native picker, no folder→profile re-resolution (the pane's
+ *  profile card is the user's answer to that question). */
+async function startSession(opts: {
+	prompt: string;
+	cwd: string;
+	profile: string | null;
+	permission: string;
+}): Promise<void> {
+	const profileName = opts.profile ?? (await resolveProfileForDir(opts.cwd));
+	if (!profileName) {
+		dialogs.notify(NO_DEFAULT_PROFILE_MSG, "error");
+		return;
+	}
+	const desc = await window.pi.createTab({ cwd: opts.cwd, profileName });
+	const tab = store.addTab(desc);
+	try {
+		const result = await window.pi.ensureSession(tab.tabId);
+		store.applyEnsure(tab, result);
+	} catch (err) {
+		dialogs.notify(`Failed to start session: ${String((err as Error).message ?? err)}`, "error");
+		return;
+	}
+	const applied = await window.pi.setPermissionMode(tab.tabId, opts.permission as PermissionMode);
+	store.applyPermissionMode(tab.tabId, applied);
+	if (opts.prompt) await sendPrompt(opts.prompt);
 }
 
 async function closeTab(tabId: string): Promise<void> {
@@ -306,6 +336,13 @@ let messageSearchRef: MessageSearch | null = null;
 let todoStripRef: TodoStrip | null = null;
 let sidebarRef: Sidebar | null = null;
 let fileTreeRef: FileTree | null = null;
+/** Pinned session ids, oldest pin first — the Sidebar's Pinned group. */
+let pinnedIds: string[] = [];
+/** The live tab rendering a history row, if that transcript is open. */
+function liveTabFor(item: { id: string }): TabState | undefined {
+	const tabId = store.liveSessions.get(item.id);
+	return tabId ? store.tabs.get(tabId) : undefined;
+}
 
 async function sendPrompt(text: string, attachments: string[] = [], mode?: "steer" | "followUp"): Promise<void> {
 	const tabId = store.activeTabId;
@@ -453,6 +490,8 @@ function init(): void {
 			document.documentElement.style.setProperty("--filetree-w", `${clampFiletreeWidth(s.filetreeWidth)}px`);
 			sidebarRef?.applyCollapsed(s.sidebarCollapsed);
 			fileTreeRef?.applyCollapsed(s.filetreeCollapsed);
+			pinnedIds = [...(s.pinnedSessions ?? [])];
+			sidebarRef?.setPinned(pinnedIds);
 		})
 		.catch(() => undefined);
 	const sidebar = new Sidebar(
@@ -464,32 +503,82 @@ function init(): void {
 		() => void loadSession(),
 	);
 	sidebarRef = sidebar;
+	// The host sweeps the session store in the background (session-list.ts); its
+	// rows land here so the list fills in progressively instead of the window
+	// waiting on a multi-second parse. The startup refresh below is cache-first.
+	window.pi.onSessionsRows((rows) => sidebar.applyPushedRows(rows));
+	// Search sweeps stream their matches the same way, so results appear while the
+	// sweep is still reading transcripts instead of after the whole pass.
+	window.pi.onSessionsSearch((query, rows) => sidebar.applyPushedSearch(query, rows));
+	// Pinned sessions live in settings so the group survives a relaunch. The
+	// list is replayed by getSettings() above and rewritten on every toggle.
+	sidebar.onTogglePin = (item) => {
+		pinnedIds = pinnedIds.includes(item.id) ? pinnedIds.filter((id) => id !== item.id) : [...pinnedIds, item.id];
+		sidebar.setPinned(pinnedIds);
+		void window.pi.setPinnedSessions(pinnedIds).catch(() => undefined);
+	};
+	// Rename / fork / export are tab capabilities, so they run on the row's live
+	// tab (the ⋯ menu disables them when the transcript is not open).
+	sidebar.onRename = (item) => {
+		const tab = liveTabFor(item);
+		if (tab) tabActions.rename(tab);
+	};
+	sidebar.onFork = (item) => {
+		const tab = liveTabFor(item);
+		if (tab) tabActions.forkMessage(tab);
+	};
+	sidebar.onExport = (item) => {
+		const tab = liveTabFor(item);
+		if (tab) tabActions.exportSession(tab);
+	};
 	const fileTree = new FileTree($("#filetree"));
 	fileTreeRef = fileTree;
-	const tabsBar = new TabsBar($("#tabbar"), (tab, profileName) => {
-		void (async () => {
-			// A profile switch is a session-replacing capability. The transcript
-			// survives the switch: the main host resumes the same session file
-			// under the new profile and enforceProfileModel settles the model
-			// into the profile's scope, so the returned snapshot carries the
-			// resumed messages (plus a notice line when the model changed).
-			try {
-				const result = await window.pi.setTabProfile(tab.tabId, profileName);
-				tab.profileName = profileName; // before the "tabs" render inside
-				applyCapability(tab.tabId, result, "Profile switch");
-				dialogs.notify(`Tab switched to profile '${profileName}'.`, "info");
-			} catch (err) {
-				tab.profileName = profileName; // main-side switch already landed
-				tabsBar.render();
-				dialogs.notify(`Switch to profile '${profileName}' failed: ${String((err as Error).message ?? err)}`, "error");
-			}
-		})();
+	// 64px rail: app-wide surfaces only. Files mirrors the tree's real
+	// visibility; the sub windows open through the main process.
+	const toggleTheme = (): void => {
+		const light = window.matchMedia("(prefers-color-scheme: light)").matches;
+		void window.pi.setTheme(light ? "dark" : "light");
+	};
+	const rail = new Rail($("#rail"), {
+		files: () => fileTree.toggle(),
+		packages: () => void window.pi.openSubWindow("packages"),
+		theme: toggleTheme,
+		settings: () => void window.pi.openSubWindow("settings"),
+		about: () => void window.pi.openSubWindow("about"),
 	});
+	fileTree.onStateChange(() => rail.setFilesActive(fileTree.isOpen()));
+	const darkQuery = window.matchMedia("(prefers-color-scheme: light)");
+	rail.setLightTheme(darkQuery.matches);
+	darkQuery.addEventListener("change", (event) => rail.setLightTheme(event.matches));
+	const tabsBar = new TabsBar($("#tabbar"));
+
+	// A profile switch is a session-replacing capability. The transcript survives
+	// the switch: the main host resumes the same session file under the new
+	// profile and enforceProfileModel settles the model into the profile's scope,
+	// so the returned snapshot carries the resumed messages (plus a notice line
+	// when the model changed).
+	const switchProfile = (tab: TabState, profileName: string): void => {
+		void (async () => {
+		try {
+			const result = await window.pi.setTabProfile(tab.tabId, profileName);
+			tab.profileName = profileName; // before the "tabs" render inside
+			applyCapability(tab.tabId, result, "Profile switch");
+			dialogs.notify(`Tab switched to profile '${profileName}'.`, "info");
+		} catch (err) {
+			tab.profileName = profileName; // main-side switch already landed
+			tabsBar.render();
+			dialogs.notify(`Switch to profile '${profileName}' failed: ${String((err as Error).message ?? err)}`, "error");
+		}
+		})();
+	};
 	const chatView = new ChatView($("#chat"));
 	dialogs = new Dialogs($("#modal-root"), () => store.activeTabId);
 	const composer = new Composer($("#composer"), (text, attachments, mode) => void sendPrompt(text, attachments, mode), dialogs);
 	composer.setActions(tabActions);
+	composer.onPickProfile(switchProfile);
 	composerRef = composer;
+	// The Files panel's row menu hands a path to the composer as an attachment.
+	fileTree.onAttach = (entry) => composer.attachFromTree(entry);
 	// Read-only pinned todo glance above the status strip, stacked vertically.
 	const todoStrip = new TodoStrip($("#composer"));
 	todoStripRef = todoStrip;
@@ -499,16 +588,100 @@ function init(): void {
 	const messageSearch = new MessageSearch($("#chat"), { onFocusClose: () => composerRef?.focus() });
 	messageSearchRef = messageSearch;
 
+	// ⌘K command palette: the sidebar pill and the menu item both land here.
+	// Rows are rebuilt per open against the active tab, so a command that needs
+	// a session disappears when there is none instead of failing when run.
+	const palette = new Palette(document.body, () => {
+		const tab = store.activeTabId ? store.tabs.get(store.activeTabId) : undefined;
+		const rows: PaletteRow[] = [
+			{ group: "Start", icon: "plus", label: "New session", kbd: "⌘N", run: () => void newTab() },
+			{ group: "Session", icon: "search", label: "Search this session", kbd: "⌘F", run: () => messageSearch.open() },
+			{ group: "Session", icon: "folder", label: "Change folder…", sub: "/cd", run: () => tab && tabActions.changeFolder(tab) },
+			{ group: "Session", icon: "fork", label: "Clone session", sub: "branch copy", run: () => tab && tabActions.clone(tab) },
+			{ group: "Session", icon: "fork", label: "Fork from message…", run: () => tab && tabActions.forkMessage(tab) },
+			{ group: "Session", icon: "fork", label: "Rewind to message…", run: () => tab && tabActions.rewind(tab) },
+			{ group: "Session", icon: "export", label: "Export session…", sub: "/export", run: () => tab && tabActions.exportSession(tab) },
+			{ group: "Session", icon: "import", label: "Load session…", run: () => void loadSession() },
+			{ group: "View", icon: "panel", label: "Toggle history", kbd: "⌘B", run: () => sidebar.toggle() },
+			{ group: "View", icon: "panel", label: "Toggle files", kbd: "⌘⌥B", run: () => fileTree.toggle() },
+			{ group: "View", icon: "dot", label: "Toggle work blocks", kbd: "⌘⇧H", run: () => composer.toggleBlocks() },
+			{ group: "View", icon: "sun", label: "Toggle theme", kbd: "⌘⇧L", run: () => toggleTheme() },
+			{ group: "View", icon: "search", label: "Search history", kbd: "⌘⇧F", run: () => sidebar.focusSearch() },
+			{ group: "Go", icon: "gear", label: "Settings…", kbd: "⌘,", run: () => void window.pi.openSubWindow("settings") },
+			{ group: "Go", icon: "cube", label: "Packages…", kbd: "⌘⇧P", run: () => void window.pi.openSubWindow("packages") },
+			{ group: "Go", icon: "info", label: "About Roam", run: () => void window.pi.openSubWindow("about") },
+		];
+		for (const item of store.history.slice(0, 6)) {
+			rows.push({
+				group: "History",
+				icon: "import",
+				label: item.name || item.cwd.split("/").pop() || item.cwd,
+				sub: item.cwd,
+				run: () => void resumeSession(item).finally(() => sidebar.refresh()),
+			});
+		}
+		return rows;
+	});
+	sidebar.onPalette = () => palette.toggle();
+
 	// Blank launch state: the centered new-chat form replaces chat + composer
 	// until a tab exists. Typed text is sent as the session's first prompt.
-	const newChat = new NewChatForm($("#newchat"), (text) => {
-		void newTab(text).then((ok) => {
-			if (ok) newChat.clear();
-		});
+	// The blank state's own choices. Kept beside the pane (not in the store):
+	// they describe the *next* session, not any open one. They are re-resolved
+	// every time the pane appears (see refreshStartupDefaults below).
+	let startupCwd = "";
+	let startupProfile: string | null = null;
+	let startupModel: string | null = null;
+	let startupPermission: PermissionMode = "acceptEdits";
+	const startupContext = (): NewChatContext => ({
+		cwd: startupCwd,
+		profile: startupProfile,
+		model: startupModel,
+		permission: startupPermission,
 	});
+	const profileEntries = async (): Promise<{ name: string; model: string | null }[]> => {
+		const data = await window.pi.listProfiles();
+		return Object.entries(data.profiles).map(([name, entry]) => ({ name, model: entry.model ?? null }));
+	};
+	const newChat = new NewChatForm($("#newchat"), {
+		getContext: startupContext,
+		pickFolder: async () => {
+			const dir = await window.pi.pickDirectory();
+			if (!dir) return null;
+			// Profiles bind to directories: a new folder means a new profile.
+			startupProfile = await resolveProfileForDir(dir);
+			startupModel = (await profileEntries()).find((p) => p.name === startupProfile)?.model ?? null;
+			return dir;
+		},
+		profiles: profileEntries,
+		permissions: () =>
+			PERMISSION_ORDER.map((mode) => ({
+				mode,
+				label: PERMISSION_UI[mode].chip,
+				hint: PERMISSION_UI[mode].hint,
+			})),
+		start: (opts) => {
+			startupProfile = opts.profile;
+			startupPermission = opts.permission as PermissionMode;
+			void startSession(opts).then(() => newChat.clear());
+		},
+	});
+	// A blank launch has no tab to read defaults from, so they come from the
+	// host: the newest session's folder (else home), that folder's profile and
+	// model, and the configured default permission mode.
+	async function refreshStartupDefaults(): Promise<void> {
+		const [sessions, settings] = await Promise.all([window.pi.listSessions(), window.pi.getSettings()]);
+		startupCwd = sessions[0]?.cwd ?? (await window.pi.homeDirectory());
+		startupPermission = settings.defaultPermissionMode;
+		const [profile, entries] = await Promise.all([resolveProfileForDir(startupCwd), profileEntries()]);
+		startupProfile = profile;
+		startupModel = entries.find((p) => p.name === profile)?.model ?? null;
+		newChat.refresh();
+	}
 	function syncEmptyState(): void {
 		const empty = store.order.length === 0;
 		mainEl.classList.toggle("no-tabs", empty);
+		if (empty) void refreshStartupDefaults();
 		newChat.setVisible(empty);
 		if (empty) newChat.focus();
 	}
@@ -595,7 +768,7 @@ function init(): void {
 	// a command's config dump becomes an editable form, its row/status dump a
 	// read-only list, and `ctx.ui.select` a picker whose answer resolves it.
 	window.pi.onPanelShow(({ tabId, panel }) => store.addPanel(tabId, panel));
-	window.pi.onProfilesChanged((data) => tabsBar.setProfiles(data));
+	window.pi.onProfilesChanged((data) => composer.setProfiles(data));
 	// A package install/remove/update succeeded (main already dropped the
 	// cached extension factories); offer to restart every open session so the
 	// change takes effect.
@@ -604,6 +777,9 @@ function init(): void {
 		switch (action.action) {
 			case "new-tab":
 				void newTab();
+				break;
+			case "command-palette":
+				palette.toggle();
 				break;
 			case "close-active-tab": {
 				const active = store.activeTabId;
@@ -621,6 +797,11 @@ function init(): void {
 				break;
 			case "toggle-filetree":
 				fileTreeRef?.toggle();
+				break;
+			case "toggle-theme":
+				// ⌘⇧L is the rail's sun/moon button: the app follows the OS theme,
+				// so "toggle" means write the opposite of what the OS currently is.
+				toggleTheme();
 				break;
 			case "toggle-blocks":
 				composerRef?.toggleBlocks();
@@ -649,6 +830,11 @@ function init(): void {
 		void closeTab((e as CustomEvent<{ tabId: string }>).detail.tabId);
 	}) as EventListener);
 	window.addEventListener("pi:new-tab", () => void newTab());
+	window.addEventListener("pi:rename-tab", ((e: Event) => {
+		const { tabId } = (e as CustomEvent<{ tabId: string }>).detail;
+		const tab = store.tabs.get(tabId);
+		if (tab) tabActions.rename(tab);
+	}) as EventListener);
 	window.addEventListener("focus", () => {
 		void sidebar.refresh();
 		void fileTreeRef?.refresh();
@@ -657,7 +843,7 @@ function init(): void {
 	// Launches start blank: no tabs, no dialogs. Chats begin from the
 	// new-chat form or File > New Chat (Cmd+N), which is where the folder
 	// picker lives.
-	void window.pi.listProfiles().then((data) => tabsBar.setProfiles(data));
+	void window.pi.listProfiles().then((data) => composer.setProfiles(data));
 	void sidebar.refresh();
 	fileTree.sync(); // starts hidden: no tabs at launch
 	syncEmptyState();

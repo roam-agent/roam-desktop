@@ -1,6 +1,6 @@
 {
   "name": "roam-desktop",
-  "version": "1.0.7",
+  "version": "1.1.0",
   "description": "Desktop app for roam: multi-tab AI agent sessions with profile management, built on Electron and @roam-agent/roam-sdk.",
   "type": "module",
   "main": "dist/main.js",
@@ -23,9 +23,12 @@
     "test:slash-paths": "node scripts/test-slash-path-args.mjs",
     "test:history-load": "node scripts/test-history-load.mjs",
     "test:paste": "node scripts/test-composer-paste.mjs",
+    "test:drop": "node scripts/test-composer-drop.mjs",
+		"test:sprite": "node scripts/test-sprite.mjs",
     "test:bash": "node scripts/test-bash-mode.mjs",
     "test:scroll": "node scripts/test-tab-scroll.mjs",
     "test:tail": "node scripts/test-stream-tail.mjs",
+    "test:caret": "node scripts/test-stream-caret.mjs",
     "test:reuse": "node scripts/test-row-reuse.mjs",
     "test:search": "node scripts/test-message-search.mjs",
     "test:attachments": "node scripts/test-composer-attachments.mjs",
@@ -33,6 +36,7 @@
     "test:at-home": "node scripts/test-at-mention-home.mjs",
     "test:at-spaces": "node scripts/test-at-mention-spaces.mjs",
     "test:attachlinks": "node scripts/test-attachment-links.mjs",
+    "test:filetree": "node scripts/test-filetree.mjs",
     "test:windows": "node scripts/test-window-state.mjs",
     "test:panel": "node scripts/test-panel-card.mjs",
     "test:keys": "node scripts/test-key-hints.mjs",
@@ -50,8 +54,11 @@
     "test:packages": "node scripts/test-packages-cancel.mjs",
     "test:packages-lock": "node scripts/test-packages-lock.mjs",
     "test:packages-store": "node scripts/test-packages-store.mjs",
+    "test:session-list": "node scripts/test-session-list.mjs",
     "test:packages-log": "node scripts/test-packages-log.mjs",
-    "test:package-sync": "node scripts/test-package-sync.mjs"
+    "test:package-sync": "node scripts/test-package-sync.mjs",
+    "test:todo": "node scripts/test-todo-strip.mjs",
+    "test:palette": "node scripts/test-palette.mjs"
   },
   "dependencies": {
     "@roam-agent/roam-sdk": "^1.0.7",

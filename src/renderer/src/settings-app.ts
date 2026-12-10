@@ -1,511 +1,801 @@
 /**
- * Renderer entry for the dedicated Settings window: a left category panel
- * (Profiles / Appearance / Permissions / Compaction / Editors / MCP) switching
- * the right pane. Profiles are shown as a
- * card grid with Add / Edit / Delete / Set Default buttons; double-click a
- * card also opens the edit form. Loads over the same preload surface as the
- * main window (window.pi).
+ * Settings window (prototype `settings.html`): a grouped left nav and one
+ * scrolling content column built from cards → rows.
+ *
+ * Everything here is presentation over the main-process settings API; the
+ * panes render the same values the composer menus write, so a change made in
+ * either place shows up in the other on the next refresh.
  */
 
 import "../styles.css";
-import type { CompactionPatch, CompactionSettingsDTO, PermissionMode, ProfileDTO, ProfilesDataDTO, ThemeMode } from "../../shared/ipc-types.ts";
-import { buildMcpPane } from "./mcp-pane.ts";
+import { icon } from "./icons.ts";
 import { attachModelPicker, createModelField, openModelRowMenu } from "./model-picker.ts";
+import { buildMcpPane } from "./mcp-pane.ts";
 import { ProfileForm } from "./profile-form.ts";
+import { ensureSprite } from "./sprite.ts";
+import { formatKeyHints } from "./keyhints.ts";
+import type {
+	AppSettingsDTO,
+	CompactionSettingsDTO,
+	EditorOptionDTO,
+	PermissionMode,
+	ProfileDTO,
+	ProfilesDataDTO,
+	ThemeMode,
+} from "../../shared/ipc-types.ts";
 
-function el(tag: string, className?: string, text?: string): HTMLElement {
+function $(selector: string): HTMLElement {
+	const node = document.querySelector<HTMLElement>(selector);
+	if (!node) throw new Error(`missing ${selector}`);
+	return node;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
 	const node = document.createElement(tag);
-	if (className) node.className = className;
+	if (cls) node.className = cls;
 	if (text !== undefined) node.textContent = text;
 	return node;
 }
 
-const $ = <T extends HTMLElement>(selector: string): T => {
-	const node = document.querySelector<T>(selector);
-	if (!node) throw new Error(`Missing element ${selector}`);
+function button(cls: string, text?: string): HTMLButtonElement {
+	const node = el("button", cls, text);
+	node.type = "button";
 	return node;
-};
-
-const THEME_MODES: { label: string; mode: ThemeMode }[] = [
-	{ label: "Follow System", mode: "system" },
-	{ label: "Light", mode: "light" },
-	{ label: "Dark", mode: "dark" },
-];
-
-// Model chips shown per card before collapsing into a "+N" chip.
-const MAX_MODEL_CHIPS = 3;
-
-// SDK-enforced per-profile model bound (hub addProfileModel); hides the
-// "+ model" chip once reached.
-const MAX_PROFILE_MODELS = 3;
-
-/** Compact prompt for adding one model to a profile. The id is free text (a
- *  custom endpoint is legal); the ▾ list suggests the profile's available
- *  models (SDK listing) narrowed to its provider. Errors (duplicate, empty,
- *  fourth model) show inline; success closes the dialog and the card
- *  re-renders via the profilesChanged broadcast. */
-function openAddModelDialog(name: string, provider?: string): void {
-	document.querySelector(".dialog-overlay")?.remove();
-	const overlay = el("div", "dialog-overlay");
-	const box = el("div", "dialog-box dialog-form");
-	box.append(el("div", "dialog-title", `Add model to '${name}'`));
-	const row = el("label", "form-row");
-	row.append(el("span", "form-label", "Model"));
-	const field = createModelField("model id — pick or type any");
-	row.append(field.wrap);
-	attachModelPicker({
-		input: field.input,
-		toggle: field.toggle,
-		load: () => window.pi.listProfileModels(name, provider || undefined),
-	});
-	const errorRow = el("div", "form-error");
-	const buttons = el("div", "dialog-buttons");
-	const add = el("button", "dialog-btn dialog-btn-primary", "Add");
-	const cancel = el("button", "dialog-btn", "Cancel");
-	const submit = (): void => {
-		const model = field.input.value.trim();
-		if (!model) {
-			errorRow.textContent = "Model is required.";
-			return;
-		}
-		window.pi
-			.addProfileModel(name, model)
-			.then(() => overlay.remove())
-			.catch((err) => {
-				errorRow.textContent = String((err as Error).message ?? err);
-			});
-	};
-	add.addEventListener("click", submit);
-	field.input.addEventListener("keydown", (e) => {
-		// The suggestion popup (document-level capture handler) owns Enter when open.
-		const pickerOpen = !!document.querySelector(".model-picker-popup");
-		if (e.key === "Enter" && !pickerOpen) submit();
-		if (e.key === "Escape" && !pickerOpen) overlay.remove();
-	});
-	cancel.addEventListener("click", () => overlay.remove());
-	buttons.append(add, cancel);
-	box.append(row, errorRow, buttons);
-	overlay.append(box);
-	overlay.addEventListener("mousedown", (e) => {
-		if (e.target === overlay) overlay.remove();
-	});
-	document.body.append(overlay);
-	field.input.focus();
 }
 
-type Categories = { label: string; pane: HTMLElement }[];
+interface Pane {
+	title: string;
+	sub: string;
+	group: string;
+	el: HTMLElement;
+	badge?: string;
+}
+
+const THEME_MODES: { mode: ThemeMode; label: string; glyph: string }[] = [
+	{ mode: "dark", label: "Midnight", glyph: "moon" },
+	{ mode: "light", label: "Daylight", glyph: "sun" },
+	{ mode: "system", label: "System", glyph: "monitor" },
+];
+
+const PERMISSION_MODES: { mode: PermissionMode; label: string; sub: string; glyph: string; rec?: boolean }[] = [
+	{
+		mode: "plan",
+		label: "Read only",
+		sub: "Files can be opened; writes and commands are refused.",
+		glyph: "shield",
+	},
+	{
+		mode: "auto",
+		label: "Ask before edits",
+		sub: "Every write and command waits for approval. The safe default.",
+		glyph: "lock",
+		rec: true,
+	},
+	{
+		mode: "acceptEdits",
+		label: "Auto-edit files",
+		sub: "File edits run freely; commands and network calls still ask.",
+		glyph: "pencil",
+	},
+	{
+		mode: "bypass",
+		label: "Bypass permissions",
+		sub: "Everything runs unattended. Only use in a sandbox you trust.",
+		glyph: "bolt",
+	},
+];
+
+const FLOORS = [13000, 16384, 24576, 32768, 65536];
+const CAPS: (number | null)[] = [null, 131072, 262144, 524288, 1048576];
+
+function kb(n: number): string {
+	if (n >= 1024 * 1024) return `${Math.round(n / (1024 * 1024))}M`;
+	if (n >= 1024) return `${Math.round(n / 1024)}k`;
+	return String(n);
+}
+
+/** `12500` → `12.5k`: the token counts share one compact notation. */
+function toks(n: number): string {
+	return n >= 1000 ? `${(n / 1000).toFixed(n % 1000 === 0 ? 0 : 1)}k` : String(n);
+}
 
 function init(): void {
-	const root = $<HTMLElement>("#settings-root");
-	const profileForm = new ProfileForm($<HTMLElement>("#modal-root"));
+	ensureSprite();
+
+	const root = $("#settings-root");
+	root.replaceChildren();
+
+	const profileForm = new ProfileForm($("#modal-root"));
+
+	// ------------------------------------------------------------------
+	// shell: nav · content
+	// ------------------------------------------------------------------
 
 	const layout = el("div", "settings-layout");
-	const nav = el("div", "settings-nav");
-	const content = el("div", "settings-content");
-	layout.append(nav, content);
+	const sidebar = el("aside", "settings-nav");
+	const content = el("main", "settings-content");
+	layout.append(sidebar, content);
 	root.append(layout);
 
-	const navItems = new Map<string, HTMLButtonElement>();
-	const selectCategory = (label: string, categories: Categories) => {
-		for (const [name, item] of navItems) item.classList.toggle("settings-nav-item-active", name === label);
-		for (const category of categories) category.pane.hidden = category.label !== label;
-	};
+	const searchWrap = el("div", "sx-search-wrap");
+	const search = el("input", "sx-search") as HTMLInputElement;
+	search.type = "search";
+	search.placeholder = "Search settings";
+	searchWrap.append(icon("search", "sm"), search);
+	sidebar.append(searchWrap);
 
-	// ---- Profiles pane ----
-	const profilesPane = el("div", "settings-pane");
-	const toolbar = el("div", "settings-toolbar");
-	const profilesGrid = el("div", "settings-grid");
-	profilesPane.append(toolbar, profilesGrid);
+	const nav = el("nav", "sx-nav");
+	sidebar.append(nav);
 
-	let selected: string | null = null; // active card key; null = nothing selected
-
-	const editBtn = el("button", "dialog-btn", "Edit") as HTMLButtonElement;
-	const deleteBtn = el("button", "dialog-btn", "Delete") as HTMLButtonElement;
-	const defaultBtn = el("button", "dialog-btn", "Set Default") as HTMLButtonElement;
-	const addBtn = el("button", "dialog-btn dialog-btn-primary", "Add");
-	const toolbarSpacer = el("div", "settings-toolbar-spacer");
-
-	const refreshToolbar = () => {
-		editBtn.disabled = selected === null;
-		deleteBtn.disabled = selected === null;
-		defaultBtn.disabled = selected === null;
-	};
-
-	addBtn.addEventListener("click", () => profileForm.openCreate());
-	editBtn.addEventListener("click", () => {
-		if (selected !== null) profileForm.openEdit(selected);
-	});
-	deleteBtn.addEventListener("click", () => {
-		if (selected !== null) profileForm.openDelete(selected);
-	});
-	defaultBtn.addEventListener("click", () => {
-		if (selected !== null) void window.pi.setDefaultProfile(selected).catch((err) => console.warn("[settings] setDefault failed", err));
-	});
-	// Add/Edit on the left, destructive/default actions pushed to the right.
-	toolbar.append(addBtn, editBtn, toolbarSpacer, deleteBtn, defaultBtn);
-
-	const renderProfiles = (data: ProfilesDataDTO) => {
-		if (selected !== null && !data.profiles[selected]) selected = null;
-		refreshToolbar();
-
-		profilesGrid.replaceChildren();
-
-		const makeCard = (name: string, profile: ProfileDTO, isDefault: boolean) => {
-			const card = el("button", "settings-card");
-
-			const head = el("div", "settings-card-head");
-			head.append(el("span", "settings-card-name", name));
-			if (isDefault) head.append(el("span", "settings-card-badge", "Default"));
-			card.append(head);
-
-			if (profile.provider) card.append(el("div", "settings-card-meta", profile.provider));
-
-			// Configured models as chips: the active one is highlighted, clicking
-			// another makes it the default, right-clicking opens a row menu (Set as
-			// default / Remove — the explicit gesture), and every chip carries a ×
-			// that removes the model (deleting the default promotes the next one).
-			// Cards re-render via the profilesChanged broadcast, so no manual
-			// refresh here.
-			const models = profile.models ?? [];
-			const chips = el("div", "settings-card-models");
-			const makeChip = (model: string, isActive: boolean) => {
-				const chip = el("span", isActive ? "model-chip model-chip-active" : "model-chip");
-				chip.append(el("span", "model-chip-label", model));
-				if (!isActive) {
-					chip.title = "Set as default model";
-					chip.addEventListener("click", (e) => {
-						e.stopPropagation(); // the card is a button — don't treat this as selecting it
-						void window.pi
-							.setProfileDefaultModel(name, model)
-							.catch((err) => console.warn(`[settings] setDefaultModel failed for '${name}'`, err));
-					});
-				}
-				const setDefault = (): void => {
-					if (isActive) return;
-					void window.pi
-						.setProfileDefaultModel(name, model)
-						.catch((err) => console.warn(`[settings] setDefaultModel failed for '${name}'`, err));
-				};
-				const remove = (): void => {
-					void window.pi
-						.removeProfileModel(name, model)
-						.catch((err) => console.warn(`[settings] removeModel failed for '${name}'`, err));
-				};
-				chip.addEventListener("contextmenu", (e) => {
-					openModelRowMenu(e, { isDefault: isActive, onDefault: setDefault, onRemove: remove });
-				});
-				const removeBtn = el("span", "model-chip-x", "×");
-				removeBtn.title = "Remove model";
-				removeBtn.addEventListener("click", (e) => {
-					e.stopPropagation();
-					remove();
-				});
-				chip.append(removeBtn);
-				return chip;
-			};
-			for (const model of models.slice(0, MAX_MODEL_CHIPS)) chips.append(makeChip(model, model === profile.model));
-			if (models.length > MAX_MODEL_CHIPS) chips.append(el("span", "model-chip", `+${models.length - MAX_MODEL_CHIPS}`));
-			if (!models.length && profile.model) chips.append(makeChip(profile.model, true));
-			if (!models.length && !profile.model) chips.append(el("span", "settings-card-empty", "no models configured"));
-			if (models.length < MAX_PROFILE_MODELS) {
-				const addChip = el("span", "model-chip model-chip-add", "+ model");
-				addChip.title = "Add a model to this profile";
-				addChip.addEventListener("click", (e) => {
-					e.stopPropagation();
-					openAddModelDialog(name, profile.provider);
-				});
-				chips.append(addChip);
-			}
-			card.append(chips);
-
-			if (name === selected) card.classList.add("settings-card-selected");
-			card.addEventListener("click", () => {
-				selected = name;
-				refreshToolbar();
-				for (const existing of profilesGrid.children) existing.classList.toggle("settings-card-selected", existing === card);
-			});
-			card.addEventListener("dblclick", () => profileForm.openEdit(name));
-			profilesGrid.append(card);
-		};
-
-		const names = Object.keys(data.profiles).sort((a, b) => a.localeCompare(b));
-		if (!names.length)
-			profilesGrid.append(el("div", "settings-empty", "No profiles yet — add one and click Set Default so new tabs start under it."));
-		for (const name of names) {
-			const profile = data.profiles[name];
-			if (profile) makeCard(name, profile, data.default === name);
-		}
-	};
-
-	// ---- Appearance pane ----
-	const appearancePane = el("div", "settings-pane");
-	appearancePane.append(el("div", "settings-section-title", "Theme"));
-	const themeRow = el("div", "settings-radio-row");
-	void window.pi
-		.getSettings()
-		.then((settings) => {
-			for (const { label, mode } of THEME_MODES) {
-				const radio = el("label", "settings-radio");
-				const input = el("input") as HTMLInputElement;
-				input.type = "radio";
-				input.name = "theme";
-				input.checked = settings.theme === mode;
-				input.addEventListener("change", () => {
-					if (input.checked) void window.pi.setTheme(mode).catch((err) => console.warn("[settings] setTheme failed", err));
-				});
-				radio.append(input, el("span", undefined, label));
-				themeRow.append(radio);
-			}
-		})
-		.catch((err) => console.warn("[settings] getSettings failed", err));
-	appearancePane.append(themeRow);
-
-	// ---- Permissions pane ----
-	// Default tool-permission mode for new tabs. The live per-tab switch lives
-	// in the chat box's bottom strip (dropdown / Shift+Tab / /permissions);
-	// this only seeds the mode each new tab starts with.
-	// Plain text glyphs (like ⋯, ✎, ◈ elsewhere) — ⚡ and ⏸ would
-	// render as fixed-color emoji and ignore the per-mode CSS tint.
-	const PERMISSION_CHOICES: { label: string; mode: PermissionMode; glyph: string; desc: string }[] = [
-		{ label: "Bypass", mode: "bypass", glyph: "»", desc: "Every tool runs without asking — pi's classic behavior." },
-		{ label: "Accept edits", mode: "acceptEdits", glyph: "✓", desc: "File edits run freely; shell commands and other tools ask first." },
-		{ label: "Auto mode", mode: "auto", glyph: "◎", desc: "In-project reads and edits run unattended; everything else is judged by an action classifier, with blocks offered for override." },
-		{ label: "Plan mode", mode: "plan", glyph: "∥", desc: "Read-only research — edits and changing shell commands are blocked." },
-	];
-	const permissionsPane = el("div", "settings-pane");
-	permissionsPane.append(el("div", "settings-section-title", "Permissions"));
-	const permissionCards = el("div", "permission-cards");
-	void window.pi
-		.getSettings()
-		.then((settings) => {
-			for (const { label, mode, glyph, desc } of PERMISSION_CHOICES) {
-				// Label-wrapped hidden radio: native group semantics, card styling.
-				const card = el("label", `permission-card permission-card-${mode}`);
-				const input = el("input") as HTMLInputElement;
-				input.type = "radio";
-				input.name = "defaultPermissionMode";
-				input.checked = settings.defaultPermissionMode === mode;
-				input.addEventListener("change", () => {
-					if (input.checked)
-						void window.pi.setDefaultPermissionMode(mode).catch((err) => console.warn("[settings] setDefaultPermissionMode failed", err));
-				});
-				const body = el("div", "permission-card-body");
-				body.append(el("div", "permission-card-title", label), el("div", "permission-card-desc", desc));
-				card.append(input, el("span", "permission-card-icon", glyph), body, el("span", "permission-card-check", "✓"));
-				permissionCards.append(card);
-			}
-		})
-		.catch((err) => console.warn("[settings] getSettings failed", err));
-	permissionsPane.append(
-		permissionCards,
-		el(
-			"div",
-			"settings-hint",
-			"New tabs start with the selected mode. Each chat box has a permission dropdown in its bottom button strip; Shift+Tab cycles bypass → accept edits → plan mode, or type /permissions in the chat.",
-		),
+	const foot = el("div", "sx-foot");
+	const footText = el("div", "sx-foot-text");
+	footText.append(
+		el("span", undefined, "Settings live in"),
+		el("span", "sx-foot-path", "~/.pi/agent/settings.json"),
 	);
+	foot.append(el("span", "sx-foot-dot"), footText);
+	sidebar.append(foot);
 
-	// ---- Compaction pane ----
-	// Mirrors the roam TUI /settings compaction rows. One file — the base
-	// ~/.pi/agent/settings.json — in two blocks: the on/off flag is upstream's
-	// `compaction.enabled`, threshold/floor/cap live in the roam block.
-	const compactionPane = el("div", "settings-pane");
-	compactionPane.append(el("div", "settings-section-title", "Compaction"));
+	const paneHost = el("div", "sx-pane");
+	content.append(paneHost);
 
-	const THRESHOLD_CHOICES = [70, 80, 85, 90, 95];
-	const FLOOR_CHOICES = [13000, 16384, 24576, 32768, 65536];
-	const CAP_CHOICES: (number | null)[] = [null, 131072, 262144, 524288, 1048576];
+	const panes: Pane[] = [];
+	let current = "";
 
-	const makeSelect = (choices: (number | null)[], labelFor: (v: number | null) => string): HTMLSelectElement => {
-		const select = el("select", "form-input") as HTMLSelectElement;
-		for (const choice of choices) {
-			const opt = el("option", undefined, labelFor(choice)) as HTMLOptionElement;
-			opt.value = choice === null ? "" : String(choice);
-			select.append(opt);
+	const paneIcon = (title: string): string =>
+		({
+			Appearance: "sun",
+			Permissions: "shield",
+			Compaction: "cube",
+			Profiles: "bot",
+			Editors: "code",
+			Shortcuts: "keyboard",
+			MCP: "plug",
+			"About Roam": "info",
+		})[title] ?? "gear";
+
+	const renderNav = (filter = ""): void => {
+		nav.replaceChildren();
+		const needle = filter.trim().toLowerCase();
+		let lastGroup = "";
+		for (const pane of panes) {
+			if (needle && !`${pane.title} ${pane.sub} ${pane.group}`.toLowerCase().includes(needle)) continue;
+			if (pane.group !== lastGroup) {
+				lastGroup = pane.group;
+				nav.append(el("div", "sx-group", pane.group));
+			}
+			const item = button("sx-item");
+			item.dataset.pane = pane.title;
+			item.append(icon(paneIcon(pane.title)), el("span", "sx-item-label", pane.title));
+			if (pane.badge) item.append(el("span", "sx-item-badge", pane.badge));
+			item.addEventListener("click", () => select(pane.title));
+			item.classList.toggle("sx-item-on", pane.title === current);
+			nav.append(item);
 		}
-		return select;
+		if (!nav.childElementCount) nav.append(el("div", "sx-nav-empty", "No setting matches"));
 	};
 
-	/** Set a select to the current value, offering it as an extra option when
-	 *  it is outside the TUI's preset list (edited settings.json etc.). */
-	const selectSync = (select: HTMLSelectElement, value: number | null): void => {
-		const key = value === null ? "" : String(value);
-		if (![...select.options].some((o) => o.value === key)) {
-			const opt = el("option", undefined, value === null ? "(unset)" : String(value)) as HTMLOptionElement;
-			opt.value = key;
-			select.append(opt);
+	const select = (title: string): void => {
+		const pane = panes.find((p) => p.title === title);
+		if (!pane) return;
+		current = title;
+		for (const item of [...nav.querySelectorAll<HTMLElement>(".sx-item")]) {
+			item.classList.toggle("sx-item-on", item.dataset.pane === title);
 		}
-		select.value = key;
+		const head = el("div", "sx-head");
+		head.append(el("h2", "sx-title", pane.title), el("p", "sx-sub", pane.sub));
+		paneHost.replaceChildren(head, pane.el);
+		content.scrollTop = 0;
 	};
 
-	const settingRow = (labelText: string, control: HTMLElement, caption: string): HTMLElement => {
-		const row = el("label", "settings-field");
-		const label = el("span", "settings-field-label", labelText);
-		label.append(control);
-		row.append(label, el("div", "settings-caption", caption));
+	const addPane = (title: string, sub: string, group: string, body: HTMLElement, badge?: string): void => {
+		let wrap = body;
+		if (!body.classList.contains("sx-pane-body")) {
+			wrap = document.createElement("div");
+			wrap.className = "sx-pane-body";
+			wrap.append(body);
+		}
+		panes.push({ title, sub, group, el: wrap, badge });
+	};
+
+	// ------------------------------------------------------------------
+	// controls
+	// ------------------------------------------------------------------
+
+	const card = (title?: string): HTMLElement => {
+		const box = el("div", "sx-card");
+		if (title) box.append(el("div", "sx-card-title", title));
+		return box;
+	};
+
+	const rowEl = (label: string, sub: string | null, control?: HTMLElement): HTMLElement => {
+		const row = el("div", "sx-row");
+		const main = el("div", "sx-row-main");
+		main.append(el("div", "sx-row-label", label));
+		if (sub) main.append(el("div", "sx-row-sub", sub));
+		row.append(main);
+		if (control) row.append(control);
 		return row;
 	};
 
-	const enabledInput = el("input") as HTMLInputElement;
-	enabledInput.type = "checkbox";
-	const thresholdSelect = makeSelect(THRESHOLD_CHOICES, (v) => `${v}%`);
-	const floorSelect = makeSelect(FLOOR_CHOICES, (v) => `${(v ?? 0).toLocaleString("en-US")} tokens`);
-	const capSelect = makeSelect(CAP_CHOICES, (v) => (v === null ? "No cap" : v.toLocaleString("en-US") + " tokens"));
+	const hint = (text: string): HTMLElement => el("div", "sx-hint", text);
 
-	compactionPane.append(
-		settingRow("Auto-compact", enabledInput, "Compact automatically as the context fills up. Stored under compaction.enabled in ~/.pi/agent/settings.json — shared with pipi sessions."),
-		settingRow("Compact when context reaches", thresholdSelect, "Percent of the model's context window that triggers auto-compaction. Saved in the same file's roam block."),
-		settingRow("Context floor", floorSelect, "Minimum tokens kept available after a compaction — also the hard reserve compaction targets."),
-		settingRow("Context window cap", capSelect, "Treat larger model windows as this many tokens. Applies to pipi sessions too."),
-	);
-
-	const syncCompaction = (s: CompactionSettingsDTO): void => {
-		enabledInput.checked = s.enabled;
-		selectSync(thresholdSelect, s.thresholdPercent);
-		selectSync(floorSelect, s.floorTokens);
-		selectSync(capSelect, s.windowCapTokens);
-	};
-
-	const patchCompaction = (patch: CompactionPatch): void => {
-		void window.pi
-			.setCompactionSettings(patch)
-			.then(syncCompaction)
-			.catch((err) => {
-				console.warn("[settings] compaction update failed", err);
-				// Re-read so the controls stop showing a value that was not applied.
-				void window.pi.getCompactionSettings().then(syncCompaction).catch(() => undefined);
-			});
-	};
-
-	enabledInput.addEventListener("change", () => patchCompaction({ enabled: enabledInput.checked }));
-	thresholdSelect.addEventListener("change", () => patchCompaction({ thresholdPercent: Number(thresholdSelect.value) }));
-	floorSelect.addEventListener("change", () => patchCompaction({ floorTokens: Number(floorSelect.value) }));
-	capSelect.addEventListener("change", () => patchCompaction({ windowCapTokens: capSelect.value === "" ? null : Number(capSelect.value) }));
-	void window.pi.getCompactionSettings().then(syncCompaction).catch((err) => console.warn("[settings] getCompactionSettings failed", err));
-
-	// ---- Editors pane ----
-	// The composer ✎ button (main/editor.ts) spawns `<command> <tempfile>`,
-	// waits for exit, and feeds the file content back into the draft. The
-	// picker lists blocking-GUI editors (probed main-side; VS Code and
-	// GVim/MacVim are always listed, marked "(not installed)" when undetected).
-	const editorsPane = el("div", "settings-pane");
-	editorsPane.append(el("div", "settings-section-title", "Editors"));
-	const editorSelect = el("select", "form-input editor-select") as HTMLSelectElement;
-	// The command is editable: the detected launcher can be wrong (portable
-	// installs, wrapper scripts), and a picker-only UI would leave no way to fix it.
-	const editorCmdInput = el("input", "form-input editor-cmd-input") as HTMLInputElement;
-	editorCmdInput.type = "text";
-	editorCmdInput.spellcheck = false;
-	editorCmdInput.placeholder = 'e.g. /usr/local/bin/code --wait  or  "C:\\Program Files\\Vim\\vim92\\gvim.exe" -f';
-	const editorReset = el("button", "dialog-btn editor-reset", "Reset") as HTMLButtonElement;
-	editorReset.title = "Restore the auto-detected command for this editor";
-	editorReset.disabled = true;
-	// Last probe's detected editors (Reset targets) and the saved command.
-	let installedEditors: { label: string; command: string }[] = [];
-	let editorSaved = "";
-	const persistEditor = (command: string): void => {
-		editorSaved = command;
-		void window.pi
-			.setEditor(command)
-			.then(syncEditor)
-			.catch((err) => console.warn("[settings] setEditor failed", err));
-	};
-	const syncEditor = async (): Promise<void> => {
-		const [installed, settings] = await Promise.all([window.pi.listEditors(), window.pi.getSettings()]);
-		installedEditors = installed;
-		editorSaved = settings.editor;
-		// No system default: the editor must be picked here explicitly.
-		const choices: { label: string; command: string; base: string }[] = installed.map((c) => ({ ...c, base: c.label }));
-		// Keep a hand-edited (or since-uninstalled) command selectable. Its base
-		// label is whatever it was picked from, so Reset can still find it.
-		if (settings.editor && !choices.some((c) => c.command === settings.editor)) {
-			const prevBase = editorSelect.selectedOptions[0]?.dataset.base ?? "";
-			const base = installed.some((c) => c.label === prevBase) ? prevBase : "";
-			choices.push({ label: base ? `${base} (custom)` : `${settings.editor} (custom)`, command: settings.editor, base });
-		}
-		const placeholder = el("option", undefined, choices.length > 0 ? "Select an editor…" : "No editor found") as HTMLOptionElement;
-		placeholder.value = "";
-		placeholder.disabled = true;
-		editorSelect.replaceChildren(
-			placeholder,
-			...choices.map((c) => {
-				const opt = el("option", undefined, c.label) as HTMLOptionElement;
-				opt.value = c.command;
-				opt.dataset.base = c.base;
-				return opt;
-			}),
-		);
-		editorSelect.value = settings.editor;
-		editorCmdInput.value = settings.editor;
-		editorReset.disabled = !settings.editor;
-	};
-	editorSelect.addEventListener("change", () => persistEditor(editorSelect.value));
-	// Don't let the click blur the input first: that would commit the typed text
-	// right before the reset, racing two saves.
-	editorReset.addEventListener("mousedown", (ev) => ev.preventDefault());
-	editorReset.addEventListener("click", () => {
-		// Detected command for the editor this command came from; clearing is the
-		// only meaningful reset for a command that was never auto-detected.
-		const base = editorSelect.selectedOptions[0]?.dataset.base ?? "";
-		persistEditor(installedEditors.find((c) => c.label === base)?.command ?? "");
-	});
-	// Commit on blur/Enter rather than per keystroke: a save rewrites the
-	// settings file and re-runs detection.
-	editorCmdInput.addEventListener("change", () => {
-		const next = editorCmdInput.value.trim();
-		if (next !== editorSaved) persistEditor(next);
-	});
-	editorCmdInput.addEventListener("keydown", (ev) => {
-		if (ev.key === "Enter") {
-			ev.preventDefault();
-			editorCmdInput.blur();
-		} else if (ev.key === "Escape") {
-			editorCmdInput.value = editorSaved;
-			editorCmdInput.blur();
-		}
-	});
-	const editorRow = el("div", "editors-row");
-	editorRow.append(el("span", "editors-label", "Chat draft editor"), editorSelect);
-	const editorCmdRow = el("div", "editors-cmd-row");
-	const editorCmdField = el("div", "editor-cmd-field");
-	editorCmdField.append(editorCmdInput, editorReset);
-	editorCmdRow.append(el("span", "editors-label", "Command"), editorCmdField);
-	editorsPane.append(
-		el("div", "settings-hint", "Used by the ✎ button at the right of the chat input: the draft opens in this editor and the edited text replaces it once the editor quits."),
-		editorRow,
-		editorCmdRow,
-		el(
-			"div",
-			"settings-caption",
-			"Only editors that block until the file is closed are offered (terminal editors cannot run here — no TTY). Installed apps are detected on PATH and in the usual install locations (macOS: /usr/local/bin, /opt/homebrew/bin; Windows: the VS Code, VSCodium, Cursor, Sublime, Zed and Vim install dirs). The app runs `<command> <tempfile>` and waits for exit, so keep the blocking flag (--wait, or -f for GVim). Edit the command for anything the probe cannot find; Reset restores the detected one.",
-		),
-	);
-	void syncEditor().catch((err) => console.warn("[settings] editors list failed", err));
-
-	// Built once: the MCP pane owns its own state and loads on construction, so a
-	// second instance would double every config read.
-	const mcpPane = buildMcpPane();
-
-	const categories: Categories = [
-		{ label: "Profiles", pane: profilesPane },
-		{ label: "Appearance", pane: appearancePane },
-		{ label: "Permissions", pane: permissionsPane },
-		{ label: "Compaction", pane: compactionPane },
-		{ label: "Editors", pane: editorsPane },
-		{ label: "MCP", pane: mcpPane },
-	];
-	for (const { label } of categories) {
-		const item = el("button", "settings-nav-item", label) as HTMLButtonElement;
-		item.addEventListener("click", () => selectCategory(label, categories));
-		navItems.set(label, item);
-		nav.append(item);
+	interface Seg<T> {
+		root: HTMLElement;
+		set: (value: T) => void;
 	}
-	content.append(profilesPane, appearancePane, permissionsPane, compactionPane, editorsPane, mcpPane);
-	selectCategory("Profiles", categories);
 
-	void window.pi.listProfiles().then(renderProfiles).catch((err) => console.warn("[settings] listProfiles failed", err));
-	// Store mutations broadcast from main keep the list fresh across windows.
-	window.pi.onProfilesChanged(renderProfiles);
+	const segEl = <T extends string | number | null>(
+		options: { label: string; value: T; glyph?: string }[],
+		onPick: (value: T) => void,
+		small = false,
+	): Seg<T> => {
+		const box = el("div", small ? "sx-seg sx-seg-sm" : "sx-seg");
+		box.setAttribute("role", "radiogroup");
+		const buttons: HTMLButtonElement[] = [];
+		const set = (value: T): void => {
+			buttons.forEach((b, i) => {
+				const on = options[i]?.value === value;
+				b.classList.toggle("sx-seg-on", on);
+				b.setAttribute("aria-checked", String(on));
+			});
+		};
+		for (const option of options) {
+			const b = button("sx-seg-item");
+			b.setAttribute("role", "radio");
+			if (option.glyph) b.append(icon(option.glyph, "sm"));
+			b.append(el("span", undefined, option.label));
+			b.addEventListener("click", () => {
+				set(option.value);
+				onPick(option.value);
+			});
+			box.append(b);
+			buttons.push(b);
+		}
+		return { root: box, set };
+	};
+
+	interface Toggle {
+		root: HTMLElement;
+		set: (on: boolean) => void;
+	}
+
+	const toggleEl = (on: boolean, onPick: (next: boolean) => void): Toggle => {
+		const b = button("sx-toggle");
+		b.setAttribute("role", "switch");
+		b.append(el("span", "sx-knob"));
+		const set = (next: boolean): void => {
+			b.classList.toggle("sx-toggle-on", next);
+			b.setAttribute("aria-checked", String(next));
+		};
+		set(on);
+		b.addEventListener("click", () => {
+			const next = !b.classList.contains("sx-toggle-on");
+			set(next);
+			onPick(next);
+		});
+		return { root: b, set };
+	};
+
+	const pillButton = (label: string, onClick: () => void, primary = false): HTMLButtonElement => {
+		const b = button(primary ? "sx-btn sx-btn-primary" : "sx-btn", label);
+		b.addEventListener("click", onClick);
+		return b;
+	};
+
+	// ------------------------------------------------------------------
+	// Appearance
+	// ------------------------------------------------------------------
+
+	const appearancePane = el("div", "sx-pane-body");
+	const themeCard = card("Theme");
+	const themeSeg = segEl(
+		THEME_MODES.map((t) => ({ label: t.label, value: t.mode, glyph: t.glyph })),
+		(mode) => void window.pi.setTheme(mode),
+	);
+	themeCard.append(themeSeg.root, hint("System follows the macOS appearance. The switch in the rail flips this setting too."));
+
+	const sidebarValue = el("span", "sx-kv", "—");
+	const filetreeValue = el("span", "sx-kv", "—");
+	const panelCard = card("Panels");
+	panelCard.append(
+		rowEl("History panel", "Width and folded state are remembered; drag the divider to resize.", sidebarValue),
+		rowEl("File tree", "Width and folded state are remembered; drag the divider to resize.", filetreeValue),
+	);
+	appearancePane.append(themeCard, panelCard);
+
+	// ------------------------------------------------------------------
+	// Permissions
+	// ------------------------------------------------------------------
+
+	const permissionsPane = el("div", "sx-pane-body");
+	const permissionCard = card("New sessions start in");
+	const permissionList = el("div", "sx-opt-list");
+	const permissionButtons = new Map<PermissionMode, HTMLButtonElement>();
+	let permissionMode: PermissionMode = "auto";
+
+	const paintPermissions = (): void => {
+		for (const [mode, b] of permissionButtons) b.classList.toggle("sx-opt-on", mode === permissionMode);
+	};
+
+	for (const option of PERMISSION_MODES) {
+		const b = button("sx-opt");
+		b.setAttribute("role", "radio");
+		b.dataset.mode = option.mode;
+		const glyph = el("span", "sx-opt-glyph");
+		glyph.append(icon(option.glyph));
+		const main = el("span", "sx-opt-main");
+		const labelRow = el("span", "sx-opt-label", option.label);
+		if (option.rec) labelRow.append(el("span", "sx-tag", "recommended"));
+		main.append(labelRow, el("span", "sx-opt-sub", option.sub));
+		const check = el("span", "sx-opt-check");
+		check.append(icon("check", "sm"));
+		b.append(glyph, main, check);
+		b.addEventListener("click", () => {
+			permissionMode = option.mode;
+			paintPermissions();
+			void window.pi.setDefaultPermissionMode(option.mode);
+		});
+		permissionList.append(b);
+		permissionButtons.set(option.mode, b);
+	}
+	permissionCard.append(permissionList);
+	permissionsPane.append(
+		permissionCard,
+		hint("Open tabs keep the mode they already run under; this only seeds new sessions."),
+	);
+
+	// ------------------------------------------------------------------
+	// Compaction
+	// ------------------------------------------------------------------
+
+	const compactionPane = el("div", "sx-pane-body");
+	const compactionState: CompactionSettingsDTO = {
+		enabled: true,
+		thresholdPercent: 85,
+		floorTokens: 16384,
+		windowCapTokens: null,
+	};
+	const compactionCard = card();
+	const compactionToggle = toggleEl(compactionState.enabled, (next) => {
+		compactionState.enabled = next;
+		paintCompaction();
+		void window.pi.setCompactionSettings({ enabled: next });
+	});
+	compactionCard.append(
+		rowEl("Auto-compaction", "Summarise older turns before the context window fills up.", compactionToggle.root),
+	);
+
+	const thresholdValue = el("span", "sx-kv sx-range-val", `${compactionState.thresholdPercent}%`);
+	const thresholdRange = el("input", "sx-range") as HTMLInputElement;
+	thresholdRange.type = "range";
+	thresholdRange.min = "50";
+	thresholdRange.max = "95";
+	thresholdRange.step = "5";
+	const thresholdCtl = el("div", "sx-slider");
+	thresholdCtl.append(thresholdRange, thresholdValue);
+	thresholdRange.addEventListener("input", () => {
+		thresholdValue.textContent = `${thresholdRange.value}%`;
+	});
+	thresholdRange.addEventListener("change", () => {
+		const value = Number(thresholdRange.value);
+		compactionState.thresholdPercent = value;
+		void window.pi.setCompactionSettings({ thresholdPercent: value });
+	});
+	const floorSeg = segEl(
+		FLOORS.map((v) => ({ label: toks(v), value: v })),
+		(value) => {
+			compactionState.floorTokens = value;
+			void window.pi.setCompactionSettings({ floorTokens: value });
+		},
+		true,
+	);
+	const capSeg = segEl(
+		CAPS.map((v) => ({ label: v === null ? "No cap" : kb(v), value: v })),
+		(value) => {
+			compactionState.windowCapTokens = value;
+			void window.pi.setCompactionSettings({ windowCapTokens: value });
+		},
+		true,
+	);
+
+	const thresholdRow = rowEl("Trigger at", "Share of the model window that fills before a summary runs.", thresholdCtl);
+	const floorRow = rowEl("Keep at least", "The context never compacts below this many tokens.", floorSeg.root);
+	const capRow = rowEl("Window cap", "Ignore model windows larger than this when budgeting.", capSeg.root);
+	compactionCard.append(thresholdRow, floorRow, capRow);
+	compactionPane.append(compactionCard, hint("Threshold, floor and cap are shared with the pipi CLI through ~/.pi/agent/settings.json."));
+
+	const paintCompaction = (): void => {
+		const off = !compactionState.enabled;
+		for (const row of [thresholdRow, floorRow, capRow]) row.classList.toggle("sx-row-off", off);
+		compactionToggle.set(compactionState.enabled);
+		thresholdRange.value = String(compactionState.thresholdPercent);
+		thresholdValue.textContent = `${compactionState.thresholdPercent}%`;
+		floorSeg.set(compactionState.floorTokens);
+		capSeg.set(compactionState.windowCapTokens);
+	};
+
+	// ------------------------------------------------------------------
+	// Editors
+	// ------------------------------------------------------------------
+
+	const editorsPane = el("div", "sx-pane-body");
+	const editorsCard = card("External editor");
+	const editorList = el("div", "sx-opt-list");
+	const editorButtons = new Map<string, HTMLButtonElement>();
+	let editorCommand = "";
+	// The card the user picked, remembered separately from the committed text so
+	// Reset can restore *that* editor's command instead of re-selecting the
+	// first detected one (which would look like an editor switch).
+	let selectedEditor = "";
+
+	const paintEditors = (): void => {
+		for (const [command, b] of editorButtons) b.classList.toggle("sx-opt-on", command === editorCommand);
+	};
+
+	const commandInput = el("input", "sx-input sx-mono") as HTMLInputElement;
+	commandInput.type = "text";
+	commandInput.placeholder = "code --wait";
+	commandInput.spellcheck = false;
+	const commitEditor = (): void => {
+		editorCommand = commandInput.value.trim();
+		paintEditors();
+		void window.pi.setEditor(editorCommand);
+	};
+	commandInput.addEventListener("change", commitEditor);
+
+	// The command field accepts any binary, so a typo can leave the editor chord
+	// dead with no way back short of retyping. Reset only rewrites the command —
+	// back to the picked editor's own command, or the first detected one when no
+	// card is selected — and never changes which editor is selected.
+	// A command that matches no installed editor has no card to restore, so Reset
+	// falls back to the value this window loaded (an undo of the edit) and stays
+	// without any editor highlighted — the selection never moves.
+	let initialCommand = "";
+	const resetTarget = (): string => selectedEditor || initialCommand;
+	const resetCommand = button("sx-btn sx-btn-quiet", "Reset");
+	resetCommand.title = "Restore this editor's command";
+	const paintReset = (): void => {
+		resetCommand.disabled = commandInput.value.trim() === resetTarget();
+	};
+	resetCommand.addEventListener("click", () => {
+		commandInput.value = resetTarget();
+		editorCommand = resetTarget();
+		paintEditors();
+		paintReset();
+		void window.pi.setEditor(editorCommand);
+	});
+	commandInput.addEventListener("input", paintReset);
+	const commandRow = el("div", "sx-control-row");
+	commandRow.append(commandInput, resetCommand);
+
+	const addEditorOption = (option: EditorOptionDTO): void => {
+		const b = button("sx-opt");
+		b.setAttribute("role", "radio");
+		b.dataset.command = option.command;
+		const glyph = el("span", "sx-opt-glyph");
+		glyph.append(icon("code"));
+		const main = el("span", "sx-opt-main");
+		main.append(el("span", "sx-opt-label", option.label), el("span", "sx-opt-sub sx-mono", option.command));
+		const check = el("span", "sx-opt-check");
+		check.append(icon("check", "sm"));
+		b.append(glyph, main, check);
+		b.addEventListener("click", () => {
+			selectedEditor = option.command;
+			editorCommand = option.command;
+			commandInput.value = option.command;
+			paintEditors();
+			paintReset();
+			void window.pi.setEditor(option.command);
+		});
+		editorList.append(b);
+		editorButtons.set(option.command, b);
+	};
+
+	editorsCard.append(editorList);
+	editorsCard.append(rowEl("Command", "Opened with ⌘⌥E; anything the shell can run works.", commandRow));
+	editorsPane.append(
+		editorsCard,
+		hint("Only editors that block until the file closes can be used — the draft is re-read on exit."),
+	);
+
+	// ------------------------------------------------------------------
+	// Shortcuts
+	// ------------------------------------------------------------------
+
+	const shortcutsPane = el("div", "sx-pane-body");
+	const shortcutGroups: { title: string; items: [string, string][] }[] = [
+		{
+			title: "General",
+			items: [
+				["⌘K", "Command palette"],
+				["⌘,", "Settings"],
+				["⌘P", "Packages"],
+				["⌘⇧L", "Toggle theme"],
+			],
+		},
+		{
+			title: "Sessions",
+			items: [
+				["⌘N", "New session"],
+				["⌘W", "Close tab"],
+				["⌘⇧F", "Search messages"],
+				["⌘B", "Toggle history panel"],
+			],
+		},
+		{
+			title: "Composer",
+			items: [
+				["⏎", "Send"],
+				["⇧⏎", "New line"],
+				["↑ / ↓", "Recall a prompt"],
+				["⌘⌥E", "Open draft in the editor"],
+			],
+		},
+	];
+	for (const group of shortcutGroups) {
+		const box = card(group.title);
+		const grid = el("div", "sx-sc-grid");
+		for (const [keys, label] of group.items) {
+			const item = el("div", "sx-sc-item");
+			item.append(el("span", "sx-sc-label", label), el("kbd", "sx-kbd", formatKeyHints(keys)));
+			grid.append(item);
+		}
+		box.append(grid);
+		shortcutsPane.append(box);
+	}
+	shortcutsPane.append(hint("Chords render per platform; the palette lists every command with its chord."));
+
+	// ------------------------------------------------------------------
+	// About
+	// ------------------------------------------------------------------
+
+	const aboutPane = el("div", "sx-pane-body");
+	const params = new URLSearchParams(location.search);
+	const desktopVersion = params.get("desktop") ?? "";
+	const sdkVersion = params.get("sdk") ?? "";
+
+	const aboutCard = el("div", "sx-about");
+	const aboutBody = el("div", "sx-about-body");
+	const nameLine = el("div", "sx-about-name", "Roam");
+	if (desktopVersion) nameLine.append(el("span", "sx-badge", desktopVersion));
+	const aboutLinks = el("div", "sx-about-links");
+	aboutLinks.append(pillButton("About window", () => void window.pi.openSubWindow("about")));
+	aboutBody.append(
+		nameLine,
+		el("div", "sx-about-tag", "An agent workspace for your code."),
+		aboutLinks,
+	);
+	aboutCard.append(el("div", "sx-about-orb", "R"), aboutBody);
+
+	const versions = card();
+	const kv = (label: string, value: string): HTMLElement => {
+		const line = el("div", "sx-kv-row");
+		line.append(el("span", "sx-kv-label", label), el("span", "sx-kv", value));
+		return line;
+	};
+	if (sdkVersion) versions.append(kv("SDK", sdkVersion));
+	versions.append(kv("Settings", "~/.pi/agent/settings.json"));
+	aboutPane.append(aboutCard, versions);
+
+	// ------------------------------------------------------------------
+	// Profiles
+	// ------------------------------------------------------------------
+
+	const profilesPane = el("div", "sx-pane-body");
+	const profilesBar = el("div", "sx-pane-actions");
+	profilesBar.append(
+		el("div", "sx-pane-lead", "Each profile is a provider, a key and the models it may run."),
+		pillButton("New profile", () => profileForm.openCreate(), true),
+	);
+	const profileList = el("div", "sx-profile-list");
+	profilesPane.append(profilesBar, profileList);
+
+	const removeModel = async (name: string, model: string): Promise<void> => {
+		await window.pi.removeProfileModel(name, model);
+		await refreshProfiles();
+	};
+
+	const modelRow = (profileName: string, model: string, isDefault: boolean, count: number): HTMLElement => {
+		const row = el("div", "sx-mrow");
+		row.dataset.profile = profileName;
+		row.dataset.model = model;
+		if (isDefault) row.classList.add("sx-mrow-default");
+		row.append(el("span", "sx-mrow-name", model));
+		if (isDefault) row.append(el("span", "sx-mrow-tag", "default"));
+		if (count > 1) {
+			const remove = button("sx-mrow-x");
+			remove.title = "Remove model";
+			remove.setAttribute("aria-label", `Remove ${model}`);
+			remove.append(icon("x", "sm"));
+			remove.addEventListener("click", (event) => {
+				event.stopPropagation();
+				void removeModel(profileName, model);
+			});
+			row.append(remove);
+		}
+		const makeDefault = (): void => {
+			void window.pi.setProfileDefaultModel(profileName, model).then(() => refreshProfiles());
+		};
+		row.addEventListener("click", () => {
+			if (!isDefault) makeDefault();
+		});
+		row.addEventListener("contextmenu", (event) => {
+			openModelRowMenu(event, {
+				isDefault,
+				canRemove: count > 1,
+				onDefault: makeDefault,
+				onRemove: () => void removeModel(profileName, model),
+			});
+		});
+		return row;
+	};
+
+	/** Inline "add a model" field: opens the same suggestion popup as the form. */
+	const addModelRow = (name: string, provider: string, existing: string[]): HTMLElement => {
+		const row = el("div", "sx-mrow sx-mrow-add");
+		const field = createModelField("add a model id — pick or type any");
+		const commit = (id: string): void => {
+			const value = id.trim();
+			if (!value) return;
+			field.input.value = value;
+			void window.pi.addProfileModel(name, value).then(() => refreshProfiles());
+		};
+		attachModelPicker({
+			input: field.input,
+			toggle: field.toggle,
+			load: () => window.pi.listProfileModels(name, provider),
+			onPicked: (id) => {
+				field.input.value = id;
+			},
+		});
+		const add = button("sx-mrow-add-go", "Add");
+		add.disabled = existing.length >= 3;
+		add.title = existing.length >= 3 ? "A profile keeps up to three models" : "Add this model";
+		add.addEventListener("click", () => commit(field.input.value));
+		field.input.addEventListener("keydown", (event) => {
+			if (event.key === "Enter") {
+				event.preventDefault();
+				commit(field.input.value);
+			}
+		});
+		row.append(field.wrap, add);
+		return row;
+	};
+
+	const profileCard = (name: string, profile: ProfileDTO, isDefault: boolean): HTMLElement => {
+		const box = el("div", "sx-profile");
+		box.dataset.profile = name;
+
+		const head = el("div", "sx-profile-head");
+		const tile = el("span", "sx-profile-ic");
+		tile.append(icon("bot", "sm"));
+		const mainCol = el("div", "sx-profile-main");
+		const title = el("div", "sx-profile-title");
+		title.append(el("span", "sx-profile-name", name));
+		if (isDefault) title.append(el("span", "sx-badge", "default"));
+
+		const meta = el("div", "sx-profile-meta");
+		meta.append(el("span", undefined, profile.provider ?? "no provider"), el("span", "sx-meta-sep", "·"));
+		meta.append(el("span", profile.hasToken ? "sx-token-ok" : "sx-token-off", profile.hasToken ? "token saved" : "no token"));
+		if (profile.url) meta.append(el("span", "sx-meta-sep", "·"), el("span", undefined, profile.url));
+		mainCol.append(title, meta);
+
+		const actions = el("div", "sx-profile-actions");
+		if (!isDefault) {
+			actions.append(pillButton("Make default", () => void window.pi.setDefaultProfile(name).then(() => refreshProfiles())));
+		}
+		actions.append(
+			pillButton("Edit", () => profileForm.openEdit(name)),
+			pillButton("Delete", () => profileForm.openDelete(name)),
+		);
+		head.append(tile, mainCol, actions);
+		box.append(head);
+
+		const models = el("div", "sx-models");
+		const ids = profile.models ?? [];
+		if (ids.length === 0) models.append(el("div", "sx-models-empty", "No models configured yet"));
+		const modelDefault = profile.model ?? ids[0];
+		for (const model of ids) models.append(modelRow(name, model, model === modelDefault, ids.length));
+		models.append(addModelRow(name, profile.provider ?? "", ids));
+		box.append(models);
+		return box;
+	};
+
+	let profilesData: ProfilesDataDTO = { profiles: {} };
+
+	const refreshProfiles = async (): Promise<void> => {
+		profilesData = await window.pi.listProfiles();
+		const names = Object.keys(profilesData.profiles).sort((a, b) => {
+			if (a === profilesData.default) return -1;
+			if (b === profilesData.default) return 1;
+			return a.localeCompare(b);
+		});
+		profileList.replaceChildren();
+		if (names.length === 0) {
+			const empty = el("div", "sx-empty");
+			empty.append(
+				el("div", "sx-empty-title", "No profiles yet"),
+				el("div", "sx-empty-sub", "A profile is a provider, credentials and the models it may run."),
+				pillButton("Create the first profile", () => profileForm.openCreate(), true),
+			);
+			profileList.append(empty);
+		}
+		for (const name of names) {
+			const profile = profilesData.profiles[name];
+			if (profile) profileList.append(profileCard(name, profile, name === profilesData.default));
+		}
+		const pane = panes.find((p) => p.title === "Profiles");
+		if (pane) {
+			pane.badge = names.length ? String(names.length) : undefined;
+			renderNav(search.value);
+		}
+	};
+
+	// ------------------------------------------------------------------
+	// assembly + boot
+	// ------------------------------------------------------------------
+
+	addPane("Appearance", "How the workspace looks.", "General", appearancePane);
+	addPane("Permissions", "What new sessions may do without asking.", "General", permissionsPane);
+	addPane("Compaction", "When the context window fills, older turns are summarised.", "General", compactionPane);
+	addPane(
+		"Profiles",
+		"Providers, keys and the models each one may run. New tabs resolve a profile from their folder.",
+		"Sessions",
+		profilesPane,
+	);
+	addPane("Editors", "Where the editor chord sends the draft.", "Sessions", editorsPane);
+	addPane("Shortcuts", "Every chord the window listens for.", "Sessions", shortcutsPane);
+	addPane("MCP", "Model Context Protocol servers available to every session.", "Extensions", buildMcpPane());
+	addPane("About Roam", "Version, SDK and where settings live.", "About", aboutPane);
+
+	renderNav();
+	const initial = window.location.hash.replace(/^#/, "").toLowerCase();
+	select(panes.find((p) => p.title.toLowerCase() === initial)?.title ?? "Appearance");
+
+	search.addEventListener("input", () => {
+		renderNav(search.value);
+		const needle = search.value.trim();
+		const first = nav.querySelector<HTMLElement>(".sx-item");
+		if (needle && first?.dataset.pane) select(first.dataset.pane);
+	});
+	search.addEventListener("keydown", (event) => {
+		if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+		event.preventDefault();
+		const items = [...nav.querySelectorAll<HTMLElement>(".sx-item")];
+		if (!items.length) return;
+		const index = items.findIndex((item) => item.dataset.pane === current);
+		const next = event.key === "ArrowDown" ? Math.min(items.length - 1, index + 1) : Math.max(0, index - 1);
+		const pane = items[next]?.dataset.pane;
+		if (pane) select(pane);
+	});
+
+	void (async () => {
+		const settings: AppSettingsDTO = await window.pi.getSettings();
+		themeSeg.set(settings.theme);
+		sidebarValue.textContent = `${settings.sidebarWidth}px${settings.sidebarCollapsed ? " · folded" : ""}`;
+		filetreeValue.textContent = `${settings.filetreeWidth}px${settings.filetreeCollapsed ? " · folded" : ""}`;
+		permissionMode = settings.defaultPermissionMode;
+		paintPermissions();
+		editorCommand = settings.editor;
+		initialCommand = settings.editor;
+		commandInput.value = settings.editor;
+
+		const compaction = await window.pi.getCompactionSettings();
+		Object.assign(compactionState, compaction);
+		paintCompaction();
+
+		for (const option of await window.pi.listEditors()) addEditorOption(option);
+		paintEditors();
+		const picked = editorButtons.get(commandInput.value.trim());
+		if (picked) selectedEditor = commandInput.value.trim();
+		paintReset();
+
+		await refreshProfiles();
+	})().catch((err) => console.warn("[settings] load failed", err));
+
+	window.pi.onProfilesChanged(() => void refreshProfiles());
 }
 
 init();

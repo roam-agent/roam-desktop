@@ -13,6 +13,9 @@
  * to the fresh package list, which re-renders the grid.
  */
 import "../styles.css";
+import { ensureSprite } from "./sprite.ts";
+
+ensureSprite();
 import type { PackageDTO, PackageLogEntryDTO, PackageToolsSettingsDTO } from "../../shared/ipc-types.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
@@ -78,27 +81,37 @@ function init(): void {
 	const root = document.querySelector<HTMLElement>("#packages-root");
 	if (!root) return;
 
+	// Same document column as the Settings window: `.sx-pane` owns the
+	// padding, the 720px measure and the top inset, so both windows line up
+	// when they sit side by side.
 	const content = el("div", "settings-content");
+	const pane = el("div", "sx-pane");
+	content.append(pane);
 	root.append(content);
 
-	// Page header: real title + one-line subtitle (kept short; the details live
-	// in the section hints below).
+	// Page header: title + subtitle on the left, the two page actions on the
+	// right of the same row (the prototype's `.pk-head`), so the buttons read
+	// as actions on the document rather than as a second title line.
 	const pkgHeader = el("div", "pkg-header");
-	pkgHeader.append(el("div", "pkg-title", "Packages"));
+	const pkgHeadText = el("div", "pkg-head-text");
+	pkgHeadText.append(el("div", "pkg-title", "Packages"));
 	const pkgSubtitle = el("div", "pkg-subtitle");
 	pkgSubtitle.append("Extensions, skills, prompt templates and themes — installed globally in ");
 	pkgSubtitle.append(el("code", "pkg-code", "~/.pi/agent"));
 	pkgSubtitle.append(", shared by every profile and tab (the same list ");
 	pkgSubtitle.append(el("code", "pkg-code", "pipi"));
 	pkgSubtitle.append(" manages). Open sessions are offered a restart when a change lands; otherwise changes take effect when a new session starts.");
-	pkgHeader.append(pkgSubtitle);
-	content.append(pkgHeader);
+	pkgHeadText.append(pkgSubtitle);
 
 	const pkgToolbar = el("div", "pkg-toolbar");
 	const pkgAddBtn = el("button", "dialog-btn dialog-btn-primary", "Add package") as HTMLButtonElement;
 	const pkgUpdateAllBtn = el("button", "dialog-btn", "Update all") as HTMLButtonElement;
 	pkgToolbar.append(pkgAddBtn, pkgUpdateAllBtn);
-	const pkgStatus = el("div", "pkg-status"); // hidden while empty
+
+	pkgHeader.append(pkgHeadText, pkgToolbar);
+	pane.append(pkgHeader);
+	const pkgStatus = el("div", "pkg-status");
+	pkgStatus.style.display = "none"; // shown by the status renderer while an op runs
 	const pkgStatusText = el("span", "pkg-status-text");
 	// Sits right after the running op's message so the cancel affordance is
 	// where the eye already is; hidden whenever no op runs.
@@ -107,7 +120,7 @@ function init(): void {
 	pkgCancelBtn.style.display = "none";
 	pkgStatus.append(pkgStatusText, pkgCancelBtn);
 	const pkgListBox = el("div", "pkg-list");
-	content.append(pkgToolbar, pkgStatus, pkgListBox);
+	pane.append(pkgStatus, pkgListBox);
 
 	// Activity log: one timestamped line per SDK progress event and per
 	// host-level notice. The record lives main-side, so a window closed
@@ -125,12 +138,12 @@ function init(): void {
 	pkgLogLines.setAttribute("aria-label", "Package activity log");
 	const pkgLogEmpty = el("div", "pkg-log-empty", "Nothing yet — installs, updates and their npm/git output land here.");
 	pkgLogBox.append(pkgLogHead, pkgLogLines, pkgLogEmpty);
-	content.append(pkgLogBox);
+	pane.append(pkgLogBox);
 
 	// Package tools section: where npm/git live (auto-detect on PATH or a manual
 	// binary path) with a live resolved/missing pill per tool.
-	content.append(el("div", "settings-section-title", "Package tools"));
-	content.append(
+	pane.append(el("div", "settings-section-title", "Package tools"));
+	pane.append(
 		el(
 			"div",
 			"settings-hint",
@@ -142,7 +155,7 @@ function init(): void {
 		npm: el("span", "pkg-tool-pill") as HTMLSpanElement,
 		git: el("span", "pkg-tool-pill") as HTMLSpanElement,
 	};
-	content.append(pkgToolRows);
+	pane.append(pkgToolRows);
 
 	let pkgBusy = false; // a mutation is running — every entry point is locked
 	let pkgCancelling = false; // a cancel was requested, the op hasn't settled yet

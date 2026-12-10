@@ -178,7 +178,21 @@ const dialogBridge: DialogBridge = new DialogBridge(
 	(tabId, title, options) => panelStore.promptSelect(tabId, title, options),
 	(tabId, plan) => panelStore.promptPlanReview(tabId, plan),
 );
-const sessionHost: SessionHost = new SessionHost(webContentsForTab, dialogBridge, profileStore, () => settings.defaultPermissionMode);
+const sessionHost: SessionHost = new SessionHost(webContentsForTab, dialogBridge, profileStore, () => settings.defaultPermissionMode, {
+	// Sidebar listing cache: the last finished sweep, so launch and every
+	// focus refresh paint immediately instead of parsing the whole store.
+	cacheFile: path.join(app.getPath("userData"), "session-list-cache.json"),
+	// Sweeps report rows as they parse (partial, then final) — push them to the
+	// window so the very first sweep fills the list progressively.
+	publish: (rows, final) => {
+		if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.push.sessionsRows, rows, final);
+	},
+	// Search sweeps stream their matches the same way: the first hits land in a
+	// few hundred ms and the list keeps filling while the sweep finishes.
+	publishSearch: (query, rows, final) => {
+		if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.push.sessionsSearch, query, rows, final);
+	},
+});
 
 // Provider-login prompts are driven by the Settings window (login is only
 // started from the profile form there).
@@ -341,10 +355,10 @@ function openSettingsWindow(): void {
 		return;
 	}
 	settingsWindow = new BrowserWindow({
-		width: 600,
-		height: 680,
-		minWidth: 480,
-		minHeight: 400,
+		width: 940,
+		height: 760,
+		minWidth: 720,
+		minHeight: 480,
 		title: "Settings",
 		icon: appIcon(),
 		webPreferences,
@@ -352,7 +366,9 @@ function openSettingsWindow(): void {
 	stripWindowMenu(settingsWindow);
 	guardNavigation(settingsWindow);
 	installContextMenu(settingsWindow);
-	settingsWindow.loadFile(path.join(__dirname, "renderer/settings.html"));
+	settingsWindow.loadFile(path.join(__dirname, "renderer/settings.html"), {
+		query: { desktop: app.getVersion(), sdk: sdkVersion },
+	});
 	settingsWindow.on("closed", () => {
 		settingsWindow = null;
 		// Login flows answer from this window; abort them rather than hang.
@@ -396,15 +412,15 @@ function openPackagesWindow(): void {
 	});
 }
 
-/** About window (app menu → About Roam): a small version form, fed via the loadFile query. */
+/** About window (app menu → About Roam): the prototype's brand card, fed via the loadFile query. */
 function openAboutWindow(): void {
 	if (aboutWindow && !aboutWindow.isDestroyed()) {
 		aboutWindow.focus();
 		return;
 	}
 	aboutWindow = new BrowserWindow({
-		width: 420,
-		height: 280,
+		width: 524,
+		height: 470,
 		resizable: false,
 		maximizable: false,
 		title: "About Roam",
@@ -419,6 +435,7 @@ function openAboutWindow(): void {
 			desktop: app.getVersion(),
 			sdk: sdkVersion,
 			electron: process.versions.electron ?? "",
+			chrome: process.versions.chrome ?? "",
 			node: process.versions.node,
 		},
 	});
@@ -556,6 +573,7 @@ function registerIpc(): void {
 		filetreeWidth: settings.filetreeWidth,
 		sidebarCollapsed: settings.sidebarCollapsed,
 		filetreeCollapsed: settings.filetreeCollapsed,
+		pinnedSessions: settings.pinnedSessions,
 		defaultPermissionMode: settings.defaultPermissionMode,
 		packageTools: settings.packageTools,
 	}));
@@ -576,6 +594,11 @@ function registerIpc(): void {
 		await settings.save();
 		// The renderer picks the new palette up via prefers-color-scheme.
 		nativeTheme.themeSource = theme;
+	});
+	ipcMain.handle(IPC.invoke.openSubWindow, async (_e, kind: "settings" | "packages" | "about") => {
+		if (kind === "packages") openPackagesWindow();
+		else if (kind === "about") openAboutWindow();
+		else openSettingsWindow();
 	});
 	ipcMain.handle(IPC.invoke.setEditor, async (_e, command: string) => {
 		settings.editor = command.trim();
@@ -600,6 +623,12 @@ function registerIpc(): void {
 	ipcMain.handle(IPC.invoke.setSidebarCollapsed, async (_e, collapsed: boolean) => {
 		if (typeof collapsed === "boolean") {
 			settings.sidebarCollapsed = collapsed;
+			await settings.save();
+		}
+	});
+	ipcMain.handle(IPC.invoke.setPinnedSessions, async (_e, ids: string[]) => {
+		if (Array.isArray(ids)) {
+			settings.pinnedSessions = ids;
 			await settings.save();
 		}
 	});
@@ -632,6 +661,10 @@ function registerIpc(): void {
 			return false;
 		}
 	});
+
+	// The blank state shows a working folder before any tab exists; with no
+	// remembered session folder it falls back to home.
+	ipcMain.handle(IPC.invoke.homeDirectory, () => homedir());
 
 	ipcMain.handle(IPC.invoke.pickFiles, async () => {
 		if (!mainWindow) return [];

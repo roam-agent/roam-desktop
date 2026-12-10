@@ -1,11 +1,15 @@
 /**
  * about-app.ts — standalone About window (app menu → About Roam).
  *
- * A small read-only version form: desktop app version, @roam-agent/roam-sdk version
- * and the Electron/Node runtimes. The main process passes the values in the
- * loadFile query string, so this page needs no preload bridge or IPC.
+ * Rendered as the prototype's About card: gradient scene, brand orb + name +
+ * version tag, tagline, then a label/value table (Electron · Chromium, SDK,
+ * Node) and a footer. The main process passes the values in the loadFile query
+ * string, so this page needs no preload bridge or IPC.
  */
 import "../styles.css";
+import { ensureSprite } from "./sprite.ts";
+
+ensureSprite();
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
 	const node = document.createElement(tag);
@@ -15,26 +19,36 @@ function el(tag: string, className?: string, text?: string): HTMLElement {
 }
 
 const params = new URLSearchParams(location.search);
+const desktop = params.get("desktop") ?? "";
+const sdk = params.get("sdk") ?? "";
+const electron = params.get("electron") ?? "";
+const chrome = params.get("chrome") ?? "";
+const node = params.get("node") ?? "";
 
-const fields: Array<[string, string]> = [
-	["Desktop version", params.get("desktop") ?? "—"],
-	["@roam-agent/roam-sdk version", params.get("sdk") ?? "—"],
-	["Electron", params.get("electron") ?? "—"],
-	["Node.js", params.get("node") ?? "—"],
-];
+const scene = el("div", "ab-scene");
+const card = el("div", "ab-card");
+const main = el("div", "ab-main");
 
-const form = el("form", "about-form");
-form.append(el("h1", "about-title", "Roam Desktop"));
-for (const [label, value] of fields) {
-	const row = el("label", "about-row");
-	const input = document.createElement("input");
-	input.className = "about-value";
-	input.value = value;
-	input.readOnly = true;
-	// Read-only: focus/typing would suggest editing; clicking only selects.
-	input.tabIndex = -1;
-	row.append(el("span", "about-label", label), input);
-	form.append(row);
-}
+main.append(el("div", "ab-orb", "R"), el("h1", "ab-h1", "Roam"));
 
-document.getElementById("about-root")!.append(form);
+const ver = el("div", "ab-ver");
+ver.append(document.createTextNode(desktop || "—"), el("span", "ab-tag", "stable"));
+main.append(ver, el("p", "ab-tagline", "An agent workspace for your code: sessions, tools and context in one window."));
+
+const kv = el("div", "ab-kv");
+const row = (label: string, value: string, className = "ab-mono"): void => {
+	const line = el("div", "ab-kv-row");
+	line.append(el("span", "ab-kv-label", label), el("b", className, value));
+	kv.append(line);
+};
+if (electron) row("Electron", chrome ? `${electron} · Chromium ${chrome}` : electron);
+if (sdk) row("SDK", `@roam-agent/roam-sdk ${sdk}`);
+if (node) row("Node", node);
+main.append(kv);
+
+const foot = el("div", "ab-foot");
+foot.append(el("span", undefined, `© ${new Date().getFullYear()} Roam`));
+
+card.append(main, foot);
+scene.append(card);
+document.getElementById("about-root")!.append(scene);

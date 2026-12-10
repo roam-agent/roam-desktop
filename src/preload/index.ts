@@ -4,7 +4,7 @@
  */
 
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
-import { IPC, type PiApi } from "../shared/ipc-types.ts";
+import { IPC, type PiApi, type SessionListItemDTO } from "../shared/ipc-types.ts";
 
 function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
 	const listener = (_event: IpcRendererEvent, payload: T) => cb(payload);
@@ -25,7 +25,20 @@ const api: PiApi = {
 	closeTab: (tabId) => ipcRenderer.invoke(IPC.invoke.closeTab, tabId),
 	setTabProfile: (tabId, profileName) => ipcRenderer.invoke(IPC.invoke.setTabProfile, tabId, profileName),
 	listSessions: () => ipcRenderer.invoke(IPC.invoke.listSessions),
+	onSessionsRows: (cb) => {
+		// Two positional args (rows, final), so not the single-payload helper.
+		const listener = (_event: IpcRendererEvent, rows: SessionListItemDTO[], final: boolean) => cb(rows, final);
+		ipcRenderer.on(IPC.push.sessionsRows, listener);
+		return () => ipcRenderer.removeListener(IPC.push.sessionsRows, listener);
+	},
 	searchSessions: (query) => ipcRenderer.invoke(IPC.invoke.searchSessions, query),
+	onSessionsSearch: (cb) => {
+		// Three positional args (query, rows, final), so not the single-payload helper.
+		const listener = (_event: IpcRendererEvent, query: string, rows: SessionListItemDTO[], final: boolean) =>
+			cb(query, rows, final);
+		ipcRenderer.on(IPC.push.sessionsSearch, listener);
+		return () => ipcRenderer.removeListener(IPC.push.sessionsSearch, listener);
+	},
 	deleteSession: (path) => ipcRenderer.invoke(IPC.invoke.deleteSession, path),
 	setModel: (tabId, modelRef) => ipcRenderer.invoke(IPC.invoke.setModel, tabId, modelRef),
 	setThinkingLevel: (tabId, level) => ipcRenderer.invoke(IPC.invoke.setThinkingLevel, tabId, level),
@@ -62,11 +75,13 @@ const api: PiApi = {
 	cleanProfileDir: (name) => ipcRenderer.invoke(IPC.invoke.cleanProfileDir, name),
 	getSettings: () => ipcRenderer.invoke(IPC.invoke.getSettings),
 	setTheme: (theme) => ipcRenderer.invoke(IPC.invoke.setTheme, theme),
+	openSubWindow: (kind) => ipcRenderer.invoke(IPC.invoke.openSubWindow, kind),
 	setEditor: (command) => ipcRenderer.invoke(IPC.invoke.setEditor, command),
 	listEditors: () => ipcRenderer.invoke(IPC.invoke.listEditors),
 	setSidebarWidth: (width) => ipcRenderer.invoke(IPC.invoke.setSidebarWidth, width),
 	setFiletreeWidth: (width) => ipcRenderer.invoke(IPC.invoke.setFiletreeWidth, width),
 	setSidebarCollapsed: (collapsed) => ipcRenderer.invoke(IPC.invoke.setSidebarCollapsed, collapsed),
+	setPinnedSessions: (ids) => ipcRenderer.invoke(IPC.invoke.setPinnedSessions, ids),
 	setFiletreeCollapsed: (collapsed) => ipcRenderer.invoke(IPC.invoke.setFiletreeCollapsed, collapsed),
 	setDefaultPermissionMode: (mode) => ipcRenderer.invoke(IPC.invoke.setDefaultPermissionMode, mode),
 	setPackageTools: (patch) => ipcRenderer.invoke(IPC.invoke.setPackageTools, patch),
@@ -86,6 +101,7 @@ const api: PiApi = {
 	},
 	listDir: (tabId, subpath, prefix) => ipcRenderer.invoke(IPC.invoke.listDir, tabId, subpath, prefix),
 	folderExists: (dir) => ipcRenderer.invoke(IPC.invoke.folderExists, dir),
+	homeDirectory: () => ipcRenderer.invoke(IPC.invoke.homeDirectory),
 	revealPath: (path) => ipcRenderer.invoke(IPC.invoke.revealPath, path),
 	openPath: (path) => ipcRenderer.invoke(IPC.invoke.openPath, path),
 	openExternal: (url) => ipcRenderer.invoke(IPC.invoke.openExternal, url),

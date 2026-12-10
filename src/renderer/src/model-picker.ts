@@ -14,6 +14,7 @@
  */
 
 import type { ProfileModelOptionDTO } from "../../shared/ipc-types.ts";
+import { icon } from "./icons.ts";
 
 type ModelOption = ProfileModelOptionDTO;
 
@@ -37,26 +38,55 @@ export function closeModelPickers(): void {
 }
 
 export interface PopupMenuItem {
-	label: string;
+	label?: string;
 	checked?: boolean;
 	disabled?: boolean;
 	title?: string;
+	/** Sprite symbol name (`"at"` → `#i-at`) drawn left of the label. */
+	icon?: string;
+	/** Right-aligned key hint, e.g. the `@` that also inserts a mention. */
+	hint?: string;
+	/** Draw a hairline separator instead of a row. */
+	separator?: boolean;
 	onSelect?: () => void;
 }
 
 /** Same look and dismiss rules as the composer's `.profile-menu` popups, but
  *  anchored at the pointer for a row's context menu. */
-export function openPopupMenu(x: number, y: number, items: PopupMenuItem[]): void {
+export function openPopupMenu(
+	x: number,
+	y: number,
+	items: PopupMenuItem[],
+	opts: { width?: number } = {},
+): void {
 	openMenu?.remove();
 	const menu = document.createElement("div");
 	menu.className = "profile-menu";
 	menu.style.position = "fixed";
+	if (opts.width) menu.style.width = `${opts.width}px`;
 	for (const entry of items) {
+		if (entry.separator) {
+			const sep = document.createElement("div");
+			sep.className = "profile-menu-sep";
+			menu.append(sep);
+			continue;
+		}
 		const row = document.createElement("div");
 		row.className = "profile-menu-item";
+		if (entry.icon) row.classList.add("profile-menu-with-icon");
 		if (entry.checked) row.classList.add("profile-menu-checked");
 		if (entry.disabled) row.classList.add("profile-menu-disabled");
-		row.textContent = entry.label;
+		if (entry.icon) row.append(icon(entry.icon, "menu-ic"));
+		const label = document.createElement("span");
+		label.className = "profile-menu-label";
+		label.textContent = entry.label ?? "";
+		row.append(label);
+		if (entry.hint) {
+			const hint = document.createElement("span");
+			hint.className = "profile-menu-hint";
+			hint.textContent = entry.hint;
+			row.append(hint);
+		}
 		if (entry.title) row.title = entry.title;
 		if (!entry.disabled) {
 			row.addEventListener("click", () => {

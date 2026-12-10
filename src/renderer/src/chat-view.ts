@@ -14,6 +14,7 @@ import { renderTextCommentBlock } from "./text-comment-view.ts";
 import { renderMarkdownToHtml, enhanceCodeBlocks, escapeHtml } from "./markdown.ts";
 import { notify } from "./dialogs.ts";
 import { renderPanelCard } from "./panel-view.ts";
+import { icon } from "./icons.ts";
 import { store, type ChatItem, type TabState, type ToolBlock } from "./store.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
@@ -59,6 +60,85 @@ export function isCardedBashResult(tab: TabState, item: ChatItem): boolean {
 }
 
 /**
+ * The prototype's tool node: one glyph per tool family, drawn in a small
+ * rounded square at the head of the row.
+ */
+const TOOL_SYMBOLS: Record<string, string> = {
+	read: "file",
+	edit: "pencil",
+	write: "pencil",
+	bash: "terminal",
+	background_task: "terminal",
+	grep: "search",
+	glob: "search",
+	web_search: "search",
+	list: "list",
+	preview_image: "image",
+};
+
+/** Chip tint families: read, grep, bash, edit, everything else. */
+const TOOL_KINDS: Record<string, string> = {
+	read: "read",
+	grep: "grep",
+	glob: "grep",
+	list: "grep",
+	bash: "bash",
+	background_task: "bash",
+	edit: "edit",
+	write: "edit",
+};
+
+function toolNode(name: string, running = false): HTMLElement {
+	const node = el("span", "tool-node");
+	// While the call is in flight the node turns into the prototype's spinner:
+	// the refresh glyph at ic-sm (13px), rotating once per 1.1s (prototype:
+	// <span class="tool-node"><svg class="ic ic-sm spin">). It returns to the
+	// tool's own symbol once the result lands.
+	if (running) {
+		node.append(icon("refresh", "sm", "spin"));
+		return node;
+	}
+	node.append(icon(TOOL_SYMBOLS[name] ?? "cube"));
+	return node;
+}
+
+function toolChip(name: string): HTMLElement {
+	const chip = el("span", "tool-name", name);
+	chip.dataset.kind = TOOL_KINDS[name] ?? "other";
+	return chip;
+}
+
+/**
+ * One line of what the call acted on, the way the prototype labels a row:
+ * a path for the file tools, the sanitised args preview for everything else.
+ */
+/** Which argument names what the call acted on, per tool. */
+const TOOL_SUMMARY_ARG: Record<string, string[]> = {
+	read: ["file_path", "path"],
+	edit: ["file_path", "path"],
+	write: ["file_path", "path"],
+	bash: ["command"],
+	grep: ["pattern"],
+	glob: ["pattern"],
+	list: ["path"],
+	web_search: ["query"],
+};
+
+function toolSummary(
+	tab: TabState,
+	toolCallId: string,
+	name: string,
+	preview: string
+): string {
+	const args = findToolCallArgs(tab, toolCallId);
+	for (const key of TOOL_SUMMARY_ARG[name] ?? []) {
+		const value = (args as Record<string, unknown> | undefined)?.[key];
+		if (typeof value === "string" && value.trim()) return value.trim().split("\n")[0]!.trim();
+	}
+	return preview.split("\n")[0]?.trim() ?? "";
+}
+
+/**
  * Tool-call row: header (icon + name + status) toggle-open. Rows render
  * folded by default (`openByDefault` carries the fold policy's auto-open —
  * only the newest write/edit mid-stream — plus manual opens across
@@ -78,25 +158,28 @@ function renderToolRow(
 	const row = el("div", `tool-row tool-${status}`);
 	if (openByDefault) row.classList.add("tool-open");
 	const header = el("div", "tool-header");
-	header.append(el("span", "tool-icon", status === "running" ? "▸" : status === "error" ? "✗" : "✓"));
-	header.append(el("span", "tool-name", name));
-	// edit/write cards name their target file in the header (the args JSON
-	// that used to carry it is replaced by the diff view below).
-	if (name === "edit" || name === "write") {
-		const args = findToolCallArgs(tab, toolCallId);
-		const path = typeof args?.file_path === "string" ? args.file_path : typeof args?.path === "string" ? args.path : "";
-		if (path) header.append(el("span", "tool-path", path));
-	}
-	header.append(el("span", "tool-status", status === "running" ? "running…" : status));
+	// The prototype's row: glyph node, tinted name chip, one-line argument
+	// summary, then a right-hand meta cluster (status word, verdict, chevron).
+	row.dataset.tool = TOOL_KINDS[name] ?? "other";
+	header.append(toolNode(name, status === "running"));
+	header.append(toolChip(name));
+	const summary = toolSummary(tab, toolCallId, name, tool?.argsPreview ?? "");
+	if (summary) header.append(el("span", "tool-sum", summary));
+	const meta = el("span", "tool-meta");
+	// Running rows carry the bare word (mono, faint) instead of a verdict glyph:
+	// the turning node already says "in flight", so a ▸ here read as fold state.
+	meta.append(el("span", "tool-status", status));
+	if (status !== "running") meta.append(el("span", "tool-icon", status === "error" ? "✗" : "✓"));
+	header.append(meta);
 	row.append(header);
 	// The row folds by default; the header is the toggle. A chevron in the
-	// header advertises the fold state — without it a folded row just looks
-	// like a one-line summary with no affordance.
+	// meta cluster advertises the fold state — without it a folded row just
+	// looks like a one-line summary with no affordance.
 	let hint: HTMLElement | null = null;
 	const wireToggle = () => {
 		header.classList.add("tool-toggle");
 		hint = el("span", "tool-fold-hint", row.classList.contains("tool-open") ? "▾" : "▸");
-		header.append(hint);
+		meta.append(hint);
 		header.addEventListener("click", () => {
 			const open = row.classList.toggle("tool-open");
 			if (hint) hint.textContent = open ? "▾" : "▸";
@@ -181,7 +264,7 @@ function attachmentChip(path: string): HTMLElement {
 	const name = path.split(/[/\\]/).pop() || path;
 	const chip = el("span", "attachment-chip attachment-chip-link");
 	chip.title = `Open ${path}`;
-	chip.append("📎", el("span", "attachment-chip-name", name), el("span", "attachment-chip-open", "↗"));
+	chip.append(icon("file"), el("span", "attachment-chip-name", name), el("span", "attachment-chip-open", "↗"));
 	chip.addEventListener("click", () => openAttachment(path));
 	return chip;
 }
@@ -225,8 +308,10 @@ function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement 
 		}
 		bubble.append(tag);
 	}
-	row.append(bubble);
 	if (item.attachments && item.attachments.length > 0) {
+		// The prototype puts the chips inside the bubble, directly under the
+		// text, so a sent prompt reads as one block.
+		bubble.classList.add("msg-user-bubble-with-attachments");
 		const chipRow = el("div", "msg-user-attachments");
 		for (const path of item.attachments) {
 			// One cell per attachment. A non-image file is its link chip; an image
@@ -262,8 +347,9 @@ function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement 
 			}
 			chipRow.append(cell);
 		}
-		row.append(chipRow);
+		bubble.append(chipRow);
 	}
+	row.append(bubble);
 	return row;
 }
 
@@ -300,18 +386,22 @@ function renderTaskCard(task: TaskCompletionCardDTO, ts: number, toolFold?: Tool
 	const foldId = taskFoldId(task, ts);
 	const failed = task.status === "failed";
 	const row = el("div", `tool-row tool-task ${failed ? "tool-error" : "tool-done"}`);
+	row.dataset.tool = "bash";
 	const header = el("div", "tool-header");
-	header.append(el("span", "tool-icon", failed ? "✗" : "✓"));
-	header.append(el("span", "tool-name", task.toolName));
-	const cmd = el("span", "tool-path", task.command);
+	header.append(toolNode("background_task"));
+	header.append(toolChip(task.toolName));
+	const cmd = el("span", "tool-sum", task.command);
 	cmd.title = task.command;
 	header.append(cmd);
-	header.append(el("span", "tool-status", failed ? "failed" : `exit ${task.exitCode ?? "?"}`));
+	const meta = el("span", "tool-meta");
+	meta.append(el("span", "tool-status", failed ? "failed" : `exit ${task.exitCode ?? "?"}`));
+	meta.append(el("span", "tool-icon", failed ? "✗" : "✓"));
+	header.append(meta);
 	row.append(header);
 
 	header.classList.add("tool-toggle");
 	const hint = el("span", "tool-fold-hint", "▸");
-	header.append(hint);
+	meta.append(hint);
 	header.addEventListener("click", () => {
 		const open = row.classList.toggle("tool-open");
 		hint.textContent = open ? "▾" : "▸";
@@ -452,7 +542,11 @@ function blockHiddenWhenFolded(tab: TabState, block: ContentBlockDTO): boolean {
 /** Row shown in place of hidden work blocks while a turn is streaming. */
 function renderRunningIndicator(): HTMLElement {
 	const row = el("div", "chat-running");
-	row.append(el("span", "chat-running-spinner"), el("span", "chat-running-label", "Running…"));
+	// Same mark as a tool row in flight (the prototype's spinning refresh glyph),
+	// so the tail line and the rows above it read as one running turn.
+	const spinner = icon("refresh", "sm", "spin");
+	spinner.classList.add("chat-running-spinner");
+	row.append(spinner, el("span", "chat-running-label", "Running…"));
 	return row;
 }
 
@@ -530,7 +624,9 @@ function renderAssistantBlocks(
 	content: ContentBlockDTO[],
 	container: HTMLElement,
 	thinking?: LatestThinking,
-	toolFold?: ToolFold
+	toolFold?: ToolFold,
+	/** True for the tail block of the live turn — the one still being written. */
+	live?: boolean
 ): void {
 	for (const [i, block] of content.entries()) {
 		// The Blocks toggle strips the agent's work blocks (HIDDEN_BLOCKS) from
@@ -547,6 +643,9 @@ function renderAssistantBlocks(
 			}
 			case "thinking": {
 				const details = el("details", "thinking") as HTMLDetailsElement;
+				// The turn's newest block is the one still streaming: accent border
+				// plus a shimmer on the summary line (the prototype's live pill).
+				if (live && i === content.length - 1) details.classList.add("thinking-live");
 				const summary = el("summary", "thinking-summary", "Thinking");
 				details.append(summary);
 				details.append(el("div", "thinking-body", block.thinking));
@@ -598,6 +697,42 @@ function renderAssistantBlocks(
 	}
 }
 
+/**
+ * The prototype's assistant chrome: a gradient orb, then a column whose first
+ * line names the speaker and the run ("Roam · work · claude-sonnet-4.5 · 14:32").
+ */
+function assistantScaffold(row: HTMLElement, head: HTMLElement): HTMLElement {
+	row.append(el("div", "orb", "R"));
+	const col = el("div", "msg-assistant-col");
+	col.append(head);
+	row.append(col);
+	return col;
+}
+
+/** The live-tail body sits inside the scaffold's column, not directly on the row. */
+function streamBody(row: HTMLElement): HTMLElement | null {
+	return row.querySelector<HTMLElement>(".msg-assistant-col > .msg-assistant-body");
+}
+
+/** `14:32` from an ISO stamp; anything unparsable drops the segment. */
+function clockOf(stamp: number | null | undefined): string {
+	if (!stamp) return "";
+	const at = new Date(stamp);
+	if (Number.isNaN(at.getTime())) return "";
+	return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+}
+
+function assistantHead(profile: string | null, model: string | null, stamp?: number | null): HTMLElement {
+	const head = el("div", "ai-head");
+	head.append(el("span", "ai-name", "Roam"));
+	const parts = [profile, model, clockOf(stamp)].filter((part): part is string => Boolean(part));
+	for (const part of parts) {
+		head.append(el("span", "ai-dot", "·"));
+		head.append(el("span", "ai-meta", part));
+	}
+	return head;
+}
+
 function renderAssistantItem(
 	tab: TabState,
 	message: ChatMessageDTO,
@@ -607,7 +742,8 @@ function renderAssistantItem(
 	const row = el("div", "msg msg-assistant");
 	const body = el("div", "msg-assistant-body");
 	renderAssistantBlocks(tab, assistantContent(message), body, thinking, toolFold);
-	row.append(body);
+	assistantScaffold(row, assistantHead(tab.profileName, message.model ?? tab.model, message.timestamp));
+	row.lastElementChild?.append(body);
 	if (message.errorMessage) row.append(el("div", "msg-error", message.errorMessage));
 	// Every block folded away: the row must be a no-op in the layout, not a
 	// 0px div that still carries `.msg`'s bottom margin. Margins of adjacent
@@ -1291,6 +1427,7 @@ export class ChatView {
 		if (!streamNode || streamNode.parentElement !== node) {
 			if (streamNode) streamNode.remove();
 			streamNode = el("div", "msg msg-assistant msg-streaming");
+			assistantScaffold(streamNode, assistantHead(tab.profileName, tab.model));
 			node.append(streamNode);
 			this.streamNodes.set(tab.tabId, streamNode);
 		}
@@ -1312,16 +1449,16 @@ export class ChatView {
 		// moved, so a reader who scrolled up stays put. The tail's first
 		// paint (the spinner appearing) and any fold-exempt block still jump
 		// through the rebuild path below.
-		if (visibleCount === 0 && streamNode.dataset.tailMode === "indicator" && streamNode.firstElementChild) {
+		if (visibleCount === 0 && streamNode.dataset.tailMode === "indicator" && streamBody(streamNode)?.firstElementChild) {
 			return;
 		}
 		streamNode.dataset.tailMode = visibleCount === 0 ? "indicator" : "blocks";
 		// The body persists with the tail node, which is what makes the block runs
 		// patchable across stream events.
-		let host = streamNode.firstElementChild as HTMLElement | null;
-		if (!host || !host.classList.contains("msg-assistant-body")) {
+		let host = streamBody(streamNode);
+		if (!host) {
 			host = el("div", "msg-assistant-body");
-			streamNode.replaceChildren(host);
+			streamNode.lastElementChild?.append(host);
 			this.tailCache.delete(tab.tabId);
 		}
 		const body = host;
@@ -1357,7 +1494,7 @@ export class ChatView {
 					box.append(document.createComment(""));
 					return { ...runOf(box), commit: owns ? trial?.commit : undefined };
 				}
-				renderAssistantBlocks(tab, [block], box, owns ? view : undefined, toolFold);
+				renderAssistantBlocks(tab, [block], box, owns ? view : undefined, toolFold, i === blocks.length - 1);
 				return { ...runOf(box), commit: owns ? trial?.commit : undefined };
 			});
 			this.tailCache.set(tab.tabId, this.patchRuns(body, descs, cache));

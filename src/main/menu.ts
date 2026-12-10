@@ -90,8 +90,13 @@ export function buildApplicationMenu(
 				{ type: "separator" },
 				{ label: "Previous Tab", accelerator: "CmdOrCtrl+Shift+[", click: () => send({ action: "prev-tab" }) },
 				{ label: "Next Tab", accelerator: "CmdOrCtrl+Shift+]", click: () => send({ action: "next-tab" }) },
+				// ⌘K opens the command palette — the sidebar pill fires the same action.
+				{ label: "Command Palette…", accelerator: "CmdOrCtrl+K", click: () => send({ action: "command-palette" }) },
+				{ type: "separator" },
 				{ label: "Toggle History", accelerator: "CmdOrCtrl+B", click: () => send({ action: "toggle-sidebar" }) },
-			{ label: "Toggle File Tree", accelerator: "CmdOrCtrl+Alt+B", click: () => send({ action: "toggle-filetree" }) },
+				{ label: "Toggle File Tree", accelerator: "CmdOrCtrl+Alt+B", click: () => send({ action: "toggle-filetree" }) },
+				// ⌘⇧L flips light/dark — same as the rail's sun/moon button.
+				{ label: "Toggle Theme", accelerator: "CmdOrCtrl+Shift+L", click: () => send({ action: "toggle-theme" }) },
 				// ⌘⇧H shows/hides the agent's work blocks (thinking + tool rows)
 				// in the chat — the same toggle as the composer's ◫ Blocks chip.
 				{ label: "Toggle Blocks", accelerator: "CmdOrCtrl+Shift+H", click: () => send({ action: "toggle-blocks" }) },

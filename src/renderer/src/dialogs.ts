@@ -252,9 +252,11 @@ export class Dialogs {
 		return this.showLocal((box, finish) => {
 			box.append(el("div", "dialog-message", message));
 			const buttons = el("div", "dialog-buttons");
-			const ok = el("button", "dialog-btn dialog-btn-primary", "OK");
+			// A confirm is a yes/no question, so the chrome answers it in the same words
+			// ask_user normalizes its labels to ("Yes"/"No"); text prompts keep "OK".
+			const ok = el("button", "dialog-btn dialog-btn-primary", "Yes");
 			ok.addEventListener("click", () => finish(true));
-			const cancel = el("button", "dialog-btn", "Cancel");
+			const cancel = el("button", "dialog-btn", "No");
 			cancel.addEventListener("click", () => finish(false));
 			buttons.append(ok, cancel);
 			box.append(buttons);
@@ -371,9 +373,9 @@ export class Dialogs {
 			case "confirm": {
 				if (request.message) box.append(el("div", "dialog-message", request.message));
 				const buttons = el("div", "dialog-buttons");
-				const ok = el("button", "dialog-btn dialog-btn-primary", "OK");
+				const ok = el("button", "dialog-btn dialog-btn-primary", "Yes");
 				ok.addEventListener("click", () => finish(true));
-				const cancel = el("button", "dialog-btn", "Cancel");
+				const cancel = el("button", "dialog-btn", "No");
 				cancel.addEventListener("click", () => finish(false));
 				buttons.append(ok, cancel);
 				box.append(buttons);
