@@ -11,6 +11,7 @@ import "../styles.css";
 import { icon } from "./icons.ts";
 import { attachModelPicker, createModelField, openModelRowMenu } from "./model-picker.ts";
 import { buildMcpPane } from "./mcp-pane.ts";
+import { buildPackagesPane } from "./packages-pane.ts";
 import { ProfileForm } from "./profile-form.ts";
 import { ensureSprite } from "./sprite.ts";
 import { formatKeyHints } from "./keyhints.ts";
@@ -49,6 +50,8 @@ interface Pane {
 	group: string;
 	el: HTMLElement;
 	badge?: string;
+	/** Page-level actions drawn at the head's right (the Packages pane's Add/Update). */
+	actions?: HTMLElement;
 }
 
 const THEME_MODES: { mode: ThemeMode; label: string; glyph: string }[] = [
@@ -151,6 +154,7 @@ function init(): void {
 			Editors: "code",
 			Shortcuts: "keyboard",
 			MCP: "plug",
+			Packages: "cube",
 			"About Roam": "info",
 		})[title] ?? "gear";
 
@@ -183,19 +187,29 @@ function init(): void {
 			item.classList.toggle("sx-item-on", item.dataset.pane === title);
 		}
 		const head = el("div", "sx-head");
-		head.append(el("h2", "sx-title", pane.title), el("p", "sx-sub", pane.sub));
+		const headText = el("div", "sx-head-text");
+		headText.append(el("h2", "sx-title", pane.title), el("p", "sx-sub", pane.sub));
+		head.append(headText);
+		if (pane.actions) head.append(pane.actions);
 		paneHost.replaceChildren(head, pane.el);
 		content.scrollTop = 0;
 	};
 
-	const addPane = (title: string, sub: string, group: string, body: HTMLElement, badge?: string): void => {
+	const addPane = (
+		title: string,
+		sub: string,
+		group: string,
+		body: HTMLElement,
+		badge?: string,
+		actions?: HTMLElement,
+	): void => {
 		let wrap = body;
 		if (!body.classList.contains("sx-pane-body")) {
 			wrap = document.createElement("div");
 			wrap.className = "sx-pane-body";
 			wrap.append(body);
 		}
-		panes.push({ title, sub, group, el: wrap, badge });
+		panes.push({ title, sub, group, el: wrap, badge, actions });
 	};
 
 	// ------------------------------------------------------------------
@@ -510,7 +524,7 @@ function init(): void {
 			items: [
 				["⌘K", "Command palette"],
 				["⌘,", "Settings"],
-				["⌘P", "Packages"],
+				["⌘⇧P", "Packages (Extensions)"],
 				["⌘⇧L", "Toggle theme"],
 			],
 		},
@@ -748,11 +762,27 @@ function init(): void {
 	addPane("Editors", "Where the editor chord sends the draft.", "Sessions", editorsPane);
 	addPane("Shortcuts", "Every chord the window listens for.", "Sessions", shortcutsPane);
 	addPane("MCP", "Model Context Protocol servers available to every session.", "Extensions", buildMcpPane());
+	const packagesPane = buildPackagesPane();
+	addPane(
+		"Packages",
+		"Installed pi packages (extensions, skills, themes) and the npm/git tools they shell out to.",
+		"Extensions",
+		packagesPane.body,
+		undefined,
+		packagesPane.actions,
+	);
 	addPane("About Roam", "Version, SDK and where settings live.", "About", aboutPane);
 
 	renderNav();
 	const initial = window.location.hash.replace(/^#/, "").toLowerCase();
 	select(panes.find((p) => p.title.toLowerCase() === initial)?.title ?? "Appearance");
+
+	// A second "Settings › Packages" request (menu item, rail button, palette)
+	// reuses the open window and asks it to switch panes instead of reloading.
+	window.pi.onSettingsPane((title) => {
+		const pane = panes.find((p) => p.title.toLowerCase() === title.toLowerCase());
+		if (pane) select(pane.title);
+	});
 
 	search.addEventListener("input", () => {
 		renderNav(search.value);

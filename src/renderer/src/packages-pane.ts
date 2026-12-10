@@ -1,21 +1,20 @@
 /**
- * packages-app.ts — standalone pi package maintenance window (its own
- * top-level window, opened from the app menu: Packages… / ⌘⇧,).
+ * packages-pane.ts — the Settings window's Packages pane (Extensions group):
+ * install / update / remove pi packages and configure the npm/git tools they
+ * shell out to.
  *
  * pi packages contribute extensions, skills, prompt templates and themes.
  * They live in the base ~/.pi/agent settings + npm dir, so they are shared
  * by every profile and tab (the same declarations `pipi install` writes);
- * this window only manages the global (user-scope) set. Open sessions are
+ * this pane only manages the global (user-scope) set. Open sessions are
  * offered a restart when a change lands; otherwise changes take effect when
  * a new session starts.
  *
  * Backed by `src/main/packages.ts` (PackageStore); every mutation resolves
- * to the fresh package list, which re-renders the grid.
+ * to the fresh package list, which re-renders the grid. `buildPackagesPane()`
+ * returns a detached body plus the page actions; settings-app.ts owns the
+ * window chrome (title, subtitle, nav) and mounts the body in `.sx-pane`.
  */
-import "../styles.css";
-import { ensureSprite } from "./sprite.ts";
-
-ensureSprite();
 import type { PackageDTO, PackageLogEntryDTO, PackageToolsSettingsDTO } from "../../shared/ipc-types.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
@@ -77,39 +76,23 @@ const TOOL_HINTS = {
 	git: "git isn't available on this machine — git packages can't be installed. Install git (`xcode-select --install` or https://git-scm.com), or set a manual git path in the Package tools section, then retry.",
 } as const;
 
-function init(): void {
-	const root = document.querySelector<HTMLElement>("#packages-root");
-	if (!root) return;
+export interface PackagesPane {
+	/** The pane body; settings-app.ts mounts it inside `.sx-pane`. */
+	body: HTMLElement;
+	/** Page actions for the pane head's right side (Add package / Update all). */
+	actions: HTMLElement;
+}
 
-	// Same document column as the Settings window: `.sx-pane` owns the
-	// padding, the 720px measure and the top inset, so both windows line up
-	// when they sit side by side.
-	const content = el("div", "settings-content");
-	const pane = el("div", "sx-pane");
-	content.append(pane);
-	root.append(content);
+export function buildPackagesPane(): PackagesPane {
+	const pane = el("div", "pkg-pane");
 
-	// Page header: title + subtitle on the left, the two page actions on the
-	// right of the same row (the prototype's `.pk-head`), so the buttons read
-	// as actions on the document rather than as a second title line.
-	const pkgHeader = el("div", "pkg-header");
-	const pkgHeadText = el("div", "pkg-head-text");
-	pkgHeadText.append(el("div", "pkg-title", "Packages"));
-	const pkgSubtitle = el("div", "pkg-subtitle");
-	pkgSubtitle.append("Extensions, skills, prompt templates and themes — installed globally in ");
-	pkgSubtitle.append(el("code", "pkg-code", "~/.pi/agent"));
-	pkgSubtitle.append(", shared by every profile and tab (the same list ");
-	pkgSubtitle.append(el("code", "pkg-code", "pipi"));
-	pkgSubtitle.append(" manages). Open sessions are offered a restart when a change lands; otherwise changes take effect when a new session starts.");
-	pkgHeadText.append(pkgSubtitle);
-
+	// The pane head (title, subtitle) belongs to settings-app.ts; the two page
+	// actions ride along on the same row, so "Add package" reads as an action
+	// on the document rather than as a second title line.
 	const pkgToolbar = el("div", "pkg-toolbar");
 	const pkgAddBtn = el("button", "dialog-btn dialog-btn-primary", "Add package") as HTMLButtonElement;
 	const pkgUpdateAllBtn = el("button", "dialog-btn", "Update all") as HTMLButtonElement;
 	pkgToolbar.append(pkgAddBtn, pkgUpdateAllBtn);
-
-	pkgHeader.append(pkgHeadText, pkgToolbar);
-	pane.append(pkgHeader);
 	const pkgStatus = el("div", "pkg-status");
 	pkgStatus.style.display = "none"; // shown by the status renderer while an op runs
 	const pkgStatusText = el("span", "pkg-status-text");
@@ -120,7 +103,7 @@ function init(): void {
 	pkgCancelBtn.style.display = "none";
 	pkgStatus.append(pkgStatusText, pkgCancelBtn);
 	const pkgListBox = el("div", "pkg-list");
-	pane.append(pkgStatus, pkgListBox);
+	pane.append(el("div", "settings-section-title", "Installed"), pkgStatus, pkgListBox);
 
 	// Activity log: one timestamped line per SDK progress event and per
 	// host-level notice. The record lives main-side, so a window closed
@@ -190,6 +173,10 @@ function init(): void {
 
 	const syncLogChrome = (): void => {
 		pkgLogEmpty.hidden = pkgLogShown > 0;
+		// The empty notice and the line list are alternatives, never stacked: the
+		// notice is the whole body until the first line lands (an empty padded
+		// list above it would push the notice off-centre).
+		pkgLogLines.hidden = pkgLogShown === 0;
 		pkgLogCopyBtn.disabled = pkgLogShown === 0;
 		pkgLogCount.textContent = pkgLogShown === 0 ? "" : pkgLogShown >= LOG_DOM_LIMIT ? `${LOG_DOM_LIMIT}+ lines` : `${pkgLogShown} ${pkgLogShown === 1 ? "line" : "lines"}`;
 	};
@@ -634,6 +621,6 @@ function init(): void {
 		refreshPackages();
 		refreshTools();
 	});
-}
 
-init();
+	return { body: pane, actions: pkgToolbar };
+}

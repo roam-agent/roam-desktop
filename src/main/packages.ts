@@ -15,7 +15,7 @@ const sdk = await import("@roam-agent/roam-sdk");
 /**
  * Rejection message for a user-cancelled op. The renderer matches it verbatim
  * to show a neutral "cancelled" status instead of a red error, so keep it
- * stable and in sync with `packages-app.ts`.
+ * stable and in sync with `packages-pane.ts`.
  */
 export const PACKAGE_CANCELLED = "Cancelled.";
 /**

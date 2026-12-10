@@ -813,6 +813,8 @@ export const IPC = {
 		packagesLogClear: "packages:logClear",
 		/** A package install/remove/update succeeded; the main window offers to restart open sessions. */
 		packagesChanged: "packages:changed",
+		/** An already-open Settings window should switch to this pane (deep link from the menu/rail/palette). */
+		settingsPane: "settings:pane",
 		/** Sidebar listing rows: partial while a store sweep runs, then the final list. */
 		sessionsRows: "sessions:rows",
 		/** Search matches for one query: partial while the sweep runs, then final. */
@@ -944,8 +946,12 @@ export interface PiApi {
 	cleanProfileDir(name: string): Promise<void>;
 	getSettings(): Promise<AppSettingsDTO>;
 	setTheme(theme: ThemeMode): Promise<void>;
-	/** Open one of the modal sub windows (Settings / Packages / About) from the rail. */
-	openSubWindow(kind: "settings" | "packages" | "about"): Promise<void>;
+	/**
+	 * Open one of the modal sub windows (Settings / About) from the rail.
+	 * `pane` deep-links Settings to a nav entry ("Packages"); an open window
+	 * switches panes through `onSettingsPane` instead of reloading.
+	 */
+	openSubWindow(kind: "settings" | "about", pane?: string): Promise<void>;
 	/** External editor command line for the composer ("" = none picked yet). */
 	setEditor(command: string): Promise<void>;
 	/** Installed blocking-GUI editors for the Settings picker. */
@@ -1028,6 +1034,8 @@ export interface PiApi {
 	/** Act on the panel card; resolves with the refreshed card + status line. */
 	applyPanel(tabId: string, request: PanelApplyRequestDTO): Promise<PanelApplyResultDTO>;
 	onProfilesChanged(cb: (data: ProfilesDataDTO) => void): () => void;
+	/** The Settings window was asked to show this pane by title ("Packages"). */
+	onSettingsPane(cb: (pane: string) => void): () => void;
 	onPackagesLog(cb: (entry: PackageLogEntryDTO) => void): () => void;
 	/** An operation just started and reset the log — the panel empties itself. */
 	onPackagesLogClear(cb: () => void): () => void;

@@ -102,8 +102,6 @@ nativeTheme.themeSource = settings.theme;
 // The Settings window is a separate top-level window.
 let mainWindow: BrowserWindow | null = null;
 let settingsWindow: BrowserWindow | null = null;
-/** Packages maintenance window (app menu → Packages…); independent of Settings. */
-let packagesWindow: BrowserWindow | null = null;
 /** About window (app menu → About Roam); version info only, no IPC. */
 let aboutWindow: BrowserWindow | null = null;
 
@@ -116,7 +114,7 @@ let lastFocusedSub: BrowserWindow | null = null;
 
 /** The sub window focus/close should return to: the last-focused one, else any live one. */
 function activeSubWindow(): BrowserWindow | undefined {
-	return [lastFocusedSub, settingsWindow, packagesWindow, aboutWindow].find(
+	return [lastFocusedSub, settingsWindow, aboutWindow].find(
 		(w): w is BrowserWindow => !!w && !w.isDestroyed(),
 	);
 }
@@ -127,7 +125,7 @@ function focusSubWindow(sub: BrowserWindow): void {
 }
 
 app.on("browser-window-focus", (_event, win) => {
-	if (win === settingsWindow || win === packagesWindow || win === aboutWindow) {
+	if (win === settingsWindow || win === aboutWindow) {
 		lastFocusedSub = win;
 		return;
 	}
@@ -349,9 +347,16 @@ function stripWindowMenu(win: BrowserWindow): void {
 	});
 }
 
-function openSettingsWindow(): void {
+/**
+ * Settings window. `pane` names a nav entry the window opens on — "Packages"
+ * for the Extensions › Packages pane that replaced the old standalone window.
+ * An already-open window is *steered* to that pane over `settings:pane`
+ * instead of reloading, so unsaved edits elsewhere in it survive.
+ */
+function openSettingsWindow(pane = ""): void {
 	if (settingsWindow && !settingsWindow.isDestroyed()) {
 		settingsWindow.focus();
+		if (pane) settingsWindow.webContents.send(IPC.push.settingsPane, pane);
 		return;
 	}
 	settingsWindow = new BrowserWindow({
@@ -368,47 +373,24 @@ function openSettingsWindow(): void {
 	installContextMenu(settingsWindow);
 	settingsWindow.loadFile(path.join(__dirname, "renderer/settings.html"), {
 		query: { desktop: app.getVersion(), sdk: sdkVersion },
+		hash: pane ? pane.toLowerCase() : undefined,
 	});
-	settingsWindow.on("closed", () => {
-		settingsWindow = null;
-		// Login flows answer from this window; abort them rather than hang.
-		loginBridge.cancelAll();
-	});
-}
-
-/** Standalone package maintenance window (app menu → Packages…, ⌘⇧,). */
-function openPackagesWindow(): void {
-	if (packagesWindow && !packagesWindow.isDestroyed()) {
-		packagesWindow.focus();
-		return;
-	}
-	packagesWindow = new BrowserWindow({
-		width: 640,
-		height: 600,
-		minWidth: 480,
-		minHeight: 400,
-		title: "Packages",
-		icon: appIcon(),
-		webPreferences,
-	});
-	stripWindowMenu(packagesWindow);
-	guardNavigation(packagesWindow);
-	installContextMenu(packagesWindow);
-	packagesWindow.loadFile(path.join(__dirname, "renderer/packages.html"));
 	// A running install/remove/update owns npm/git children and the package
 	// store's lock: closing the window would leave the user no way to see or
 	// cancel it (and the app would carry on writing packages in the background).
 	// Every close path funnels through this event — the menu's close role, ⌘W/
 	// Ctrl+W (`stripWindowMenu` maps it to win.close()), and the traffic-light
 	// button — so one guard covers them all. `quitting` (app teardown) is exempt.
-	packagesWindow.on("close", (event) => {
+	settingsWindow.on("close", (event) => {
 		if (quitting || !packageStore.busy) return;
 		event.preventDefault();
-		// Logged like any other line, so the panel says why the window stayed put.
+		// Logged like any other line, so the pane says why the window stayed put.
 		packageStore.notice("An operation is still running — cancel it before closing this window.", "error");
 	});
-	packagesWindow.on("closed", () => {
-		packagesWindow = null;
+	settingsWindow.on("closed", () => {
+		settingsWindow = null;
+		// Login flows answer from this window; abort them rather than hang.
+		loginBridge.cancelAll();
 	});
 }
 
@@ -595,10 +577,9 @@ function registerIpc(): void {
 		// The renderer picks the new palette up via prefers-color-scheme.
 		nativeTheme.themeSource = theme;
 	});
-	ipcMain.handle(IPC.invoke.openSubWindow, async (_e, kind: "settings" | "packages" | "about") => {
-		if (kind === "packages") openPackagesWindow();
-		else if (kind === "about") openAboutWindow();
-		else openSettingsWindow();
+	ipcMain.handle(IPC.invoke.openSubWindow, async (_e, kind: "settings" | "about", pane?: string) => {
+		if (kind === "about") openAboutWindow();
+		else openSettingsWindow(pane ?? "");
 	});
 	ipcMain.handle(IPC.invoke.setEditor, async (_e, command: string) => {
 		settings.editor = command.trim();
@@ -900,7 +881,9 @@ app.whenReady().then(() => {
 	registerIpc();
 	buildApplicationMenu(
 		() => openSettingsWindow(),
-		() => openPackagesWindow(),
+		// The standalone Packages window is gone: this menu row deep-links the
+		// Extensions › Packages pane instead.
+		() => openSettingsWindow("Packages"),
 		() => openAboutWindow(),
 		() => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : undefined),
 	);

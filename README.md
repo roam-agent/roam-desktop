@@ -40,7 +40,7 @@ All past sessions, newest first, with a search box matching titles and full tran
 
 ### File tree (right)
 
-The active session's working folder as a lazy tree. Agent edits appear automatically. The panel is headed by the `Files` title, its hide control, and the working folder's name; rows carry a caret, an amber folder glyph or a file glyph, and a mono name. Click a folder to expand it (folders aren't selected; the highlight marks a file), double-click any row to reveal it in Finder/Explorer, or **right-click any row** for *Attach to prompt* (the path lands in the composer as a chip), *Reveal in Finder*, and *Copy path*. Toggle with **View → Toggle File Tree** (⌘⌥B / Ctrl+Alt+B); the panel is drag-resizable and hides itself when no tab is open.
+The active session's working folder as a lazy tree. Agent edits appear automatically. The panel is headed by the `Files` title and the working folder's name — deliberately no fold control of its own: it is folded from the rail's **Files** button or **View → Toggle File Tree** (⌘⌥B / Ctrl+Alt+B), and that rail button reads as active (accent pill) exactly while the panel is on screen. Rows carry a caret, an amber folder glyph or a file glyph, and a mono name. Click a folder to expand it (folders aren't selected; the highlight marks a file), double-click any row to reveal it in Finder/Explorer, or **right-click any row** for *Attach to prompt* (the path lands in the composer as a chip), *Reveal in Finder*, and *Copy path*. Toggle with **View → Toggle File Tree** (⌘⌥B / Ctrl+Alt+B); the panel is drag-resizable, hides itself when no tab is open, and a folded panel leaves nothing floating over the chat.
 
 ### Profiles & settings
 

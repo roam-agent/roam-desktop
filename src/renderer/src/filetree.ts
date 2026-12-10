@@ -293,44 +293,30 @@ export class FileTree {
 		const prevScroll = this.root.querySelector<HTMLElement>(".filetree-list")?.scrollTop ?? 0;
 		this.root.replaceChildren();
 		// Both flags drive the CSS: the track collapses whenever the panel shows
-		// nothing (folded by choice, or hidden for want of a tab), and the chip
-		// only appears while a tab is open.
+		// nothing (folded by choice, or hidden for want of a tab). Neither state
+		// paints anything over the chat — ⌘⌥B / the rail's Files toggle unfold it.
 		this.root.classList.toggle("filetree-hidden", this.hidden);
 		this.root.classList.toggle("filetree-collapsed", this.hidden || this.collapsed);
 
 		// Rail mirror: the left edge shows whether the tree is really on screen.
 		this.stateListener?.();
-		// Hidden (no open tab): render nothing — not even the expand chip.
+		// Hidden (no open tab) or folded: render nothing at all.
 		if (this.hidden) return;
 
-		// Collapsed: a floating expand chip over the chat's top-right corner.
-		if (this.collapsed) {
-			const expand = el("button", "filetree-expand");
-			expand.title = "Show files (⌘⌥B)";
-			expand.setAttribute("aria-label", "Show files");
-			expand.append(icon("panel", "sm"));
-			expand.addEventListener("click", () => this.toggle());
-			this.root.append(expand);
-			return;
-		}
+		// Collapsed: the track is 0-wide and nothing is painted over the chat — the
+		// unfold chip was removed, so ⌘⌥B (or the rail's Files toggle) is the only
+		// way back.
+		if (this.collapsed) return;
 
 		const tab = store.active;
-		// Header: a folder glyph beside a small, semibold title, and the hide
-		// control pushed to the right edge — the prototype's context-panel head.
+		// Header: a folder glyph beside a small, semibold title — the prototype's
+		// context-panel head. Deliberately no control in it: the panel's own fold
+		// button was removed, so folding is the ⌘⌥B chord (and the unfold chip that
+		// state shows) only.
 		const header = el("div", "filetree-head");
 		const title = el("div", "filetree-title");
 		title.append(icon("folder", "sm"), el("span", "filetree-title-text", "Files"));
 		header.append(title);
-		// Only the hide control lives here: revealing a row and refreshing the
-		// tree both exist on the row context menu / on chat activity, so a header
-		// pair would just duplicate them (and the header stays one line). The
-		// panel glyph is flipped: this panel slides out to the right.
-		const collapseBtn = el("button", "panel-hide");
-		collapseBtn.title = "Hide files (⌘⌥B)";
-		collapseBtn.setAttribute("aria-label", "Hide files");
-		collapseBtn.append(icon("panel", "flip"));
-		collapseBtn.addEventListener("click", () => this.toggle());
-		header.append(collapseBtn);
 		this.root.append(header, this.resizer);
 
 		// The cwd line names the folder, not the path: the path is long enough to

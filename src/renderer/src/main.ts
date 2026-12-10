@@ -541,12 +541,18 @@ function init(): void {
 	};
 	const rail = new Rail($("#rail"), {
 		files: () => fileTree.toggle(),
-		packages: () => void window.pi.openSubWindow("packages"),
+		// Packages is a pane inside Settings now (Extensions › Packages).
+		packages: () => void window.pi.openSubWindow("settings", "Packages"),
 		theme: toggleTheme,
 		settings: () => void window.pi.openSubWindow("settings"),
 		about: () => void window.pi.openSubWindow("about"),
 	});
-	fileTree.onStateChange(() => rail.setFilesActive(fileTree.isOpen()));
+	// One source of truth for the rail's Files state: the tree's own
+	// visibility, pushed after every render (open tab + not folded). Synced once
+	// up front so the first frame already agrees with the panel.
+	const syncRailFiles = (): void => rail.setFilesActive(fileTree.isOpen());
+	fileTree.onStateChange(syncRailFiles);
+	syncRailFiles();
 	const darkQuery = window.matchMedia("(prefers-color-scheme: light)");
 	rail.setLightTheme(darkQuery.matches);
 	darkQuery.addEventListener("change", (event) => rail.setLightTheme(event.matches));
@@ -608,7 +614,7 @@ function init(): void {
 			{ group: "View", icon: "sun", label: "Toggle theme", kbd: "⌘⇧L", run: () => toggleTheme() },
 			{ group: "View", icon: "search", label: "Search history", kbd: "⌘⇧F", run: () => sidebar.focusSearch() },
 			{ group: "Go", icon: "gear", label: "Settings…", kbd: "⌘,", run: () => void window.pi.openSubWindow("settings") },
-			{ group: "Go", icon: "cube", label: "Packages…", kbd: "⌘⇧P", run: () => void window.pi.openSubWindow("packages") },
+			{ group: "Go", icon: "cube", label: "Packages…", kbd: "⌘⇧P", run: () => void window.pi.openSubWindow("settings", "Packages") },
 			{ group: "Go", icon: "info", label: "About Roam", run: () => void window.pi.openSubWindow("about") },
 		];
 		for (const item of store.history.slice(0, 6)) {
