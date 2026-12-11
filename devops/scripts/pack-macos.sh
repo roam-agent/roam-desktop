@@ -131,9 +131,31 @@ cat > "$APP_PATH/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-# 5. Ad-hoc re-sign: we modified the bundle, so the upstream signature is invalid.
-echo "[pack] ad-hoc codesign…"
-codesign --force --deep --sign - "$APP_PATH"
+# 5. Re-sign: we modified the bundle, so the upstream signature is invalid.
+#    SIGN_IDENTITY picks the local code-signing identity (a self-signed cert;
+#    create it once with devops/scripts/sign-identity.sh). Signing with an
+#    identity makes the designated requirement name the *certificate* instead of
+#    the build's cdhash, so macOS TCC grants (Screen Recording, Accessibility,
+#    folder access) survive every repack. No identity (CI, a fresh machine) or
+#    SIGN_IDENTITY=- → ad-hoc, exactly as before.
+SIGN_ID="${SIGN_IDENTITY:-Roam Desktop Local Signing}"
+if [ "$SIGN_ID" != "-" ] && [ "$SIGN_ID" != "adhoc" ] &&
+	security find-identity -v -p codesigning 2>/dev/null | grep -F "\"$SIGN_ID\"" >/dev/null 2>&1; then
+	echo "[pack] codesign with \"$SIGN_ID\"…"
+	codesign --force --deep --sign "$SIGN_ID" "$APP_PATH" || {
+		echo "[pack] identity signing failed — falling back to ad-hoc (TCC grants will not survive this pack)" >&2
+		SIGN_ID="-"
+		codesign --force --deep --sign - "$APP_PATH"
+	}
+else
+	[ "$SIGN_ID" = "-" ] || [ "$SIGN_ID" = "adhoc" ] || {
+		echo "[pack] no \"$SIGN_ID\" identity — ad-hoc signing (TCC grants will not survive this pack)" >&2
+		echo "[pack] create it once with devops/scripts/sign-identity.sh to keep grants stable" >&2
+	}
+	SIGN_ID="-"
+	echo "[pack] ad-hoc codesign…"
+	codesign --force --deep --sign - "$APP_PATH"
+fi
 
 # 7. DMG: app + /Applications shortcut.
 echo "[pack] creating dmg…"
