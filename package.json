@@ -63,7 +63,7 @@
     "test:startup-completion": "node scripts/test-startup-completion.mjs"
   },
   "dependencies": {
-    "@roam-agent/roam-sdk": "^1.0.8",
+    "@roam-agent/roam-sdk": "^1.0.9",
     "dompurify": "^3.2.4",
     "marked": "^15.0.7",
     "typebox": "1.3.27"
