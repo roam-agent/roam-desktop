@@ -3,7 +3,7 @@
  * surface, and owns tab-level actions (new tab, close tab, resume, prompt).
  */
 
-import type { EnsureResult, PermissionMode, SessionListItemDTO } from "../../shared/ipc-types.ts";
+import type { EnsureResult, PermissionMode, SessionListItemDTO, ThemeMode } from "../../shared/ipc-types.ts";
 import "../styles.css";
 import { ChatView } from "./chat-view.ts";
 import { Composer, PERMISSION_ORDER, PERMISSION_UI, type TabActions } from "./composer.ts";
@@ -336,6 +336,18 @@ let messageSearchRef: MessageSearch | null = null;
 let todoStripRef: TodoStrip | null = null;
 let sidebarRef: Sidebar | null = null;
 let fileTreeRef: FileTree | null = null;
+let railRef: Rail | null = null;
+/** Persisted theme mode ("system" follows macOS). The rail glyph shows it. */
+let themeMode: ThemeMode = "system";
+/** ⌘⇧L / rail click walks this cycle; System is IN it, so a pinned override is
+ *  always one click away from following the OS again. */
+const THEME_CYCLE: ThemeMode[] = ["system", "light", "dark"];
+/** Single writer for the rail's theme glyph — the settings replay, ⌘⇧L and the
+ *  main process push (Settings › Appearance) all funnel through here. */
+function applyThemeMode(mode: ThemeMode): void {
+	themeMode = mode;
+	railRef?.setThemeMode(mode);
+}
 /** Pinned session ids, oldest pin first — the Sidebar's Pinned group. */
 let pinnedIds: string[] = [];
 /** The live tab rendering a history row, if that transcript is open. */
@@ -492,6 +504,7 @@ function init(): void {
 			fileTreeRef?.applyCollapsed(s.filetreeCollapsed);
 			pinnedIds = [...(s.pinnedSessions ?? [])];
 			sidebarRef?.setPinned(pinnedIds);
+			applyThemeMode(s.theme);
 		})
 		.catch(() => undefined);
 	const sidebar = new Sidebar(
@@ -536,8 +549,11 @@ function init(): void {
 	// 64px rail: app-wide surfaces only. Files mirrors the tree's real
 	// visibility; the sub windows open through the main process.
 	const toggleTheme = (): void => {
-		const light = window.matchMedia("(prefers-color-scheme: light)").matches;
-		void window.pi.setTheme(light ? "dark" : "light");
+		// System → Daylight → Midnight → System (see THEME_CYCLE).
+		const next = THEME_CYCLE[(THEME_CYCLE.indexOf(themeMode) + 1) % THEME_CYCLE.length];
+		if (!next) return;
+		applyThemeMode(next);
+		void window.pi.setTheme(next);
 	};
 	const rail = new Rail($("#rail"), {
 		files: () => fileTree.toggle(),
@@ -547,15 +563,14 @@ function init(): void {
 		settings: () => void window.pi.openSubWindow("settings"),
 		about: () => void window.pi.openSubWindow("about"),
 	});
+	railRef = rail;
+	applyThemeMode(themeMode);
 	// One source of truth for the rail's Files state: the tree's own
 	// visibility, pushed after every render (open tab + not folded). Synced once
 	// up front so the first frame already agrees with the panel.
 	const syncRailFiles = (): void => rail.setFilesActive(fileTree.isOpen());
 	fileTree.onStateChange(syncRailFiles);
 	syncRailFiles();
-	const darkQuery = window.matchMedia("(prefers-color-scheme: light)");
-	rail.setLightTheme(darkQuery.matches);
-	darkQuery.addEventListener("change", (event) => rail.setLightTheme(event.matches));
 	const tabsBar = new TabsBar($("#tabbar"));
 
 	// A profile switch is a session-replacing capability. The transcript survives
@@ -775,6 +790,10 @@ function init(): void {
 	// read-only list, and `ctx.ui.select` a picker whose answer resolves it.
 	window.pi.onPanelShow(({ tabId, panel }) => store.addPanel(tabId, panel));
 	window.pi.onProfilesChanged((data) => composer.setProfiles(data));
+	// Theme changes anywhere (this window's rail/⌘⇧L, or Settings › Appearance)
+	// re-sync the rail glyph — prefers-color-scheme alone cannot tell "System"
+	// from a pinned override that matches the OS.
+	window.pi.onThemeChanged((mode) => applyThemeMode(mode));
 	// A package install/remove/update succeeded (main already dropped the
 	// cached extension factories); offer to restart every open session so the
 	// change takes effect.
@@ -805,8 +824,7 @@ function init(): void {
 				fileTreeRef?.toggle();
 				break;
 			case "toggle-theme":
-				// ⌘⇧L is the rail's sun/moon button: the app follows the OS theme,
-				// so "toggle" means write the opposite of what the OS currently is.
+				// ⌘⇧L is the rail's theme button: System → Daylight → Midnight.
 				toggleTheme();
 				break;
 			case "toggle-blocks":

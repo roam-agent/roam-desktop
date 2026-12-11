@@ -307,7 +307,11 @@ function init(): void {
 		THEME_MODES.map((t) => ({ label: t.label, value: t.mode, glyph: t.glyph })),
 		(mode) => void window.pi.setTheme(mode),
 	);
-	themeCard.append(themeSeg.root, hint("System follows the macOS appearance. The switch in the rail flips this setting too."));
+	themeCard.append(themeSeg.root, hint("System follows the macOS appearance. ⌘⇧L and the rail button cycle System → Daylight → Midnight."));
+	// The rail cycle writes this same setting (⌘⇧L is an app-menu accelerator, so
+	// it fires even while this window is focused): follow it, or the control
+	// shows a mode the app is not in.
+	window.pi.onThemeChanged((mode) => themeSeg.set(mode));
 
 	const sidebarValue = el("span", "sx-kv", "—");
 	const filetreeValue = el("span", "sx-kv", "—");

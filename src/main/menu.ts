@@ -95,7 +95,7 @@ export function buildApplicationMenu(
 				{ type: "separator" },
 				{ label: "Toggle History", accelerator: "CmdOrCtrl+B", click: () => send({ action: "toggle-sidebar" }) },
 				{ label: "Toggle File Tree", accelerator: "CmdOrCtrl+Alt+B", click: () => send({ action: "toggle-filetree" }) },
-				// ⌘⇧L flips light/dark — same as the rail's sun/moon button.
+				// ⌘⇧L cycles System → Daylight → Midnight — same as the rail's theme button.
 				{ label: "Toggle Theme", accelerator: "CmdOrCtrl+Shift+L", click: () => send({ action: "toggle-theme" }) },
 				// ⌘⇧H shows/hides the agent's work blocks (thinking + tool rows)
 				// in the chat — the same toggle as the composer's ◫ Blocks chip.

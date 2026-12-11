@@ -35,20 +35,17 @@ import type {
 	ChatMessageDTO,
 	CommandDTO,
 	DirEntryDTO,
-	ListDirResultDTO,
 	ModelRefDTO,
 	PermissionMode,
 	ProfilesDataDTO,
 	SkillDTO,
 } from "../../shared/ipc-types.ts";
+import { Completion, paperclipSvg } from "./completion.ts";
 import type { Dialogs } from "./dialogs.ts";
 import { icon } from "./icons.ts";
 import { thumbSrc } from "./image-thumb.ts";
 import { formatTokens, store, type TabState } from "./store.ts";
 import { searchSvg } from "./message-search.ts";
-
-/** How far back from the caret to look for the "@" trigger. */
-const MAX_AT_TOKEN = 256;
 
 /** Renderer-side guard, kept in sync with the main-process inbox cap. */
 const MAX_DND_SAVE_BYTES = 25 * 1024 * 1024;
@@ -102,85 +99,6 @@ function shortModel(ref: string): string {
 	return slash < 0 ? ref : ref.slice(slash + 1);
 }
 
-function paperclipSvg(): SVGSVGElement {
-	const ns = "http://www.w3.org/2000/svg";
-	const svg = document.createElementNS(ns, "svg");
-	svg.setAttribute("viewBox", "0 0 24 24");
-	svg.setAttribute("width", "16");
-	svg.setAttribute("height", "16");
-	svg.setAttribute("fill", "none");
-	svg.setAttribute("stroke", "currentColor");
-	svg.setAttribute("stroke-width", "2");
-	svg.setAttribute("stroke-linecap", "round");
-	svg.setAttribute("stroke-linejoin", "round");
-	const path = document.createElementNS(ns, "path");
-	path.setAttribute("d", "m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48");
-	svg.append(path);
-	return svg;
-}
-
-/** The "@" mention under the caret, if any. */
-function findAtToken(value: string, caret: number): { atStart: number; raw: string } | null {
-	const start = Math.max(0, caret - MAX_AT_TOKEN);
-	for (let i = caret - 1; i >= start; i--) {
-		const ch = value[i];
-		if (ch === "\n" || ch === "\r") return null;
-		if (ch !== "@") continue;
-		const before = i === 0 ? "" : value[i - 1];
-		// "foo@bar" is an email, not a mention — keep scanning left.
-		if (before && !/\s/.test(before)) continue;
-		const raw = value.slice(i + 1, caret);
-		// Spaces are legal inside a mention — real paths contain them
-		// ("@My Documents/Fi"). Prose ("hi @bob there") and the text after an
-		// inserted "@path " completion are filtered downstream: updateAtMenu
-		// rejects tokens continuing a recorded insertion, and applyListing
-		// drops unmatched whitespace filters before the menu ever paints.
-		return { atStart: i, raw };
-	}
-	return null;
-}
-
-/** A "/" command token at the caret — the word under the caret may sit
- *  anywhere in the prompt ("please run /compact now"), not just at a line
- *  start; any word beginning with "/" opens the menu. */
-function findSlashToken(value: string, caret: number): { slashStart: number; raw: string } | null {
-	let i = caret;
-	while (i > 0 && !/\s/.test(value[i - 1] ?? "")) i--;
-	const token = value.slice(i, caret);
-	return token.startsWith("/") ? { slashStart: i, raw: token } : null;
-}
-
-/** Slash commands whose argument is a filesystem path, completed by the same
- *  picker as "@" (cwd-rooted, "~/" for home, "../" traversal — plus absolute
- *  paths, which mention mode rejects). `dirsOnly` narrows "/cd" to
- *  directories: a file can never be its argument. */
-const SLASH_PATH_ARG: Record<string, { dirsOnly: boolean }> = {
-	export: { dirsOnly: false },
-	cd: { dirsOnly: true },
-};
-
-/** Detect a path-argument token: the (trimmed) draft starts with a
- *  path-taking slash command followed by a space, and the caret sits in the
- *  argument after it. The argument may contain spaces (spaced paths), like
- *  the "@" token. */
-function findSlashPathArg(value: string, caret: number): { argStart: number; raw: string; dirsOnly: boolean } | null {
-	const lead = value.length - value.trimStart().length;
-	const m = /^\/(\w+)/.exec(value.slice(lead, caret));
-	if (!m) return null;
-	const spec = SLASH_PATH_ARG[m[1]!];
-	if (!spec) return null;
-	const cmdEnd = lead + m[0].length;
-	// The command word must be complete — a space/tab (not a newline: submit
-	// intercepts only "<cmd> <arg>" on one line) separates it from the arg.
-	if (cmdEnd >= value.length || !/[^\S\n]/.test(value[cmdEnd]!)) return null;
-	if (caret <= cmdEnd) return null;
-	let argStart = cmdEnd;
-	while (argStart < caret && /[^\S\n]/.test(value[argStart]!)) argStart++;
-	const raw = value.slice(argStart, caret);
-	if (raw.includes("\n") || raw.length > MAX_AT_TOKEN) return null;
-	return { argStart, raw, dirsOnly: spec.dirsOnly };
-}
-
 /** Session capabilities the composer's ⋯ menu exposes; wired to IPC in main.ts. */
 export interface TabActions {
 	rename(tab: TabState): void;
@@ -196,25 +114,6 @@ export interface TabActions {
 	search(tab: TabState): void;
 }
 
-interface AtState {
-	/** Index of the token start (the "@", or the first argument character) in the textarea value. */
-	atStart: number;
-	/** "mention" = the "@" attach picker (splices "@path", adds a chip);
-	 *  "pathArg" = the argument of a path-taking slash command ("/export …",
-	 *  "/cd …") — same picker, splices a bare path, never adds a chip. */
-	mode: "mention" | "pathArg";
-	/** "/cd" completes directories only — a file can never be its argument. */
-	dirsOnly: boolean;
-	/** Token text up to and including the last "/" — the dir to list ("" = cwd). */
-	dir: string;
-	/** Token text after the last "/" — prefix filter on entry names. */
-	filter: string;
-	entries: DirEntryDTO[];
-	truncated: boolean;
-	loading: boolean;
-	active: number;
-}
-
 export class Composer {
 	private textarea: HTMLTextAreaElement;
 	private root: HTMLElement;
@@ -226,26 +125,11 @@ export class Composer {
 	private searchBtn: HTMLButtonElement;
 	private actions: TabActions | null = null;
 	private attachmentsRow: HTMLElement;
-	private atMenu: HTMLElement;
-	private slashMenu: HTMLElement;
+	/** The "@" picker and "/" menu for this box (shared with the startup card). */
+	private completion: Completion;
 	private attachments: string[] = [];
 	/** Folder-ness is only known when picked from the @-menu (drives 📁 chips). */
 	private folderPaths = new Set<string>();
-	private at: AtState | null = null;
-	private atCache = new Map<string, ListDirResultDTO>();
-	/** Guards against stale async listings after the token or dir moved on. */
-	private atRequest = 0;
-	/** Skip one re-evaluation after programmatically inserting an inline path. */
-	private suppressAtNext = false;
-	/** Inline mentions the @-menu already inserted ("@path " with the trailing
-	 *  space). A caret past one of these is prose, not a live mention —
-	 *  rejected synchronously so the menu never flashes while typing on. */
-	private completedAt: string[] = [];
-	/** Active "/" token state (null = menu closed). */
-	private slash: { slashStart: number; filter: string; entries: CommandDTO[]; active: number } | null = null;
-	/** Commands per tab (fetched lazily; cleared on tab switch — commands are cwd/extension dependent). */
-	private slashCache = new Map<string, CommandDTO[]>();
-	private slashRequest = 0;
 	/** TUI-builtin parity: "/compact" and "/export" are intercepted at submit
 	 *  and never reach session.prompt(), so they are merged into the menu
 	 *  client-side (the SDK only lists the commands prompt() can execute). */
@@ -395,22 +279,28 @@ export class Composer {
 		this.attachmentsRow.className = "composer-attachments";
 		this.attachmentsRow.hidden = true;
 
-		this.atMenu = document.createElement("div");
-		this.atMenu.className = "at-menu";
-		this.atMenu.hidden = true;
-		// Rows act on click, but the textarea must keep focus/caret.
-		this.atMenu.addEventListener("mousedown", (e) => e.preventDefault());
-
-		this.slashMenu = document.createElement("div");
-		this.slashMenu.className = "at-menu slash-menu";
-		this.slashMenu.hidden = true;
-		this.slashMenu.addEventListener("mousedown", (e) => e.preventDefault());
-
+		this.completion = new Completion({
+			textarea: this.textarea,
+			// The @-picker is cwd-rooted (the shell lists, main guards traversal);
+			// listings/commands follow the active tab, so the closures read the store
+			// at call time and the caches are dropped on every tab switch.
+			listDir: (dir, filter) => {
+				const tabId = store.activeTabId;
+				if (!tabId) return Promise.resolve({ entries: [], truncated: false });
+				return window.pi.listDir(tabId, dir, filter);
+			},
+			listCommands: () => {
+				const tabId = store.activeTabId;
+				if (!tabId) return Promise.resolve([] as CommandDTO[]);
+				return window.pi.listCommands(tabId);
+			},
+			builtinSlash: Composer.BUILTIN_SLASH,
+			onAttach: (entry) => this.addAttachment(entry.absPath, entry.isDir),
+		});
 		this.attachButton.addEventListener("click", () => void this.pickFiles());
 		this.textarea.addEventListener("keydown", (e) => {
 			if (e.isComposing) return;
-			if (this.handleSlashKeydown(e)) return;
-			if (this.handleAtKeydown(e)) return;
+			if (this.completion.handleKeydown(e)) return;
 			if (this.handleHistoryKeydown(e)) return;
 			if (e.key === "Escape" && store.active?.streaming) {
 				e.preventDefault();
@@ -428,18 +318,15 @@ export class Composer {
 			}
 		});
 		this.textarea.addEventListener("input", () => {
-			this.updateAtMenu();
-			this.updateSlashMenu();
+			this.completion.update();
 		});
 		// Caret moves (click / arrows) do not fire input; the token must follow it.
 		this.textarea.addEventListener("click", () => {
-			this.updateAtMenu();
-			this.updateSlashMenu();
+			this.completion.update();
 		});
 		this.textarea.addEventListener("keyup", (e) => {
 			if (e.key.startsWith("Arrow")) {
-				this.updateAtMenu();
-				this.updateSlashMenu();
+				this.completion.update();
 			}
 		});
 		this.button.addEventListener("click", () => {
@@ -491,7 +378,7 @@ export class Composer {
 		this.queueRow.className = "composer-queue-row";
 		this.queueRow.hidden = true;
 		this.queueRow.append(this.queueChip, this.queueClearBtn);
-		root.append(this.attachmentsRow, this.atMenu, this.slashMenu, this.queueRow, box);
+		root.append(this.attachmentsRow, this.completion.atMenu, this.completion.slashMenu, this.queueRow, box);
 		this.wireDropAndPaste();
 		window.addEventListener("keydown", (e) => {
 			if (e.key !== "Tab" || !e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
@@ -963,12 +850,9 @@ export class Composer {
 	 */
 	attachFromTree(entry: DirEntryDTO): void {
 		const inline = `@${entry.relPath}${entry.isDir ? "/" : ""} `;
-		if (!this.completedAt.includes(inline)) {
-			this.completedAt.push(inline);
-			if (this.completedAt.length > 50) this.completedAt.shift();
-		}
+		this.completion.noteMention(inline);
 		// Otherwise the menu reopens on the inserted text and swallows the next key.
-		this.suppressAtNext = true;
+		this.completion.suppressNext();
 		const value = this.textarea.value;
 		const caret = this.textarea.selectionStart ?? value.length;
 		// A reference glued to a word would read as part of it.
@@ -1286,381 +1170,6 @@ export class Composer {
 	}
 
 	// ------------------------------------------------------------------
-	// "@" mention menu
-	// ------------------------------------------------------------------
-
-	private updateAtMenu(): void {
-		if (this.suppressAtNext) {
-			this.suppressAtNext = false;
-			this.closeAtMenu();
-			return;
-		}
-		const value = this.textarea.value;
-		const caret = this.textarea.selectionStart ?? value.length;
-		// An explicit "@" wins over path-arg completion ("/export @foo" attaches).
-		const mention = findAtToken(value, caret);
-		const arg = mention ? null : findSlashPathArg(value, caret);
-		const tok = mention ?? (arg ? { atStart: arg.argStart, raw: arg.raw } : null);
-		// Absolute paths are path-arg only — the "@" mention is an attach picker
-		// rooted at the cwd tree ("../" and "~" still cross it).
-		if (!tok || (mention !== null && tok.raw.startsWith("/"))) {
-			this.closeAtMenu();
-			return;
-		}
-		const mode = mention ? ("mention" as const) : ("pathArg" as const);
-		// A token that starts with an inserted mention ("@path " + prose) is
-		// finished — reject synchronously so the menu never flashes open.
-		if (mention && /\s/.test(tok.raw) && this.completedAt.some((t) => `@${tok.raw}`.startsWith(t))) {
-			this.closeAtMenu();
-			return;
-		}
-		const slash = tok.raw.lastIndexOf("/");
-		let dir = tok.raw.slice(0, slash + 1);
-		let filter = tok.raw.slice(slash + 1);
-		// "~" is the home directory itself, so "@~doc" browses home and narrows within
-		// it, exactly like "@~/doc"; treating it as a plain filter matches nothing.
-		if (dir === "" && filter.startsWith("~")) {
-			dir = "~";
-			filter = filter.slice(1);
-		}
-		const dirsOnly = arg?.dirsOnly ?? false;
-		const prev = this.at;
-		if (prev && prev.mode === mode && prev.dirsOnly === dirsOnly && prev.dir === dir && prev.filter === filter) {
-			// Same token (caret nudge, or edits outside it shifted indices): keep
-			// the arrow-key selection, just refresh the splice offset.
-			prev.atStart = tok.atStart;
-			return;
-		}
-		this.at = { atStart: tok.atStart, mode, dirsOnly, dir, filter, entries: [], truncated: false, loading: false, active: 0 };
-		this.refreshAtEntries();
-	}
-
-	private refreshAtEntries(): void {
-		const at = this.at;
-		if (!at) return;
-		// The prefix filter runs in main (applied before its entry cap), so the
-		// per-fetch cache key includes it.
-		const key = `${at.dir}:${at.filter.toLowerCase()}`;
-		const cached = this.atCache.get(key);
-		if (cached) {
-			this.applyListing(cached);
-			return;
-		}
-		const tabId = store.activeTabId;
-		if (!tabId) {
-			this.applyListing({ entries: [], truncated: false });
-			return;
-		}
-		at.loading = true;
-		at.entries = [];
-		// A whitespace filter is often prose mid-sentence ("hi @bob there") —
-		// keep the menu hidden while the listing is in flight so a miss never
-		// paints a loading flash; applyListing opens it only on real matches.
-		if (/\s/.test(at.filter)) this.atMenu.hidden = true;
-		else this.renderAtMenu();
-		const request = ++this.atRequest;
-		const dir = at.dir;
-		const filter = at.filter;
-		const settle = (res: ListDirResultDTO): void => {
-			this.atCache.set(key, res);
-			if (request !== this.atRequest || !this.at || this.at.dir !== dir || this.at.filter.toLowerCase() !== filter.toLowerCase()) return;
-			this.applyListing(res);
-		};
-		// The main handler never rejects for fs errors, but keep the renderer
-		// honest about an IPC failure instead of spinning forever.
-		void window.pi.listDir(tabId, dir, filter).then(settle).catch(() => settle({ entries: [], truncated: false }));
-	}
-
-	private applyListing(res: ListDirResultDTO): void {
-		const at = this.at;
-		if (!at) return;
-		at.loading = false;
-		// Main already applied the prefix filter; "/cd" narrows to directories —
-		// a file can never be its argument.
-		at.entries = at.dirsOnly ? res.entries.filter((e) => e.isDir) : res.entries;
-		at.truncated = res.truncated;
-		// Prose like "hi @bob there": an unmatched token that contains spaces is
-		// almost certainly not a path — drop the menu so Enter keeps sending.
-		if (at.entries.length === 0 && /\s/.test(at.filter)) {
-			this.closeAtMenu();
-			return;
-		}
-		if (at.active >= at.entries.length) at.active = 0;
-		this.renderAtMenu();
-	}
-
-	private renderAtMenu(): void {
-		const at = this.at;
-		if (!at) return;
-		const rows: HTMLElement[] = at.entries.map((entry, i) => {
-			const row = document.createElement("div");
-			row.className = i === at.active ? "at-row at-row-active" : "at-row";
-			const icon = document.createElement("span");
-			icon.className = "at-row-icon";
-			icon.textContent = entry.isDir ? "📁" : "📄";
-			const name = document.createElement("span");
-			name.className = "at-row-name";
-			name.textContent = entry.name;
-			name.title = entry.relPath || at.dir;
-			row.append(icon, name);
-			if (entry.isDir && at.mode === "mention") {
-				// Enter navigates into dirs; attaching one is the paperclip button.
-				// (No attach affordance while completing a path argument.)
-				const attach = document.createElement("button");
-				attach.className = "at-row-attach";
-				attach.title = `Attach folder "${entry.name}"`;
-				attach.append(paperclipSvg());
-				attach.addEventListener("click", (e) => {
-					e.stopPropagation();
-					this.attachFromAt(entry);
-				});
-				row.append(attach);
-			}
-			row.addEventListener("click", () => (entry.isDir ? this.navigateAt(entry) : this.attachFromAt(entry)));
-			return row;
-		});
-		if (at.loading && at.entries.length === 0) rows.push(this.atEmptyRow("…"));
-		else if (at.entries.length === 0) rows.push(this.atEmptyRow("No matches"));
-		else if (at.truncated) rows.push(this.atEmptyRow("More items — keep typing to narrow"));
-		this.atMenu.replaceChildren(...rows);
-		this.atMenu.hidden = false;
-		this.atMenu.querySelector(".at-row-active")?.scrollIntoView({ block: "nearest" });
-	}
-
-	private atEmptyRow(text: string): HTMLElement {
-		const row = document.createElement("div");
-		row.className = "at-empty";
-		row.textContent = text;
-		return row;
-	}
-
-	private handleAtKeydown(e: KeyboardEvent): boolean {
-		const at = this.at;
-		if (!at) return false;
-		switch (e.key) {
-			case "Escape":
-				this.closeAtMenu();
-				return true;
-			case "ArrowDown":
-			case "ArrowUp": {
-				const n = at.entries.length;
-				if (n === 0) return false;
-				e.preventDefault();
-				at.active = (at.active + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
-				this.renderAtMenu();
-				return true;
-			}
-			case "Enter":
-			case "Tab": {
-				// Nothing selectable: let Enter reach the send path / Tab move focus.
-				if (at.entries.length === 0) return false;
-				e.preventDefault();
-				const entry = at.entries[at.active];
-				if (entry) {
-					if (entry.isDir) this.navigateAt(entry);
-					else this.attachFromAt(entry);
-				}
-				return true;
-			}
-			default:
-				return false;
-		}
-	}
-
-	/** Replace the token (including its trigger) with new text, then re-evaluate. */
-	private replaceAtToken(newText: string): void {
-		const at = this.at;
-		if (!at) return;
-		const value = this.textarea.value;
-		const end = at.atStart + (at.mode === "mention" ? 1 : 0) + at.dir.length + at.filter.length;
-		this.textarea.value = value.slice(0, at.atStart) + newText + value.slice(end);
-		const caret = at.atStart + newText.length;
-		this.textarea.setSelectionRange(caret, caret);
-		this.at = null; // force a fresh evaluation of the edited token
-		this.updateAtMenu();
-	}
-
-	private navigateAt(entry: DirEntryDTO): void {
-		this.replaceAtToken(`${this.at?.mode === "pathArg" ? "" : "@"}${entry.relPath}/`);
-	}
-
-	private attachFromAt(entry: DirEntryDTO): void {
-		// Completing a command argument picks a bare path — no "@", no chip. The
-		// trailing space ends the token and the suppress flag stops the menu from
-		// reopening on the inserted path (same anti-flash as the mention below).
-		if (this.at?.mode === "pathArg") {
-			this.suppressAtNext = true;
-			this.replaceAtToken(`${entry.relPath} `);
-			return;
-		}
-		// Keep a visible inline reference in the sentence; the chip carries the
-		// read instruction to the agent. The trailing space ends the token and
-		// the suppress flag stops the menu from reopening on the inserted path.
-		const inline = `@${entry.relPath}${entry.isDir ? "/" : ""} `;
-		if (!this.completedAt.includes(inline)) {
-			this.completedAt.push(inline);
-			if (this.completedAt.length > 50) this.completedAt.shift();
-		}
-		this.suppressAtNext = true;
-		this.replaceAtToken(inline);
-		// Main resolves each entry once (tilde, traversal, symlinks), so the chip uses
-		// its absolute path instead of re-deriving one from the display path.
-		this.addAttachment(entry.absPath, entry.isDir);
-	}
-
-	private closeAtMenu(): void {
-		this.at = null;
-		this.atRequest++; // drop any in-flight listing
-		this.atMenu.hidden = true;
-		this.atMenu.replaceChildren();
-	}
-
-	// ------------------------------------------------------------------
-	// "/" slash-command menu (TUI-style)
-	// ------------------------------------------------------------------
-
-	private updateSlashMenu(): void {
-		const value = this.textarea.value;
-		const caret = this.textarea.selectionStart ?? value.length;
-		const tok = findSlashToken(value, caret);
-		if (!tok) {
-			this.closeSlashMenu();
-			return;
-		}
-		// A "/" word inside the argument of a path-taking command ("/export
-		// /tmp/…") is a path, not a command — the path picker owns that region.
-		const arg = findSlashPathArg(value, caret);
-		if (arg && tok.slashStart >= arg.argStart) {
-			this.closeSlashMenu();
-			return;
-		}
-		const filter = tok.raw.slice(1);
-		const prev = this.slash;
-		if (prev && prev.filter === filter) {
-			// Caret nudge or edits outside the token: keep the selection, refresh the offset.
-			prev.slashStart = tok.slashStart;
-			return;
-		}
-		this.slash = { slashStart: tok.slashStart, filter, entries: [], active: 0 };
-		this.closeAtMenu();
-		this.refreshSlashEntries();
-	}
-
-	private refreshSlashEntries(): void {
-		const slash = this.slash;
-		if (!slash) return;
-		const tabId = store.activeTabId;
-		const filter = slash.filter;
-		const request = ++this.slashRequest;
-		const apply = (commands: CommandDTO[]): void => {
-			if (request !== this.slashRequest || !this.slash || this.slash.filter !== filter) return;
-			const lower = filter.toLowerCase();
-			// Merge per name: an SDK build that already reports a builtin must not
-			// duplicate it, and one it reports must not shadow the other builtin.
-			const missing = Composer.BUILTIN_SLASH.filter((b) => !commands.some((c) => c.name === b.name));
-			const merged = [...missing, ...commands];
-			this.slash.entries = merged.filter(
-				(c) => !lower || c.name.toLowerCase().includes(lower) || (c.description ?? "").toLowerCase().includes(lower),
-			);
-			this.slash.active = 0;
-			this.renderSlashMenu();
-		};
-		if (!tabId) {
-			apply([]);
-			return;
-		}
-		const cached = this.slashCache.get(tabId);
-		if (cached) {
-			apply(cached);
-			return;
-		}
-		void window.pi
-			.listCommands(tabId)
-			.then((commands) => {
-				this.slashCache.set(tabId, commands);
-				apply(commands);
-			})
-			.catch(() => apply([]));
-	}
-
-	private renderSlashMenu(): void {
-		const slash = this.slash;
-		if (!slash) return;
-		const rows: HTMLElement[] = slash.entries.map((cmd, i) => {
-			const row = document.createElement("div");
-			row.className = i === slash.active ? "at-row at-row-active" : "at-row";
-			const name = document.createElement("span");
-			name.className = "slash-row-name";
-			name.textContent = `/${cmd.name}`;
-			const desc = document.createElement("span");
-			desc.className = "slash-row-desc";
-			desc.textContent = cmd.description ?? cmd.source;
-			row.append(name, desc);
-			row.addEventListener("click", () => this.selectSlash(cmd));
-			return row;
-		});
-		if (rows.length === 0) {
-			const empty = document.createElement("div");
-			empty.className = "at-empty";
-			empty.textContent = "No matching commands";
-			rows.push(empty);
-		}
-		this.slashMenu.replaceChildren(...rows);
-		this.slashMenu.hidden = false;
-		this.slashMenu.querySelector(".at-row-active")?.scrollIntoView({ block: "nearest" });
-	}
-
-	private handleSlashKeydown(e: KeyboardEvent): boolean {
-		const slash = this.slash;
-		if (!slash || this.slashMenu.hidden) return false;
-		switch (e.key) {
-			case "Escape":
-				this.closeSlashMenu();
-				return true;
-			case "ArrowDown":
-			case "ArrowUp": {
-				const n = slash.entries.length;
-				if (n === 0) return false;
-				e.preventDefault();
-				slash.active = (slash.active + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
-				this.renderSlashMenu();
-				return true;
-			}
-			case "Enter":
-			case "Tab": {
-				// No candidates: let Enter send the message / Tab move focus.
-				const cmd = slash.entries[slash.active];
-				if (!cmd) return false;
-				e.preventDefault();
-				this.selectSlash(cmd);
-				return true;
-			}
-			default:
-				return false;
-		}
-	}
-
-	/** Replace the "/" token with the chosen invocation, leaving the caret to type args. */
-	private selectSlash(cmd: CommandDTO): void {
-		const slash = this.slash;
-		if (!slash) return;
-		const value = this.textarea.value;
-		const end = slash.slashStart + 1 + slash.filter.length;
-		const insert = `/${cmd.name} `;
-		this.textarea.value = value.slice(0, slash.slashStart) + insert + value.slice(end);
-		const caret = slash.slashStart + insert.length;
-		this.textarea.setSelectionRange(caret, caret);
-		this.closeSlashMenu();
-	}
-
-	private closeSlashMenu(): void {
-		this.slash = null;
-		this.slashRequest++; // drop any in-flight fetch
-		this.slashMenu.hidden = true;
-		this.slashMenu.replaceChildren();
-	}
-
-	// ------------------------------------------------------------------
 	// Prompt-history recall (ArrowUp / ArrowDown, menus closed)
 	// ------------------------------------------------------------------
 
@@ -1757,8 +1266,7 @@ export class Composer {
 			const rest = text.slice("/compact".length).trim();
 			this.textarea.value = "";
 			this.endHistoryWalk();
-			this.closeSlashMenu();
-			this.closeAtMenu();
+			this.completion.close();
 			void this.runCompact(rest || undefined);
 			return;
 		}
@@ -1777,8 +1285,7 @@ export class Composer {
 			}
 			this.textarea.value = "";
 			this.endHistoryWalk();
-			this.closeSlashMenu();
-			this.closeAtMenu();
+			this.completion.close();
 			if (tab) this.actions?.exportSession(tab, target || undefined);
 			return;
 		}
@@ -1802,8 +1309,7 @@ export class Composer {
 				}
 				this.textarea.value = "";
 				this.endHistoryWalk();
-				this.closeAtMenu();
-				this.closeSlashMenu();
+				this.completion.close();
 				void this.runBash(store.activeTabId, command, excludeFromContext);
 				return;
 			}
@@ -1814,8 +1320,7 @@ export class Composer {
 		this.endHistoryWalk();
 		this.attachments = [];
 		this.folderPaths.clear();
-		this.closeAtMenu();
-		this.closeSlashMenu();
+		this.completion.close();
 		this.renderAttachments();
 		this.onSend(text, attachments, mode);
 	}
@@ -1872,14 +1377,11 @@ export class Composer {
 			this.attachments = active ? [...active.draftAttachments] : [];
 			this.folderPaths = new Set(active?.draftFolders ?? []);
 			this.renderAttachments();
-			this.closeAtMenu();
-			this.closeSlashMenu();
+			this.completion.reset();
 			this.closeSkills();
 			this.endHistoryWalk();
 			this.history = [];
 			this.historyKey = "";
-			this.atCache.clear();
-			this.slashCache.clear();
 		}
 	}
 

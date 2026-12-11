@@ -765,6 +765,8 @@ export const IPC = {
 		readImage: "attachment:readImage",
 		saveAttachment: "attachment:save",
 		listDir: "fs:listDir",
+		listDirAt: "fs:listDirAt",
+		startupCommands: "session:startupCommands",
 		/** Per-file git status (modified / untracked) for the Files panel dots. */
 		folderExists: "fs:folderExists",
 		homeDirectory: "app:homeDirectory",
@@ -815,6 +817,8 @@ export const IPC = {
 		packagesChanged: "packages:changed",
 		/** An already-open Settings window should switch to this pane (deep link from the menu/rail/palette). */
 		settingsPane: "settings:pane",
+		/** The persisted theme mode changed (Settings › Appearance or the rail): glyph + hint follow. */
+		themeChanged: "settings:theme",
 		/** Sidebar listing rows: partial while a store sweep runs, then the final list. */
 		sessionsRows: "sessions:rows",
 		/** Search matches for one query: partial while the sweep runs, then final. */
@@ -1005,6 +1009,17 @@ export interface PiApi {
 	 */
 	listDir(tabId: string, subpath: string, prefix?: string): Promise<ListDirResultDTO>;
 	/**
+	 * The same listing rooted at an explicit folder instead of a tab's cwd — for
+	 * the startup card, which has no session yet. Empty on error.
+	 */
+	listDirAt(cwd: string, subpath: string, prefix?: string): Promise<ListDirResultDTO>;
+	/**
+	 * Prompt templates + skills a session in `cwd` under `profileName` would
+	 * offer as slash commands, scanned from the filesystem: the startup card's
+	 * "/" menu, before any session exists. Builtins are added renderer-side.
+	 */
+	startupCommands(cwd: string, profileName: string | null): Promise<CommandDTO[]>;
+	/**
 	 * Reveal an absolute path in the system file explorer (Finder / Windows
 	 * Explorer select it in its parent folder; xdg-open fallback on Linux).
 	 * Resolves to "" on success, or the error message.
@@ -1036,6 +1051,8 @@ export interface PiApi {
 	onProfilesChanged(cb: (data: ProfilesDataDTO) => void): () => void;
 	/** The Settings window was asked to show this pane by title ("Packages"). */
 	onSettingsPane(cb: (pane: string) => void): () => void;
+	/** The theme mode changed anywhere (rail, ⌘⇧L, Settings): every window re-syncs. */
+	onThemeChanged(cb: (theme: ThemeMode) => void): () => void;
 	onPackagesLog(cb: (entry: PackageLogEntryDTO) => void): () => void;
 	/** An operation just started and reset the log — the panel empties itself. */
 	onPackagesLogClear(cb: () => void): () => void;

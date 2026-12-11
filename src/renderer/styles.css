@@ -2890,7 +2890,10 @@ iframe.diagram-embed-html {
 	border: 1px solid var(--border);
 	border-radius: 14px;
 	box-shadow: 0 24px 60px -30px rgba(0, 0, 0, 0.55);
-	overflow: hidden;
+	/* Anchors the @-picker / slash menu this card shares with the composer, and
+	   must not clip it: the menu opens above the caret row, past the card's top. */
+	position: relative;
+	overflow: visible;
 	transition: border-color var(--dur) var(--ease);
 }
 
@@ -2946,11 +2949,26 @@ iframe.diagram-embed-html {
 	background: var(--bg-hover);
 }
 
-.nc-tool-text {
-	font-family: ui-monospace, Menlo, monospace;
-	font-size: 13px;
-	line-height: 1;
-	padding: 0 7px;
+/* The startup card's box is short and centered, so its menus open upward over
+   the brand head rather than clipping at the card edge. The head (orb + title +
+   sub line) is wider than the 520px popup, so its tail would peek out beside
+   the rows — fade the head out for as long as a menu covers it. */
+#newchat .at-menu {
+	max-height: min(280px, 40vh);
+}
+
+.nc-head {
+	transition: opacity 120ms ease;
+}
+
+#newchat:has(.nc-card .at-menu:not([hidden])) .nc-head {
+	opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.nc-head {
+		transition: none;
+	}
 }
 
 .nc-attach {

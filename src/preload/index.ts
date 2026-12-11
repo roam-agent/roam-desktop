@@ -100,6 +100,8 @@ const api: PiApi = {
 		}
 	},
 	listDir: (tabId, subpath, prefix) => ipcRenderer.invoke(IPC.invoke.listDir, tabId, subpath, prefix),
+	listDirAt: (cwd, subpath, prefix) => ipcRenderer.invoke(IPC.invoke.listDirAt, cwd, subpath, prefix),
+	startupCommands: (cwd, profileName) => ipcRenderer.invoke(IPC.invoke.startupCommands, cwd, profileName),
 	folderExists: (dir) => ipcRenderer.invoke(IPC.invoke.folderExists, dir),
 	homeDirectory: () => ipcRenderer.invoke(IPC.invoke.homeDirectory),
 	revealPath: (path) => ipcRenderer.invoke(IPC.invoke.revealPath, path),
@@ -133,6 +135,7 @@ const api: PiApi = {
 	applyPanel: (tabId, request) => ipcRenderer.invoke(IPC.invoke.panelApply, tabId, request),
 	onProfilesChanged: (cb) => subscribe(IPC.push.profilesChanged, cb),
 	onSettingsPane: (cb) => subscribe(IPC.push.settingsPane, cb),
+	onThemeChanged: (cb) => subscribe(IPC.push.themeChanged, cb),
 	onMenuAction: (cb) => subscribe(IPC.push.menuAction, cb),
 	onAuthPrompt: (cb) => subscribe(IPC.push.authPrompt, cb),
 	onAuthPromptCancel: (cb) => subscribe(IPC.push.authPromptCancel, cb),

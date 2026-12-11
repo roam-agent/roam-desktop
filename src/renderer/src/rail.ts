@@ -13,6 +13,8 @@
  * icons sit at 19px over a gradient brand, and text glyphs drift per platform.
  */
 
+import type { ThemeMode } from "../../shared/ipc-types.ts";
+
 export type RailKind = "files" | "packages" | "theme" | "settings" | "about";
 
 export interface RailHandlers {
@@ -36,9 +38,21 @@ const TOP_ITEMS: RailItem[] = [
 	{ kind: "packages", icon: "i-cube", tip: "Packages" },
 ];
 
+/**
+ * The theme button shows the mode you are IN, not what a click gives you: a
+ * pinned override is otherwise invisible (the app used to look like it followed
+ * macOS while `desktopTheme` held an explicit light/dark). Monitor = System.
+ */
+const THEME_ICONS: Record<ThemeMode, string> = { system: "i-monitor", light: "i-sun", dark: "i-moon" };
+const THEME_TIPS: Record<ThemeMode, string> = {
+	system: "Theme: System (follows macOS)  ⌘⇧L",
+	light: "Theme: Daylight  ⌘⇧L",
+	dark: "Theme: Midnight  ⌘⇧L",
+};
+
 /** Below the spacer, top to bottom. */
 const BOTTOM_ITEMS: RailItem[] = [
-	{ kind: "theme", icon: "i-sun", tip: "Theme  ⌘⇧L" },
+	{ kind: "theme", icon: THEME_ICONS.system, tip: THEME_TIPS.system },
 	{ kind: "settings", icon: "i-gear", tip: "Settings  ⌘," },
 	{ kind: "about", icon: "i-info", tip: "About Roam" },
 ];
@@ -46,6 +60,7 @@ const BOTTOM_ITEMS: RailItem[] = [
 export class Rail {
 	private readonly buttons = new Map<RailKind, HTMLButtonElement>();
 	private themeUse: SVGUseElement | null = null;
+	private themeBtn: HTMLButtonElement | null = null;
 
 	constructor(
 		private readonly root: HTMLElement,
@@ -71,10 +86,17 @@ export class Rail {
 		this.buttons.get("files")?.classList.toggle("active", active);
 	}
 
-	/** Light theme shows the moon (click to go dark); dark shows the sun — the
-	 *  button shows what a click will give you, not what you are in. */
-	setLightTheme(light: boolean): void {
-		if (this.themeUse) this.themeUse.setAttribute("href", light ? "#i-moon" : "#i-sun");
+	/** The rail is icon-only: `title` feeds the hover bubble, `aria-label` the
+	 *  accessible name (a changed `title` alone stays stale in the AX tree). */
+	private label(btn: HTMLButtonElement, tip: string): void {
+		btn.title = tip;
+		btn.setAttribute("aria-label", tip);
+	}
+
+	/** Glyph + hint for the persisted mode (System / Daylight / Midnight). */
+	setThemeMode(mode: ThemeMode): void {
+		this.themeUse?.setAttribute("href", `#${THEME_ICONS[mode]}`);
+		if (this.themeBtn) this.label(this.themeBtn, THEME_TIPS[mode]);
 	}
 
 	private button(item: RailItem, run: () => void): HTMLButtonElement {
@@ -83,14 +105,18 @@ export class Rail {
 		btn.type = "button";
 		// `title` (not data-tip): tooltip.ts owns the hover bubble and rewrites
 		// the chord glyphs per platform, so the rail gets the same hint notation
-		// as every other control.
-		btn.title = item.tip;
+		// as every other control. `aria-label` mirrors it because Chromium does not
+		// re-read a changed `title` for the accessibility name.
+		this.label(btn, item.tip);
 		const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 		svg.setAttribute("class", "ic ic-lg");
 		const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
 		use.setAttribute("href", `#${item.icon}`);
 		svg.append(use);
-		if (item.kind === "theme") this.themeUse = use;
+		if (item.kind === "theme") {
+			this.themeUse = use;
+			this.themeBtn = btn;
+		}
 		btn.append(svg);
 		btn.addEventListener("click", run);
 		this.buttons.set(item.kind, btn);

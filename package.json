@@ -37,6 +37,7 @@
     "test:at-spaces": "node scripts/test-at-mention-spaces.mjs",
     "test:attachlinks": "node scripts/test-attachment-links.mjs",
     "test:filetree": "node scripts/test-filetree.mjs",
+    "test:theme-mode": "node scripts/test-theme-mode.mjs",
     "test:windows": "node scripts/test-window-state.mjs",
     "test:panel": "node scripts/test-panel-card.mjs",
     "test:keys": "node scripts/test-key-hints.mjs",
@@ -58,10 +59,11 @@
     "test:packages-log": "node scripts/test-packages-log.mjs",
     "test:package-sync": "node scripts/test-package-sync.mjs",
     "test:todo": "node scripts/test-todo-strip.mjs",
-    "test:palette": "node scripts/test-palette.mjs"
+    "test:palette": "node scripts/test-palette.mjs",
+    "test:startup-completion": "node scripts/test-startup-completion.mjs"
   },
   "dependencies": {
-    "@roam-agent/roam-sdk": "^1.0.7",
+    "@roam-agent/roam-sdk": "^1.0.8",
     "dompurify": "^3.2.4",
     "marked": "^15.0.7",
     "typebox": "1.3.27"

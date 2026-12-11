@@ -5,11 +5,17 @@
  * permission mode. All three are live pickers, so nothing has to be fixed up
  * after the session opens.
  *
+ * The textarea completes like the composer's: "@" browses the chosen folder and
+ * "/" lists the prompt templates + skills a session there would offer (scanned
+ * main-side, since no session exists yet to list commands from). There are no
+ * insert-a-character buttons — typing the trigger is the only gesture.
+ *
  * This pane never opens a native picker on its own — the folder card does that
  * on click. Starting a new chat while other sessions are open keeps the legacy
  * behaviour (⌘N picks a folder first) and lives in main.ts.
  */
 
+import { Completion } from "./completion.ts";
 import { notify } from "./dialogs.ts";
 
 export interface NewChatContext {
@@ -50,6 +56,8 @@ export class NewChatForm {
 	private readonly permissionValue: HTMLElement;
 	private readonly attachmentChip: HTMLElement;
 	private readonly card: HTMLElement;
+	/** The "@" picker and "/" menu — the composer's, driven by this card's folder. */
+	private readonly completion: Completion;
 	private cwd: string;
 	private profile: string | null;
 	private permission: string;
@@ -86,20 +94,33 @@ export class NewChatForm {
 		this.textarea.rows = 3;
 		this.textarea.setAttribute("aria-label", "First prompt");
 
-		// Tool row: the composer's three insert-a-thing buttons, minus everything
-		// that needs a live session (model switch, panels, message search).
+		// Tool row: what a session-less card can still do — attach, and the primary
+		// action. Completion comes from typing "@"/"/" in the box (wired below):
+		// there are no insert-a-character buttons here.
 		const tools = el("div", "nc-tools");
 		this.attachmentChip = el("span", "nc-attach");
 		this.attachmentChip.hidden = true;
 		const attach = this.tool("clip", "Attach a file", () => void this.attach());
-		const at = this.toolText("@", "Mention a file — insert @", () => this.insert("@"));
-		const slash = this.toolText("/", "Slash commands — insert /", () => this.insert("/"));
 		const primary = el("button", "nc-btn") as HTMLButtonElement;
 		primary.type = "button";
 		primary.append("New chat", svg("arrow-up", "sm"));
 		primary.addEventListener("click", () => this.submit());
-		tools.append(attach, at, slash, this.attachmentChip, el("span", "nc-spacer"), primary);
-		card.append(this.textarea, tools);
+		tools.append(attach, this.attachmentChip, el("span", "nc-spacer"), primary);
+
+		// "@" lists files in the folder the chat will start in; "/" lists the prompt
+		// templates and skills that folder/profile resolves — the commands the live
+		// session will accept a moment later.
+		this.completion = new Completion({
+			textarea: this.textarea,
+			listDir: (dir, filter) => window.pi.listDirAt(this.cwd, dir, filter),
+			listCommands: () => window.pi.startupCommands(this.cwd, this.profile),
+			onAttach: (entry) => {
+				this.attachments = [...this.attachments, entry.absPath];
+				this.render();
+			},
+		});
+
+		card.append(this.textarea, this.completion.atMenu, this.completion.slashMenu, tools);
 
 		this.folderValue = el("div", "nc-ctx-value");
 		const folderCard = this.ctxCard("Folder", "folder", this.folderValue, () => void this.chooseFolder());
@@ -119,10 +140,21 @@ export class NewChatForm {
 			ctxRow
 		);
 		this.textarea.addEventListener("keydown", (event) => {
+			// The menus take arrows, Enter/Tab and Escape first: a picked row must win
+			// over "start the chat".
+			if (this.completion.handleKeydown(event)) {
+				event.preventDefault();
+				return;
+			}
 			if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
 				event.preventDefault();
 				this.submit();
 			}
+		});
+		this.textarea.addEventListener("input", () => this.completion.update());
+		this.textarea.addEventListener("click", () => this.completion.update());
+		this.textarea.addEventListener("keyup", (event) => {
+			if (event.key.startsWith("Arrow")) this.completion.update();
 		});
 		this.wireDrop();
 		void window.pi.homeDirectory().then((home) => {
@@ -139,14 +171,6 @@ export class NewChatForm {
 		btn.type = "button";
 		btn.title = tip;
 		btn.append(svg(glyph));
-		btn.addEventListener("click", run);
-		return btn;
-	}
-
-	private toolText(text: string, tip: string, run: () => void): HTMLButtonElement {
-		const btn = el("button", "nc-tool nc-tool-text", text) as HTMLButtonElement;
-		btn.type = "button";
-		btn.title = tip;
 		btn.addEventListener("click", run);
 		return btn;
 	}
@@ -309,6 +333,10 @@ export class NewChatForm {
 		this.cwd = dir;
 		// A folder change re-resolves the profile: profiles bind to directories.
 		this.profile = this.opts.getContext().profile;
+		// Both menus are rooted at the old folder (files and the prompt/skill scan),
+		// so anything they cached is stale now.
+		this.completion.reset();
+		this.completion.clearCommands();
 		this.render();
 	}
 
@@ -322,6 +350,9 @@ export class NewChatForm {
 					current: entry.name === (this.profile ?? this.opts.getContext().profile),
 					pick: () => {
 						this.profile = entry.name;
+						// Prompt templates and skills live in the profile's agent dir, so the
+						// "/" list is per-profile.
+						this.completion.clearCommands();
 						this.render();
 					},
 				}))
@@ -356,6 +387,8 @@ export class NewChatForm {
 	/** Reset after a session starts (the pane may be shown again). */
 	clear(): void {
 		this.closeMenu();
+		this.completion.close();
+		this.completion.reset();
 		this.textarea.value = "";
 		this.attachments = [];
 		this.render();
@@ -364,6 +397,10 @@ export class NewChatForm {
 	/** Re-read folder/profile/permission after external changes. */
 	refresh(): void {
 		const ctx = this.opts.getContext();
+		if (ctx.cwd !== this.cwd) {
+			this.completion.reset();
+			this.completion.clearCommands();
+		}
 		this.cwd = ctx.cwd;
 		this.profile = ctx.profile;
 		this.permission = ctx.permission;
@@ -371,7 +408,10 @@ export class NewChatForm {
 	}
 
 	setVisible(visible: boolean): void {
-		if (!visible) this.closeMenu();
+		if (!visible) {
+			this.closeMenu();
+			this.completion.close();
+		}
 		this.root.classList.toggle("newchat-visible", visible);
 		if (visible) this.render();
 	}

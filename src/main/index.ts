@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell } from "electron";
 import type { MenuItemConstructorOptions } from "electron";
 import { isImagePath } from "../shared/attachments.ts";
-import { IPC, type CompactionPatch, type DirEntryDTO, type ListDirResultDTO, type McpPatchScopeDTO, type McpTargetDTO, type PackageLogEntryDTO, type PackageToolsSettingsDTO, type PermissionMode, type ProfileDTO, type SessionExportResultDTO, type SessionImportResultDTO, type ThemeMode } from "../shared/ipc-types.ts";
+import { IPC, type CommandDTO, type CompactionPatch, type DirEntryDTO, type ListDirResultDTO, type McpPatchScopeDTO, type McpTargetDTO, type PackageLogEntryDTO, type PackageToolsSettingsDTO, type PermissionMode, type ProfileDTO, type SessionExportResultDTO, type SessionImportResultDTO, type ThemeMode } from "../shared/ipc-types.ts";
 import { LoginBridge } from "./auth-bridge.ts";
 import { openInNewTab } from "./browser-link.ts";
 import { DialogBridge } from "./dialogs.ts";
@@ -25,6 +25,7 @@ import { ProfileStore } from "./profiles.ts";
 import { PackageStore } from "./packages.ts";
 import { AppSettings } from "./settings.ts";
 import { SessionHost } from "./session-host.ts";
+import { listStartupCommands } from "./startup-commands.ts";
 import { attachWindowState, resolveWindowRect } from "./window-state.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -435,6 +436,72 @@ function broadcastProfilesChanged(): void {
 // store changes only need a renderer broadcast.
 profileStore.onChanged = broadcastProfilesChanged;
 
+/**
+ * One-segment directory listing rooted at `cwd`, prefix-filtered *before* the
+ * cap so "keep typing to narrow" can surface entries beyond it. Typed traversal
+ * ("@../") is honored: the resolved dir may sit outside `cwd`, and relBase then
+ * carries the ".." segments back to the caller. A type-ahead UI treats
+ * vanished/locked dirs as "no suggestions", so errors resolve to an empty
+ * listing. Shared by the tab-scoped @-menu (`listDir`) and the startup card,
+ * which has no session yet and passes its own folder as `cwd` (`listDirAt`).
+ */
+async function listDirIn(cwd: string, subpath: string, prefixRaw?: string): Promise<ListDirResultDTO> {
+	const empty: ListDirResultDTO = { entries: [], truncated: false };
+	if (typeof cwd !== "string" || !cwd) return empty;
+	const rawSubpath = typeof subpath === "string" ? subpath : "";
+	// "~" is the home directory, not a folder named "~": "@~" and "@~/x" browse from
+	// there, like the TUI's @-mention does.
+	const tilde = rawSubpath === "~" || rawSubpath.startsWith("~/");
+	const base = tilde ? homedir() : cwd;
+	const resolved = tilde ? path.normalize(`${base}${rawSubpath.slice(1)}`) : path.resolve(cwd, rawSubpath);
+	let relBase: string;
+	try {
+		// A tilde listing keeps "~" in its paths so the composer splices them straight back
+		// into the token ("@~/Documents"); cwd listings stay cwd-relative ("../sibling").
+		// An absolute subpath ("/cd /Users/…") keeps its absolute form — a relative
+		// path back to the cwd would splice nonsense into the draft.
+		const absolute = !tilde && path.isAbsolute(rawSubpath);
+		const rel = absolute
+			? resolved.split(path.sep).join("/")
+			: path.relative(base, resolved).split(path.sep).join("/");
+		relBase = !tilde ? rel : rel ? `~/${rel}` : "~";
+		const dirents = await readdir(resolved, { withFileTypes: true });
+		const prefix = (typeof prefixRaw === "string" ? prefixRaw : "").toLowerCase();
+		// Dotfiles stay hidden unless the user is explicitly typing them.
+		const wantHidden = prefix.startsWith(".");
+		const entries: DirEntryDTO[] = [];
+		for (const dirent of dirents) {
+			if (!wantHidden && dirent.name.startsWith(".")) continue;
+			if (prefix && !dirent.name.toLowerCase().startsWith(prefix)) continue;
+			let isDir = dirent.isDirectory();
+			if (!isDir && !dirent.isFile()) {
+				// Symlinks resolve to their target (a linked dir stays browsable);
+				// broken links and sockets/fifos/devices are skipped.
+				try {
+					const target = await stat(path.join(resolved, dirent.name));
+					isDir = target.isDirectory();
+					if (!isDir && !target.isFile()) continue;
+				} catch {
+					continue;
+				}
+			}
+			entries.push({
+				name: dirent.name,
+				// relBase can end in "/" (a filesystem root): join without doubling it.
+				relPath: relBase ? `${relBase.replace(/\/$/, "")}/${dirent.name}` : dirent.name,
+				absPath: path.join(resolved, dirent.name),
+				isDir,
+			});
+		}
+		entries.sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) : a.isDir ? -1 : 1));
+		const truncated = entries.length > MAX_LIST_DIR_ENTRIES;
+		const visible = truncated ? entries.slice(0, MAX_LIST_DIR_ENTRIES) : entries;
+		return { entries: visible, truncated };
+	} catch {
+		return empty; // not a dir / permission / deleted mid-typing
+	}
+}
+
 function registerIpc(): void {
 	// Profile mutations refresh the native menu + broadcast via profileStore.onChanged.
 	ipcMain.handle(IPC.invoke.panelApply, (_e, tabId: string, request: PanelApplyRequestDTO) => panelStore.apply(tabId, request));
@@ -576,6 +643,10 @@ function registerIpc(): void {
 		await settings.save();
 		// The renderer picks the new palette up via prefers-color-scheme.
 		nativeTheme.themeSource = theme;
+		// ...but prefers-color-scheme cannot distinguish "System" from a pinned
+		// override that happens to match the OS, so the mode itself is pushed:
+		// the rail glyph shows the mode (monitor = follows macOS).
+		for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IPC.push.themeChanged, theme);
 	});
 	ipcMain.handle(IPC.invoke.openSubWindow, async (_e, kind: "settings" | "about", pane?: string) => {
 		if (kind === "about") openAboutWindow();
@@ -705,73 +776,38 @@ function registerIpc(): void {
 		return (await openInNewTab(parsed.href)) ? "" : "Could not open the link in the default browser";
 	});
 
-	// One-segment directory listing for the composer's @-menu, prefix-filtered
-	// *before* the cap so "keep typing to narrow" can surface entries beyond it.
-	// Typed traversal ("@../") is honored: the resolved dir may sit outside the
-	// tab's cwd, and relBase then carries the ".." segments back to the caller.
-	// Type-ahead UIs treat vanished/locked dirs as "no suggestions", so errors
-	// resolve to an empty listing.
+	// One-segment directory listing for the composer's @-menu (tab-scoped: the
+	// folder comes from the live session). See listDirIn for the semantics.
 	ipcMain.handle(IPC.invoke.listDir, async (_e, tabId: string, subpath: string, prefixRaw?: string): Promise<ListDirResultDTO> => {
-		const empty: ListDirResultDTO = { entries: [], truncated: false };
 		let cwd: string;
 		try {
 			cwd = sessionHost.cwdFor(tabId);
 		} catch {
-			return empty; // unknown tab
+			return { entries: [], truncated: false }; // unknown tab
 		}
-		const rawSubpath = subpath ?? "";
-		// "~" is the home directory, not a folder named "~": "@~" and "@~/x" browse from
-		// there, like the TUI's @-mention does.
-		const tilde = rawSubpath === "~" || rawSubpath.startsWith("~/");
-		const base = tilde ? homedir() : cwd;
-		const resolved = tilde ? path.normalize(`${base}${rawSubpath.slice(1)}`) : path.resolve(cwd, rawSubpath);
-		let relBase: string;
-		try {
-			// A tilde listing keeps "~" in its paths so the composer splices them straight back
-			// into the token ("@~/Documents"); cwd listings stay cwd-relative ("../sibling").
-			// An absolute subpath ("/cd /Users/…") keeps its absolute form — a relative
-			// path back to the cwd would splice nonsense into the draft.
-			const absolute = !tilde && path.isAbsolute(rawSubpath);
-			const rel = absolute
-				? resolved.split(path.sep).join("/")
-				: path.relative(base, resolved).split(path.sep).join("/");
-			relBase = !tilde ? rel : rel ? `~/${rel}` : "~";
-			const dirents = await readdir(resolved, { withFileTypes: true });
-			const prefix = (typeof prefixRaw === "string" ? prefixRaw : "").toLowerCase();
-			// Dotfiles stay hidden unless the user is explicitly typing them.
-			const wantHidden = prefix.startsWith(".");
-			const entries: DirEntryDTO[] = [];
-			for (const dirent of dirents) {
-				if (!wantHidden && dirent.name.startsWith(".")) continue;
-				if (prefix && !dirent.name.toLowerCase().startsWith(prefix)) continue;
-				let isDir = dirent.isDirectory();
-				if (!isDir && !dirent.isFile()) {
-					// Symlinks resolve to their target (a linked dir stays browsable);
-					// broken links and sockets/fifos/devices are skipped.
-					try {
-						const target = await stat(path.join(resolved, dirent.name));
-						isDir = target.isDirectory();
-						if (!isDir && !target.isFile()) continue;
-					} catch {
-						continue;
-					}
-				}
-				entries.push({
-					name: dirent.name,
-					// relBase can end in "/" (a filesystem root): join without doubling it.
-					relPath: relBase ? `${relBase.replace(/\/$/, "")}/${dirent.name}` : dirent.name,
-					absPath: path.join(resolved, dirent.name),
-					isDir,
-				});
-			}
-			entries.sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) : a.isDir ? -1 : 1));
-			const truncated = entries.length > MAX_LIST_DIR_ENTRIES;
-			const visible = truncated ? entries.slice(0, MAX_LIST_DIR_ENTRIES) : entries;
-			return { entries: visible, truncated };
-		} catch {
-			return empty; // not a dir / permission / deleted mid-typing
-		}
+		return listDirIn(cwd, subpath, prefixRaw);
 	});
+
+	// Same listing for the startup card, which has no session (and so no tabId)
+	// yet — the renderer hands in the folder the chat will open in.
+	ipcMain.handle(IPC.invoke.listDirAt, async (_e, cwd: string, subpath: string, prefixRaw?: string): Promise<ListDirResultDTO> =>
+		listDirIn(cwd, subpath, prefixRaw)
+	);
+
+	// Prompt templates + skills for the startup card's "/" menu. A session
+	// would answer this from its live resource loader; before one exists the
+	// same filesystem sources are scanned for the folder/profile the card
+	// picked, so the menu lists what the new chat will actually have.
+	ipcMain.handle(IPC.invoke.startupCommands, async (_e, cwd: string, profileName: string | null): Promise<CommandDTO[]> => {
+		let agentDir: string;
+		try {
+			agentDir = profileStore.resolveAgentDir(profileName ?? null).agentDir;
+		} catch {
+			return [];
+		}
+		return listStartupCommands(cwd, agentDir);
+	});
+
 
 	// Image previews for the renderer's CSP ('self' + data: only): main reads the
 	// file and hands back a data URL. Unreadable/too-large/missing -> undefined.
