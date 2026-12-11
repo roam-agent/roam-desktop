@@ -467,6 +467,10 @@ async function listDirIn(cwd: string, subpath: string, prefixRaw?: string): Prom
 		relBase = !tilde ? rel : rel ? `~/${rel}` : "~";
 		const dirents = await readdir(resolved, { withFileTypes: true });
 		const prefix = (typeof prefixRaw === "string" ? prefixRaw : "").toLowerCase();
+		// Directory prefix for every entry's relPath: empty for the cwd root, "/" at
+		// a filesystem root (so "@/" splices back as "@/Applications", not the
+		// cwd-relative "@Applications"), otherwise the cleaned base plus one "/".
+		const relPrefix = relBase === "/" ? "/" : relBase ? `${relBase.replace(/\/$/, "")}/` : "";
 		// Dotfiles stay hidden unless the user is explicitly typing them.
 		const wantHidden = prefix.startsWith(".");
 		const entries: DirEntryDTO[] = [];
@@ -487,8 +491,8 @@ async function listDirIn(cwd: string, subpath: string, prefixRaw?: string): Prom
 			}
 			entries.push({
 				name: dirent.name,
-				// relBase can end in "/" (a filesystem root): join without doubling it.
-				relPath: relBase ? `${relBase.replace(/\/$/, "")}/${dirent.name}` : dirent.name,
+				// relPrefix already carries the separator (see above).
+				relPath: `${relPrefix}${dirent.name}`,
 				absPath: path.join(resolved, dirent.name),
 				isDir,
 			});

@@ -34,6 +34,7 @@
     "test:attachments": "node scripts/test-composer-attachments.mjs",
     "test:at-parent": "node scripts/test-at-mention-parent.mjs",
     "test:at-home": "node scripts/test-at-mention-home.mjs",
+    "test:at-absolute": "node scripts/test-at-mention-absolute.mjs",
     "test:at-spaces": "node scripts/test-at-mention-spaces.mjs",
     "test:attachlinks": "node scripts/test-attachment-links.mjs",
     "test:filetree": "node scripts/test-filetree.mjs",

@@ -223,9 +223,9 @@ export class Completion {
 		const mention = findAtToken(value, caret);
 		const arg = mention ? null : findSlashPathArg(value, caret);
 		const tok = mention ?? (arg ? { atStart: arg.argStart, raw: arg.raw } : null);
-		// Absolute paths are path-arg only — the "@" mention is an attach picker
-		// rooted at the cwd tree ("../" and "~" still cross it).
-		if (!tok || (mention !== null && tok.raw.startsWith("/"))) {
+		// A leading "/" browses the filesystem root ("@/Users/…", spliced back as
+		// an absolute path); "../" and "~" still cross the cwd tree.
+		if (!tok) {
 			this.closeAtMenu();
 			return;
 		}
