@@ -60,6 +60,8 @@ export class NewChatForm {
 	private readonly completion: Completion;
 	private cwd: string;
 	private profile: string | null;
+	/** The picked profile's own model — `getContext().model` describes the pre-pick one. */
+	private model: string | null;
 	private permission: string;
 	private attachments: string[] = [];
 	private menu: HTMLElement | null = null;
@@ -72,6 +74,7 @@ export class NewChatForm {
 		const ctx = opts.getContext();
 		this.cwd = ctx.cwd;
 		this.profile = ctx.profile;
+		this.model = ctx.model;
 		this.permission = ctx.permission;
 
 		const orb = el("div", "nc-orb", "R");
@@ -183,7 +186,18 @@ export class NewChatForm {
 		const chevron = svg("chevron-down");
 		chevron.classList.add("nc-ctx-chevron");
 		card.append(svg(glyph), main, chevron);
-		card.addEventListener("click", run);
+		card.addEventListener("click", (event) => {
+			// A picked row bubbles its click up through this card: the row already
+			// closed the menu and applied its choice, so re-running the opener here is
+			// exactly what left the picker on screen after a selection.
+			if ((event.target as Element).closest(".profile-menu")) return;
+			// A second click on the card that owns the open menu folds it shut.
+			if (this.menu && card.contains(this.menu)) {
+				this.closeMenu();
+				return;
+			}
+			run();
+		});
 		return card;
 	}
 
@@ -204,7 +218,12 @@ export class NewChatForm {
 		this.menu = menu;
 		// A click anywhere else closes it; the listener lives only while open.
 		const away = (event: MouseEvent): void => {
-			if (!menu.contains(event.target as Node)) this.closeMenu();
+			const target = event.target as Node | null;
+			if (target && menu.contains(target)) return;
+			// Mousedown on the card that owns this menu leaves folding to the card's
+			// click handler — closing here would let the click reopen it.
+			if (target instanceof Element && target.closest(".nc-ctx-card")?.contains(menu)) return;
+			this.closeMenu();
 		};
 		setTimeout(() => document.addEventListener("mousedown", away), 0);
 		this.menuCleanup = () => document.removeEventListener("mousedown", away);
@@ -226,7 +245,8 @@ export class NewChatForm {
 		this.folderValue.textContent = this.shortPath(this.cwd);
 		this.folderValue.title = this.cwd;
 		const profile = this.profile ?? ctx.profile;
-		this.profileValue.textContent = profile ? (ctx.model ? `${profile} · ${ctx.model}` : profile) : "No profile";
+		const model = profile ? (this.profile ? this.model : ctx.model) : null;
+		this.profileValue.textContent = profile ? (model ? `${profile} · ${model}` : profile) : "No profile";
 		const mode = this.opts.permissions().find((p) => p.mode === this.permission);
 		this.permissionValue.textContent = mode?.label ?? this.permission;
 		this.permissionValue.title = mode?.hint ?? "";
@@ -333,6 +353,7 @@ export class NewChatForm {
 		this.cwd = dir;
 		// A folder change re-resolves the profile: profiles bind to directories.
 		this.profile = this.opts.getContext().profile;
+		this.model = this.opts.getContext().model;
 		// Both menus are rooted at the old folder (files and the prompt/skill scan),
 		// so anything they cached is stale now.
 		this.completion.reset();
@@ -350,6 +371,7 @@ export class NewChatForm {
 					current: entry.name === (this.profile ?? this.opts.getContext().profile),
 					pick: () => {
 						this.profile = entry.name;
+						this.model = entry.model;
 						// Prompt templates and skills live in the profile's agent dir, so the
 						// "/" list is per-profile.
 						this.completion.clearCommands();
@@ -403,6 +425,7 @@ export class NewChatForm {
 		}
 		this.cwd = ctx.cwd;
 		this.profile = ctx.profile;
+		this.model = ctx.model;
 		this.permission = ctx.permission;
 		this.render();
 	}

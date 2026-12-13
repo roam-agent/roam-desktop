@@ -3047,9 +3047,21 @@ iframe.diagram-embed-html {
 	text-align: left;
 	min-width: 0;
 	cursor: pointer;
+	/* the positioning box for the picker the card opens */
+	position: relative;
 	transition:
 		border-color var(--dur) var(--ease),
 		background var(--dur) var(--ease);
+}
+
+/* Folder/profile/permission pickers hang off their card. `.profile-menu` is the
+   shared popover — viewport-fixed, positioned by JS — so a card menu overrides
+   the position and anchors itself to the card instead of its in-flow spot. */
+.nc-ctx-card .nc-menu {
+	position: absolute;
+	top: calc(100% + 5px);
+	left: 0;
+	min-width: 100%;
 }
 
 .nc-ctx-card:hover {

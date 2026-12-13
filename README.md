@@ -23,6 +23,8 @@ On launch you land on the **Roam** screen — type what you want to work on and 
 
 The startup box completes while it types, before any session exists: **`@`** browses the folder the chat will open in (and attaches files with the paperclip on a row), **`/`** lists the prompt templates and skills that folder + profile resolve. Same menus, keys and look as the composer's — there are no "@" / "/" insert buttons.
 
+The three cards under the box — **folder**, **profile**, **permissions** — open a picker hanging under the card; a pick applies, updates the card (the profile card also shows that profile's own model) and closes it, and clicking the card again folds the picker shut.
+
 ### The chat box
 
 - The rounded 3-line input takes long drafts (they scroll inside); **Enter** sends, **Shift+Enter** is a newline, **Esc** stops the agent while it streams.
