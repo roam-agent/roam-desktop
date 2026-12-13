@@ -742,9 +742,13 @@ function renderAssistantItem(
 	const row = el("div", "msg msg-assistant");
 	const body = el("div", "msg-assistant-body");
 	renderAssistantBlocks(tab, assistantContent(message), body, thinking, toolFold);
-	assistantScaffold(row, assistantHead(tab.profileName, message.model ?? tab.model, message.timestamp));
-	row.lastElementChild?.append(body);
-	if (message.errorMessage) row.append(el("div", "msg-error", message.errorMessage));
+	const col = assistantScaffold(row, assistantHead(tab.profileName, message.model ?? tab.model, message.timestamp));
+	// The error belongs to the turn's *column*, not the row: rows after the
+	// first hang off a block-laid-out `.msg-assistant + .msg-assistant` whose
+	// indentation is the col's 38px padding, so a row-level child would sit at
+	// the row's left edge there and under the orb in a grid row.
+	col.append(body);
+	if (message.errorMessage) col.append(el("div", "msg-error", message.errorMessage));
 	// Every block folded away: the row must be a no-op in the layout, not a
 	// 0px div that still carries `.msg`'s bottom margin. Margins of adjacent
 	// siblings collapse, so an empty row after another `.msg` adds nothing —

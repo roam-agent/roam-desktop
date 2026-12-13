@@ -1541,11 +1541,10 @@ body {
 	font-size: 12px;
 	color: var(--danger);
 	margin-top: 4px;
-	/* `.msg-assistant` is a two-column grid (27px orb | body). The error is
-	   appended to the row as a third child, so without this it auto-places
-	   into row 2 **column 1** — the 27px orb track — and every word overflows
-	   onto its own line. Keep it in the body column, under the head. */
-	grid-column: 2;
+	/* Chat-view parents it under the body inside `.msg-assistant-col`, which is
+	   the only child that both grid-*and* block-laid-out rows (`.msg-assistant
+	   + .msg-assistant`) keep — a row-level child would land in the 27px orb
+	   track on the first row and at the row's left edge on the rest. */
 }
 
 .msg-notice,
