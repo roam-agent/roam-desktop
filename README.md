@@ -40,7 +40,7 @@ Above the chat box the status strip carries the model & thinking-level pickers (
 
 ### History sidebar (left)
 
-All past sessions, newest first, with a search box matching titles and full transcript content. **⌘B** toggles the panel, **⌘R** (or the header ⟳) reloads it. Click a row to resume the session in a new tab — or to activate the tab if it's already open. Drag the panel's right edge to resize (double-click restores the default width); the width is persisted. Transcripts are not deletable from the UI.
+All past sessions, newest first, with a search box matching titles and full transcript content — **↓** from the box walks into the results, **↑/↓** step, **Enter** opens the highlighted row (**Esc** releases the highlight, the ✕ clears the query). **⌘B** toggles the panel, **⌘R** (or the header ⟳) reloads it. Click a row to resume the session in a new tab — or to activate the tab if it's already open. Drag the panel's right edge to resize (double-click restores the default width); the width is persisted. Transcripts are not deletable from the UI.
 
 ### File tree (right)
 
@@ -75,6 +75,7 @@ Every button that has a shortcut shows the chord in its hover tooltip.
   one avatar + speaker line per turn, a fit-content thinking pill, one-line tool receipts (icon · tinted tool chip ·
   argument summary · status), compaction and retry notices
 - **Session capabilities** per tab, driven by SDK APIs — a "⋯" menu right of the paperclip in the composer: rename, clone (in-place branch with full history), change folder (`/cd`), fork from message, rewind, create/improve `AGENTS.md` (`/init`)
+- **Dialogs**: an agent's question (`ask_user` select/confirm/input) is modal for its tab and answered only through its own controls — a click outside no longer dismisses it, so a stray click can't cancel what the agent is waiting on. The app's own yes/no confirmations (e.g. the session-restart prompt after a package change) open on **Yes** and answer to **Enter = Yes** / **Esc = No**.
 - **Chat box**: a fixed 3-line rounded input (long drafts scroll inside) whose bottom strip carries the paperclip, the "⋯" session menu and the ✎ external-editor button on the left and a round Send (↑, Esc = Stop while streaming) on the right; the chatbox and its status line are per-tab — drafts and pending attachments park and restore as you switch tabs
 - **Composer status strip** (above the chat box): model & thinking-level pickers (the model list shows all runtime-available models, the tab profile's own models first), skills popover (click to insert `/skill:name`), manual compact with abort-while-compacting, the send-mode/queue chip, the last exchange's usage & cost, and a right-aligned context-usage gauge
 - **Slash-command menu**: typing `/` at the start of a line pops the session-executable commands (extension commands, prompt templates, skills) with arrow-key selection, like the TUI

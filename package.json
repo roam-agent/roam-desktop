@@ -46,6 +46,7 @@
     "test:codecopy": "node scripts/test-code-copy.mjs",
     "test:export": "node scripts/test-export-notice.mjs",
     "test:dialogs": "node scripts/test-dialogs.mjs",
+    "test:sidebar-search": "node scripts/test-sidebar-search.mjs",
     "test:model-picker": "node scripts/test-model-picker.mjs",
     "test:steer-queue": "node scripts/test-steer-queue.mjs",
     "test:steer-e2e": "node scripts/test-steer-e2e.mjs",

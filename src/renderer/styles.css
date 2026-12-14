@@ -973,6 +973,15 @@ body {
 	color: var(--text);
 }
 
+/* Row the search box's ↑/↓ walk is sitting on (Enter opens it). A hover wash
+   with a brighter indigo hairline than the selection's, so a keyboard pick
+   reads as "about to open" without borrowing the open tab's gradient. */
+.sidebar-item-kbd,
+.sidebar-item-kbd:hover {
+	background: var(--bg-hover);
+	border-color: rgba(99, 102, 241, 0.6);
+}
+
 /* ---------------- main column ---------------- */
 
 #main {

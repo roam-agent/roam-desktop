@@ -73,6 +73,10 @@ export class Sidebar {
 	private onLoad: (() => void) | undefined;
 	/** ⌘K pill: opens the command palette. */
 	onPalette: (() => void) | undefined;
+	/** Rows in visual order (pinned group first) — the keyboard walk's list. */
+	private rows: { el: HTMLElement; item: SessionListItemDTO }[] = [];
+	/** Keyboard-highlighted row index; -1 means the search box owns ↑/↓. */
+	private activeRow = -1;
 
 	/** Pinned session ids: the Pinned group's contents, oldest pin first. */
 	setPinned(ids: string[]): void {
@@ -104,10 +108,27 @@ export class Sidebar {
 		this.searchInput.addEventListener("input", () => {
 			this.query = this.searchInput.value;
 			this.syncClearButton();
+			// The rows under the highlight are about to be replaced by a new
+			// set, so a stale index would point at a stranger's session.
+			this.setActiveRow(-1, false);
 			this.scheduleSearch();
 		});
 		this.searchInput.addEventListener("keydown", (e) => {
-			if (e.key === "Escape") e.preventDefault();
+			if (e.key === "Escape") {
+				e.preventDefault();
+				// Esc releases the keyboard highlight; the query itself stays (the
+				// ✕ button is the only thing that clears it).
+				this.setActiveRow(-1, false);
+			} else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+				if (this.rows.length === 0) return;
+				e.preventDefault();
+				this.moveActiveRow(e.key === "ArrowDown" ? 1 : -1);
+			} else if (e.key === "Enter" && this.activeRow >= 0) {
+				e.preventDefault();
+				const row = this.rows[this.activeRow];
+				this.setActiveRow(-1, false);
+				if (row) this.onResume(row.item);
+			}
 		});
 		this.searchClear = el("button", "sidebar-search-clear", "✕") as HTMLButtonElement;
 		this.searchClear.title = "Clear search";
@@ -276,8 +297,39 @@ export class Sidebar {
 		this.query = "";
 		this.searchInput.value = "";
 		this.syncClearButton();
+		this.setActiveRow(-1, false);
 		this.searchInput.focus();
 		void this.refresh();
+	}
+
+	/**
+	 * Walk the result rows from the search box: ↓ enters the list at the first
+	 * row, ↑ at the last, and both step from there. Focus stays in the input —
+	 * the walk is a highlight, not a focus move — so typing keeps filtering and
+	 * Enter opens the row under it. Clamped, never wrapped: running off the end
+	 * of the list is easier to feel than a jump back to the top.
+	 */
+	private moveActiveRow(delta: number): void {
+		if (this.rows.length === 0) return;
+		const next = this.activeRow < 0 ? (delta > 0 ? 0 : this.rows.length - 1) : this.activeRow + delta;
+		this.setActiveRow(Math.min(this.rows.length - 1, Math.max(0, next)), true);
+	}
+
+	private setActiveRow(index: number, scroll: boolean): void {
+		this.activeRow = index;
+		this.paintActiveRow(scroll);
+	}
+
+	/** Re-apply the highlight after a rebuild: render() re-creates every row. */
+	private paintActiveRow(scroll: boolean): void {
+		if (this.activeRow >= this.rows.length) this.activeRow = this.rows.length - 1;
+		this.rows.forEach((row, index) => row.el.classList.toggle("sidebar-item-kbd", index === this.activeRow));
+		if (scroll && this.activeRow >= 0) this.rows[this.activeRow]?.el.scrollIntoView({ block: "nearest" });
+	}
+
+	/** Test-only view of the keyboard walk (scripts/test-sidebar-search.mjs). */
+	activeRowForTest(): number {
+		return this.activeRow;
 	}
 
 	/** The ✕ only shows while there is something to clear. */
@@ -295,6 +347,9 @@ export class Sidebar {
 		this.query = value;
 		this.searchInput.value = value;
 		this.syncClearButton();
+		// Typing releases the keyboard highlight (a stale index would point at a
+		// row the new query is about to replace).
+		this.setActiveRow(-1, false);
 	}
 
 	async refresh(): Promise<void> {
@@ -363,21 +418,27 @@ export class Sidebar {
 		const previousList = this.content.firstElementChild;
 		const scrollTop = previousList?.classList.contains("sidebar-list") ? previousList.scrollTop : 0;
 		if (store.history.length === 0) {
+			this.rows = [];
+			this.activeRow = -1;
 			this.content.replaceChildren(el("div", "sidebar-empty", this.query.trim() ? "No matches" : "No sessions yet"));
 			return;
 		}
 		const list = el("div", "sidebar-list");
+		// Visual order is also the keyboard walk's order (pinned group first).
+		const rows: { el: HTMLElement; item: SessionListItemDTO }[] = [];
+		const addRow = (item: SessionListItemDTO, pinned: boolean): void => {
+			const row = this.renderItem(item);
+			if (pinned) row.classList.add("sidebar-item-pinned");
+			list.append(row);
+			rows.push({ el: row, item });
+		};
 		// Pinned rows come first under their own group; the time buckets skip
 		// them so no session ever shows up twice.
 		const pinnedItems = this.pinnedOrder(store.history);
 		const rest = store.history.filter((item) => !this.pinned.has(item.id));
 		if (pinnedItems.length > 0) {
 			list.append(el("div", "sidebar-group", "Pinned"));
-			for (const item of pinnedItems) {
-				const row = this.renderItem(item);
-				row.classList.add("sidebar-item-pinned");
-				list.append(row);
-			}
+			for (const item of pinnedItems) addRow(item, true);
 		}
 		let bucket = "";
 		for (const item of rest) {
@@ -386,10 +447,12 @@ export class Sidebar {
 				bucket = group;
 				list.append(el("div", "sidebar-group", group));
 			}
-			list.append(this.renderItem(item));
+			addRow(item, false);
 		}
 		this.content.replaceChildren(list);
 		list.scrollTop = scrollTop;
+		this.rows = rows;
+		this.paintActiveRow(false);
 	}
 
 	private renderItem(item: SessionListItemDTO): HTMLElement {

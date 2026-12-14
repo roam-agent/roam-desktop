@@ -501,25 +501,56 @@ function lastThinkingIndex(blocks: ContentBlockDTO[]): number {
  * their diff cards never hide.
  */
 
-/**
- * Blocks-toggle fold policy: the block types stripped from the transcript
- * when `tab.showBlocks` is false. Anything not listed (text, user-attached
- * images, bash rows, …) always renders. A rule may name tool types whose
- * calls stay visible anyway: edit/write diff cards are the most valuable
- * signal in a folded transcript, and preview_image/draw_diagram produce
- * the inline figures — the embed IS the answer, not work noise. While such
- * a call runs (or if it errors) its plain tool row shows instead.
- */
 /** How close to the pane bottom counts as "at the end" (bubble + late boxes). */
 const JUMP_END_PX = 120;
 
-const HIDDEN_BLOCKS: ReadonlyArray<{ type: string; exceptToolNames?: readonly string[] }> = [
-	{ type: "thinking" },
-	{ type: "toolCall", exceptToolNames: ["edit", "write", "preview_image", "draw_diagram", "text_comment"] },
+/**
+ * Blocks-toggle fold policy: every kind stripped from the transcript when
+ * `tab.showBlocks` is false, in ONE enumerated table for both render paths —
+ *  - `stream` rules match a live ContentBlockDTO's `type`;
+ *  - `row` rules match a transcript row's fold type (`itemFoldType`).
+ * Anything not listed always renders (text, user-attached images, composer
+ * `bash` rows, plain notices, inline panels…). Tool rows and tool results
+ * whose tool is in FOLD_EXEMPT are the single exemption, on both paths.
+ */
+type FoldRule = { path: "stream" | "row"; type: string };
+
+const HIDDEN_BLOCKS: ReadonlyArray<FoldRule> = [
+	{ path: "stream", type: "thinking" },
+	{ path: "stream", type: "toolCall" },
+	{ path: "row", type: "toolResult" },
+	// A background-task completion card (a `notice` row carrying `task`) is the
+	// `background_task` tool row in card form, so it is agent work like the rest.
+	{ path: "row", type: "taskCard" },
 ];
 
-/** Tool names whose rows survive the Blocks toggle — derived from HIDDEN_BLOCKS. */
-const FOLD_EXEMPT_TOOLS: readonly string[] = HIDDEN_BLOCKS.flatMap((rule) => rule.exceptToolNames ?? []);
+/**
+ * Tool names whose rows and results survive the Blocks toggle: edit/write diff
+ * cards are the most valuable signal in a folded transcript, and
+ * preview_image / draw_diagram / text_comment produce the inline figures — the
+ * embed IS the answer, not work noise. While such a call runs (or if it
+ * errors) its plain tool row shows instead.
+ */
+const FOLD_EXEMPT_TOOLS: readonly string[] = ["edit", "write", "preview_image", "draw_diagram", "text_comment"];
+
+/** A transcript row's fold type: a task card is named for what it renders. */
+function itemFoldType(item: TabState["items"][number]): string {
+	return item.kind === "notice" && item.task ? "taskCard" : item.kind;
+}
+
+/**
+ * One predicate for the table: is (path, type) listed in HIDDEN_BLOCKS? A tool
+ * row/result whose tool is FOLD_EXEMPT is the one thing that survives.
+ */
+function foldHidden(path: FoldRule["path"], type: string, toolName?: string): boolean {
+	if (!HIDDEN_BLOCKS.some((r) => r.path === path && r.type === type)) return false;
+	return !(toolName !== undefined && FOLD_EXEMPT_TOOLS.includes(toolName));
+}
+
+/** Whether the Blocks toggle folds this transcript row away. */
+function itemHiddenWhenFolded(item: TabState["items"][number]): boolean {
+	return foldHidden("row", itemFoldType(item), item.kind === "toolResult" ? item.message.toolName : undefined);
+}
 
 /**
  * Tool-row auto-fold policy: every agent tool row renders folded unless its
@@ -532,11 +563,8 @@ const FOLD_EXEMPT_TOOLS: readonly string[] = HIDDEN_BLOCKS.flatMap((rule) => rul
 const AUTO_OPEN_TOOLS: readonly string[] = ["edit", "write"];
 
 /** Whether the Blocks toggle folds this block away (HIDDEN_BLOCKS + exemptions). */
-function blockHiddenWhenFolded(tab: TabState, block: ContentBlockDTO): boolean {
-	const rule = HIDDEN_BLOCKS.find((r) => r.type === block.type);
-	if (!rule) return false;
-	if (block.type === "toolCall" && FOLD_EXEMPT_TOOLS.includes(block.name)) return false;
-	return true;
+function blockHiddenWhenFolded(block: ContentBlockDTO): boolean {
+	return foldHidden("stream", block.type, block.type === "toolCall" ? block.name : undefined);
 }
 
 /** Row shown in place of hidden work blocks while a turn is streaming. */
@@ -632,7 +660,7 @@ function renderAssistantBlocks(
 		// The Blocks toggle strips the agent's work blocks (HIDDEN_BLOCKS) from
 		// the transcript — except the FOLD_EXEMPT_TOOLS calls (edit/write diff
 		// cards, preview_image/draw_diagram figures).
-		if (!tab.showBlocks && blockHiddenWhenFolded(tab, block)) continue;
+		if (!tab.showBlocks && blockHiddenWhenFolded(block)) continue;
 		switch (block.type) {
 			case "text": {
 				const node = el("div", "md");
@@ -1352,13 +1380,10 @@ export class ChatView {
 					return el("div", "msg-toolresult-suppressed");
 				}
 				// Hidden work blocks: tool result rows go away with the tool cards
-				// (read contents, task updates, MCP output…) — except the
-				// FOLD_EXEMPT_TOOLS results (edit/write diffs, preview_image /
-				// draw_diagram figures), which render even in the folded transcript.
-				if (
-					!tab.showBlocks &&
-					(item.message.toolName === undefined || !FOLD_EXEMPT_TOOLS.includes(item.message.toolName))
-				) {
+				// (read contents, task updates, MCP output…) — HIDDEN_BLOCKS' `row`
+				// rules decide, so the FOLD_EXEMPT_TOOLS results (edit/write diffs,
+				// preview_image / draw_diagram figures) still render when folded.
+				if (!tab.showBlocks && itemHiddenWhenFolded(item)) {
 					return el("div", "msg-toolresult-suppressed");
 				}
 				return renderToolResultItem(tab, item.message);
@@ -1367,7 +1392,14 @@ export class ChatView {
 			case "compaction":
 				return renderCompactionItem(item.text);
 			case "notice":
-				if (item.task) return renderTaskCard(item.task, item.ts ?? 0, this.toolFoldFor(tab, lastAutoOpenToolCallId));
+				// The task card's fold type is `taskCard` in HIDDEN_BLOCKS; plain
+				// notices are the conversation's own text (exports, retries…) and stay.
+				if (!tab.showBlocks && itemHiddenWhenFolded(item)) {
+					return el("div", "msg-toolresult-suppressed");
+				}
+				if (item.task) {
+					return renderTaskCard(item.task, item.ts ?? 0, this.toolFoldFor(tab, lastAutoOpenToolCallId));
+				}
 				return renderNoticeItem(item.text);
 			case "panel":
 				return renderPanelCard(tab.tabId, item);
@@ -1448,7 +1480,7 @@ export class ChatView {
 		// visible.
 		const visibleCount = tab.showBlocks
 			? blocks.length
-			: blocks.filter((b) => !blockHiddenWhenFolded(tab, b)).length;
+			: blocks.filter((b) => !blockHiddenWhenFolded(b)).length;
 		// Indicator-only tail that is ALREADY on screen: a hidden block is
 		// NOT a view change. Keep the node (a replaceChildren would rebuild
 		// the spinner and restart its CSS animation, and while hidden blocks
@@ -1496,7 +1528,7 @@ export class ChatView {
 			const descs: Array<() => Run> = blocks.map((block, i) => () => {
 				const owns = i === thinkingIndex;
 				const box = el("div");
-				if (!tab.showBlocks && blockHiddenWhenFolded(tab, block)) {
+				if (!tab.showBlocks && blockHiddenWhenFolded(block)) {
 					// A folded block paints nothing but still holds its index: the
 					// placeholder keeps a later un-fold from landing at the end.
 					box.append(document.createComment(""));

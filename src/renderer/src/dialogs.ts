@@ -1,8 +1,13 @@
 /**
  * Renderer-side dialogs: renders modal select/confirm/input/editor requests
  * from the main process (extension ask_user flows) and answers via
- * dialog:respond. Esc and backdrop close resolve as cancelled. Bridge
- * dialogs are individual per session tab: each tab owns its own overlay,
+ * dialog:respond. A bridge dialog is a question the agent is blocked on, so it
+ * is answered only through its own controls — a click on the backdrop does
+ * nothing (an accidental click must not cancel the agent's question). Esc also
+ * leaves it pending. Renderer-initiated local asks (promptLocal/selectLocal/
+ * confirmLocal: rename, fork pickers, the session-restart confirmation) render
+ * the same overlay and keep the old dismissals: backdrop click or Esc cancels.
+ * Bridge dialogs are individual per session tab: each tab owns its own overlay,
  * only the active tab's is visible, and a dialog raised in a background tab
  * stays pending (never cancelled by another tab's question) until its tab
  * is shown. The promptLocal/selectLocal/confirmLocal helpers render the
@@ -247,9 +252,9 @@ export class Dialogs {
 		}, title);
 	}
 
-	/** Yes/no ask; false on cancel. */
+	/** Yes/no ask; false on cancel. Enter answers Yes, Esc answers No. */
 	confirmLocal(title: string, message: string): Promise<boolean> {
-		return this.showLocal((box, finish) => {
+		return this.showLocal((box, finish, _accept, overlay) => {
 			box.append(el("div", "dialog-message", message));
 			const buttons = el("div", "dialog-buttons");
 			// A confirm is a yes/no question, so the chrome answers it in the same words
@@ -260,6 +265,28 @@ export class Dialogs {
 			cancel.addEventListener("click", () => finish(false));
 			buttons.append(ok, cancel);
 			box.append(buttons);
+			// Open on the default button: the keys that answer the dialog also type
+			// otherwise — the composer keeps focus behind the overlay, so an
+			// un-focused box would swallow what the user types into the dark.
+			overlayActivators.set(overlay, () => ok.focus());
+			// The keys the buttons imply, for the case where focus is NOT on one of
+			// them (the box drag blurs to body): Enter = Yes, Esc = No. Document-level
+			// (capture) because nothing outside the box has handlers worth the
+			// walk, guarded to the visible overlay so a hidden local dialog never
+			// answers, and `stopPropagation` keeps the Enter away from the composer.
+			// A focused button keeps its own Enter (Tab + Space/Enter stays literal).
+			const onKeyDown = (event: KeyboardEvent) => {
+				if (event.defaultPrevented) return;
+				if (!overlay.isConnected || overlay.style.display === "none") return;
+				const target = event.target as HTMLElement | null;
+				if (event.key === "Enter" && target?.closest(".dialog-btn")) return;
+				if (event.key !== "Enter" && event.key !== "Escape") return;
+				event.preventDefault();
+				event.stopPropagation();
+				finish(event.key === "Enter");
+			};
+			document.addEventListener("keydown", onKeyDown, true);
+			onOverlayClose(overlay, () => document.removeEventListener("keydown", onKeyDown, true));
 		}, title).then((value) => value === true);
 	}
 
@@ -435,9 +462,8 @@ export class Dialogs {
 			}
 		}
 
-		overlay.addEventListener("mousedown", (e) => {
-			if (e.target === overlay) finish(undefined);
-		});
+		// No backdrop dismissal: this is the agent's question, and it stays until
+		// it is answered by one of its controls.
 		overlay.append(box);
 		this.root.append(overlay);
 		this.bridge.set(request.tabId, { requestId: request.requestId, overlay });
