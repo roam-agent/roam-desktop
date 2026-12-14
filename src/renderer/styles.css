@@ -17,6 +17,9 @@
 	--accent-dim: #2a2f52;
 	--danger: #f87171;
 	--ok: #34d399;
+	/* Running-indicator fill: one step brighter than --ok, because the tab-strip
+	   dot is 7px and sits on a dark pill — #34d399 read as a gray-green smudge. */
+	--ok-live: #2ff0a5;
 	--warn: #fbbf24;
 	--diff-add: #34d399;
 	--diff-add-bg: rgba(52, 211, 153, 0.13);
@@ -1029,8 +1032,11 @@ body {
 	color: var(--text);
 }
 
-/* Status dot: green with a halo and a slow pulse while the tab streams, a
-   quiet dot at rest — the one piece of state the pill carries. */
+/* Status dot: bright green with a breathing halo while the tab runs, a quiet
+   dot at rest — the one piece of state the pill carries. The live rule is
+   two-class on purpose: `.tab-active .tab-dot` (0,2,0) would otherwise beat a
+   single-class `.tab-dot-live`, so the dot on the *active* tab stayed gray and
+   only its halo gave the run away. */
 .tab-dot {
 	width: 7px;
 	height: 7px;
@@ -1043,15 +1049,28 @@ body {
 	background: var(--text-dim);
 }
 
-.tab-dot-live {
-	background: var(--ok);
-	box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 16%, transparent);
-	animation: tab-pulse 1.7s ease-in-out infinite;
+.tab-dot.tab-dot-live {
+	background: var(--ok-live);
+	box-shadow:
+		0 0 0 3px color-mix(in srgb, var(--ok-live) 30%, transparent),
+		0 0 7px 1px color-mix(in srgb, var(--ok-live) 45%, transparent);
+	animation: tab-pulse 1.6s ease-in-out infinite;
 }
 
+/* Only the halo breathes — the fill never fades. The old keyframe dropped the
+   whole dot to 45% opacity, so at the trough of every pulse a running tab
+   looked like a resting one. */
 @keyframes tab-pulse {
+	0%,
+	100% {
+		box-shadow:
+			0 0 0 2px color-mix(in srgb, var(--ok-live) 40%, transparent),
+			0 0 6px 1px color-mix(in srgb, var(--ok-live) 55%, transparent);
+	}
 	50% {
-		opacity: 0.45;
+		box-shadow:
+			0 0 0 4px color-mix(in srgb, var(--ok-live) 14%, transparent),
+			0 0 9px 2px color-mix(in srgb, var(--ok-live) 30%, transparent);
 	}
 }
 
@@ -5233,6 +5252,7 @@ iframe.diagram-embed-html {
 		--accent-dim: #e6e6fb;
 		--danger: #dc2626;
 		--ok: #0f9d6a;
+		--ok-live: #00a86f;
 		--warn: #b45309;
 		--diff-add: #0f9d6a;
 		--diff-add-bg: rgba(15, 157, 106, 0.12);

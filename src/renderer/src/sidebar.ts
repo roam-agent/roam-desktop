@@ -1,7 +1,8 @@
 /**
  * Sidebar: session history from the SDK (SessionManager.listAll / search),
  * flat and ordered by last activity, newest first. Live sessions show a
- * working (streaming) dot; the active tab's session row is highlighted.
+ * working (streaming or compacting) dot; the active tab's session row is
+ * highlighted.
  * The search box runs the SDK's content search (titles + transcript text).
  * The head carries two controls: the Load pill (import a `.roam` archive) and
  * a hide button that folds the panel (⌘/Ctrl+B); the right edge drags to
@@ -13,7 +14,7 @@
 import type { SessionListItemDTO } from "../../shared/ipc-types.ts";
 import { icon } from "./icons.ts";
 import { openPopover, popHead, popRow, popSep } from "./menu-pop.ts";
-import { store } from "./store.ts";
+import { store, tabIsRunning } from "./store.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
 	const node = document.createElement(tag);
@@ -400,8 +401,9 @@ export class Sidebar {
 		const glyph = el("span", "sidebar-item-glyph");
 		if (liveTabId) {
 			const tab = store.tabs.get(liveTabId);
-			const dot = el("span", tab?.streaming ? "sidebar-dot sidebar-dot-working" : "sidebar-dot");
-			dot.title = tab?.streaming ? "Working…" : "Open in a tab";
+			const running = tabIsRunning(tab);
+			const dot = el("span", running ? "sidebar-dot sidebar-dot-working" : "sidebar-dot");
+			dot.title = running ? "Working…" : "Open in a tab";
 			glyph.append(dot);
 		} else {
 			glyph.append(icon("message", "sm"));

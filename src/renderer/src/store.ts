@@ -147,6 +147,13 @@ export interface TabState {
 	draftFolders: string[];
 }
 
+/** A tab is *running* while a turn streams **or** its context is being
+ *  compacted: both are work the user waits on, so every running indicator
+ *  (tab dot, sidebar dot) keys on this — never on `streaming` alone. */
+export function tabIsRunning(tab: TabState | undefined): boolean {
+	return Boolean(tab && (tab.streaming || tab.compacting));
+}
+
 export type StoreEvent =
 	| { type: "tabs" } // tab list or labels changed
 	| { type: "active" }

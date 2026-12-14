@@ -1,12 +1,13 @@
 /**
- * Tab bar: one pill per tab — a status dot (pulses while the tab streams), the
+ * Tab bar: one pill per tab — a status dot (pulses while the tab runs: a turn
+ * streaming or the context compacting), the
  * label, and a close button that appears on hover or when the tab is active.
  * The session's profile lives in the composer strip now, where it reads as part
  * of what you are about to send rather than as chrome on the tab.
  */
 
 import { icon } from "./icons.ts";
-import { store, type TabState } from "./store.ts";
+import { store, tabIsRunning, type TabState } from "./store.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
 	const node = document.createElement(tag);
@@ -49,11 +50,11 @@ export class TabsBar {
 		if (tab.tabId === store.activeTabId) node.classList.add("tab-active");
 		node.title = `${tab.cwd}\n${tab.model || ""}`;
 
-		// Status dot: pulsing green while the tab streams, plain otherwise. One
-		// dot carries the state the old spinner did without adding a spinner ring
-		// to every resting tab.
+		// Status dot: pulsing green while the tab runs (streaming or compacting),
+		// plain otherwise. One dot carries the state the old spinner did without
+		// adding a spinner ring to every resting tab.
 		const dot = el("span", "tab-dot");
-		if (tab.streaming) dot.classList.add("tab-dot-live");
+		if (tabIsRunning(tab)) dot.classList.add("tab-dot-live");
 		node.append(dot);
 
 		const label = el("span", "tab-label", store.tabLabel(tab));

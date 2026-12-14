@@ -1416,7 +1416,11 @@ export class ChatView {
 		const node = this.containerFor(tab);
 		// With work blocks hidden the tail still needs a home while the turn
 		// runs (the "Running…" indicator), even before any block arrives.
-		const indicatorOnly = !tab.showBlocks && tab.streaming;
+		// Compaction is the exception: the transcript already carries its own
+		// "Compacting context…" row, and the SDK keeps `isStreaming` true for an
+		// auto-compaction inside the run loop — painting the spinner under that
+		// row claimed the turn was still producing output while it was compacting.
+		const indicatorOnly = !tab.showBlocks && tab.streaming && !tab.compacting;
 		const current = this.streamNodes.get(tab.tabId);
 		if (current?.parentElement === node && tab.streamBlocks.size === 0 && !indicatorOnly) {
 			current.remove();
