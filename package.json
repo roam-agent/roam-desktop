@@ -17,6 +17,7 @@
     "test:tasks": "node scripts/test-task-card.mjs",
     "test:panels": "node scripts/test-panel-fold.mjs",
     "test:history": "node scripts/test-composer-history.mjs",
+    "test:startup-keys": "node scripts/test-startup-keys.mjs",
     "test:session-menu": "node scripts/test-session-menu.mjs",
     "test:session-store": "node scripts/test-session-store.mjs",
     "test:slash-export": "node scripts/test-slash-export.mjs",

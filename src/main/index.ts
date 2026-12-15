@@ -511,7 +511,13 @@ function registerIpc(): void {
 	ipcMain.handle(IPC.invoke.panelApply, (_e, tabId: string, request: PanelApplyRequestDTO) => panelStore.apply(tabId, request));
 	ipcMain.handle(IPC.invoke.createTab, (_e, opts: { cwd?: string; profileName?: string | null }) => sessionHost.createTab(opts));
 	ipcMain.handle(IPC.invoke.ensureSession, (_e, tabId: string, resumePath?: string, opts?: { mode?: "fork" | "relocate" }) => sessionHost.ensureSession(tabId, resumePath, opts));
-	ipcMain.handle(IPC.invoke.prompt, (_e, tabId: string, text: string, attachments?: string[], mode?: "steer" | "followUp") => sessionHost.prompt(tabId, text, attachments, mode));
+	ipcMain.handle(IPC.invoke.prompt, (_e, tabId: string, text: string, attachments?: string[], mode?: "steer" | "followUp") => {
+		// Every prompt a user sends — from a tab's composer or the blank pane's card
+		// — joins the recall list the blank pane's ↑/↓ walks.
+		settings.recordPrompt(text);
+		void settings.save();
+		return sessionHost.prompt(tabId, text, attachments, mode);
+	});
 	ipcMain.handle(IPC.invoke.abort, (_e, tabId: string) => sessionHost.abort(tabId));
 	ipcMain.handle(IPC.invoke.runBash, (_e, tabId: string, requestId: string, command: string, excludeFromContext: boolean) => sessionHost.runBash(tabId, requestId, command, excludeFromContext));
 	ipcMain.handle(IPC.invoke.abortBash, (_e, tabId: string) => sessionHost.abortBash(tabId));
@@ -688,6 +694,7 @@ function registerIpc(): void {
 			await settings.save();
 		}
 	});
+	ipcMain.handle(IPC.invoke.recentPrompts, async () => settings.recentPrompts);
 	ipcMain.handle(IPC.invoke.setFiletreeCollapsed, async (_e, collapsed: boolean) => {
 		if (typeof collapsed === "boolean") {
 			settings.filetreeCollapsed = collapsed;

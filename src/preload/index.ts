@@ -82,6 +82,7 @@ const api: PiApi = {
 	setFiletreeWidth: (width) => ipcRenderer.invoke(IPC.invoke.setFiletreeWidth, width),
 	setSidebarCollapsed: (collapsed) => ipcRenderer.invoke(IPC.invoke.setSidebarCollapsed, collapsed),
 	setPinnedSessions: (ids) => ipcRenderer.invoke(IPC.invoke.setPinnedSessions, ids),
+	recentPrompts: () => ipcRenderer.invoke(IPC.invoke.recentPrompts),
 	setFiletreeCollapsed: (collapsed) => ipcRenderer.invoke(IPC.invoke.setFiletreeCollapsed, collapsed),
 	setDefaultPermissionMode: (mode) => ipcRenderer.invoke(IPC.invoke.setDefaultPermissionMode, mode),
 	setPackageTools: (patch) => ipcRenderer.invoke(IPC.invoke.setPackageTools, patch),

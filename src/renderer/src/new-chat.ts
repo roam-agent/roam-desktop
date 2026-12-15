@@ -10,6 +10,11 @@
  * main-side, since no session exists yet to list commands from). There are no
  * insert-a-character buttons — typing the trigger is the only gesture.
  *
+ * The box answers the composer's keys, not just its Enter: Shift+Tab cycles the
+ * permission card, ↑/↓ recall prompts sent so far (there is no transcript here
+ * yet, so the host's recent-prompt list stands in for it), and ⌘⌥E round-trips
+ * the draft through the external editor.
+ *
  * This pane never opens a native picker on its own — the folder card does that
  * on click. Starting a new chat while other sessions are open keeps the legacy
  * behaviour (⌘N picks a folder first) and lives in main.ts.
@@ -40,6 +45,9 @@ export interface NewChatFormOptions {
 	permissions: () => { mode: string; label: string; hint: string }[];
 	/** Starts the session with the pane's current choices. */
 	start: (opts: { prompt: string; cwd: string; profile: string | null; permission: string }) => void;
+	/** The pane changed the permission itself (Shift+Tab, card menu) — the host
+	 *  keeps it, so a later refresh does not snap the card back to the default. */
+	onPermission?: (mode: string) => void;
 }
 
 const basename = (path: string): string => {
@@ -67,6 +75,15 @@ export class NewChatForm {
 	private menu: HTMLElement | null = null;
 	/** Home directory, once known — the folder card shows `~/…`, not a basename. */
 	private home: string | null = null;
+	// Prompt-history recall (↑/↓, caret at the top of an empty box). The list is
+	// what was sent from any tab — recorded main-side, since this pane has no
+	// transcript of its own yet.
+	private history: string[] = [];
+	private historyLoaded = false;
+	/** Index into `history` while walking, or `history.length` = the live draft. */
+	private historyIndex: number | null = null;
+	/** Draft parked when a walk started, restored past the newest entry. */
+	private historyStash = "";
 
 	constructor(root: HTMLElement, opts: NewChatFormOptions) {
 		this.root = root;
@@ -144,15 +161,26 @@ export class NewChatForm {
 		);
 		this.textarea.addEventListener("keydown", (event) => {
 			// The menus take arrows, Enter/Tab and Escape first: a picked row must win
-			// over "start the chat".
+			// over "start the chat" and over recall.
 			if (this.completion.handleKeydown(event)) {
 				event.preventDefault();
 				return;
 			}
+			if (this.handleHistoryKeydown(event)) return;
 			if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
 				event.preventDefault();
 				this.submit();
 			}
+		});
+		// Reverse-tab is the composer's permission chord, so it has to work here too:
+		// with no tab open the composer's own listener bails, and this pane is the
+		// only thing on screen. Window-level for the same reason as there — the key
+		// must not depend on where inside the card focus sits.
+		window.addEventListener("keydown", (event) => {
+			if (event.key !== "Tab" || !event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+			if (event.isComposing || !this.isVisible() || document.querySelector(".dialog-overlay")) return;
+			event.preventDefault();
+			this.cyclePermission();
 		});
 		this.textarea.addEventListener("input", () => this.completion.update());
 		this.textarea.addEventListener("click", () => this.completion.update());
@@ -389,12 +417,28 @@ export class NewChatForm {
 				label: entry.label,
 				hint: entry.hint,
 				current: entry.mode === this.permission,
-				pick: () => {
-					this.permission = entry.mode;
-					this.render();
-				},
+				pick: () => this.applyPermission(entry.mode),
 			}))
 		);
+	}
+
+	/**
+	 * Shift+Tab walks the same list the card's menu shows, starting from whatever
+	 * the card is set to — the composer's cycle, against this pane's own state
+	 * (there is no tab to ask).
+	 */
+	private cyclePermission(): void {
+		const modes = this.opts.permissions();
+		if (modes.length === 0) return;
+		const index = modes.findIndex((entry) => entry.mode === this.permission);
+		const next = modes[(index + 1) % modes.length];
+		if (next) this.applyPermission(next.mode);
+	}
+
+	private applyPermission(mode: string): void {
+		this.permission = mode;
+		this.render();
+		this.opts.onPermission?.(mode);
 	}
 
 	private submit(): void {
@@ -413,6 +457,10 @@ export class NewChatForm {
 		this.completion.reset();
 		this.textarea.value = "";
 		this.attachments = [];
+		this.endHistoryWalk();
+		// The list grew by the prompt just sent, so drop the snapshot and re-read it
+		// the next time the pane shows.
+		this.historyLoaded = false;
 		this.render();
 	}
 
@@ -431,16 +479,118 @@ export class NewChatForm {
 	}
 
 	setVisible(visible: boolean): void {
+		const wasVisible = this.isVisible();
 		if (!visible) {
 			this.closeMenu();
 			this.completion.close();
+			this.endHistoryWalk();
 		}
 		this.root.classList.toggle("newchat-visible", visible);
-		if (visible) this.render();
+		if (visible) {
+			this.render();
+			// Each appearance re-reads the list — prompts were sent since the last
+			// one. Re-syncing on every store event would be an IPC round trip per
+			// tick for nothing.
+			if (!wasVisible) {
+				this.historyLoaded = false;
+				void this.loadHistory();
+			}
+		}
+	}
+
+	isVisible(): boolean {
+		return this.root.classList.contains("newchat-visible");
 	}
 
 	focus(): void {
 		this.textarea.focus();
+		// Land the caret at the end of the draft, like the composer's focus chord.
+		this.textarea.setSelectionRange(this.textarea.value.length, this.textarea.value.length);
+	}
+
+	isFocused(): boolean {
+		return document.activeElement === this.textarea;
+	}
+
+	/** Round-trip the draft through the external editor (⌘⌥E, routed by main.ts). */
+	async editExternally(): Promise<void> {
+		try {
+			const edited = await window.pi.openInEditor(this.textarea.value);
+			// undefined = editor produced an empty file — keep the draft as-is.
+			if (edited !== undefined) this.textarea.value = edited;
+			this.focus();
+		} catch (err) {
+			notify(`External editor failed: ${String((err as Error).message ?? err)}`, "error");
+		}
+	}
+
+	// -- prompt history --------------------------------------------------------
+
+	private async loadHistory(): Promise<void> {
+		try {
+			this.history = await window.pi.recentPrompts();
+		} catch {
+			this.history = [];
+		}
+		// Set only once the entries are here: an arrow pressed mid-fetch must not
+		// think the list is simply empty.
+		this.historyLoaded = true;
+	}
+
+	/**
+	 * Readline-style recall, the composer's rule verbatim: a walk starts only on
+	 * ↑ with the caret at the very beginning of the draft, ↑/↓ keep moving while
+	 * the text is untouched, and ↓ past the newest entry puts the parked draft
+	 * back. The entries are prompts sent in any tab, oldest first.
+	 */
+	private handleHistoryKeydown(e: KeyboardEvent): boolean {
+		const down = e.key === "ArrowDown";
+		if (!down && e.key !== "ArrowUp") return false;
+		if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing) return false;
+		if (!this.historyLoaded) {
+			// First arrow after the pane opened: fetch, and let this press move the
+			// caret — the next one walks.
+			void this.loadHistory();
+			return false;
+		}
+		const value = this.textarea.value;
+		// An edited recall is no longer a prompt: drop the walk and let the arrow
+		// move the caret (↑ from index 0 then starts a fresh walk).
+		if (this.historyIndex !== null && value !== this.history[this.historyIndex]) this.endHistoryWalk();
+		if (this.historyIndex === null) {
+			if (down || this.textarea.selectionStart !== 0 || this.textarea.selectionEnd !== 0) return false;
+		}
+		const entries = this.history;
+		if (entries.length === 0) return false;
+		if (this.historyIndex === null) {
+			this.historyStash = value;
+			this.historyIndex = entries.length; // virtual slot: the live draft
+		}
+		const next = this.historyIndex + (down ? 1 : -1);
+		if (next < 0) {
+			// Oldest prompt reached: stay put rather than losing it.
+			e.preventDefault();
+			return true;
+		}
+		if (next >= entries.length) {
+			// Past the newest: put the parked draft back and leave the walk.
+			this.textarea.value = this.historyStash;
+			this.textarea.setSelectionRange(this.historyStash.length, this.historyStash.length);
+			this.endHistoryWalk();
+			e.preventDefault();
+			return true;
+		}
+		this.historyIndex = next;
+		this.textarea.value = entries[next] ?? "";
+		this.textarea.setSelectionRange(this.textarea.value.length, this.textarea.value.length);
+		this.textarea.scrollTop = 0;
+		e.preventDefault();
+		return true;
+	}
+
+	private endHistoryWalk(): void {
+		this.historyIndex = null;
+		this.historyStash = "";
 	}
 }
 

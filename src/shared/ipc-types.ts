@@ -754,6 +754,7 @@ export const IPC = {
 		setFiletreeWidth: "settings:setFiletreeWidth",
 		setSidebarCollapsed: "settings:setSidebarCollapsed",
 		setPinnedSessions: "settings:setPinnedSessions",
+		recentPrompts: "settings:recentPrompts",
 		setFiletreeCollapsed: "settings:setFiletreeCollapsed",
 		setDefaultPermissionMode: "settings:setDefaultPermissionMode",
 		setPackageTools: "settings:setPackageTools",
@@ -970,6 +971,8 @@ export interface PiApi {
 	setFiletreeCollapsed(collapsed: boolean): Promise<void>;
 	/** Persist the pinned-session id list (oldest pin first). */
 	setPinnedSessions(ids: string[]): Promise<void>;
+	/** Prompts sent so far (oldest first) — the blank session pane's ↑/↓ recall. */
+	recentPrompts(): Promise<string[]>;
 	/** Permission mode new tabs start with (Settings → Permissions). */
 	setDefaultPermissionMode(mode: PermissionMode): Promise<void>;
 	/** Persist npm/git tool-location settings (partial patch; see AppSettings). */

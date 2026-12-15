@@ -30,6 +30,9 @@ const { getAgentDir, readRoamSettings, updateRoamSettings } = sdk;
 const THEME_MODES: ThemeMode[] = ["system", "light", "dark"];
 const PERMISSION_MODES: PermissionMode[] = ["bypass", "acceptEdits", "auto", "plan"];
 
+/** How many sent prompts the blank session pane's ↑/↓ recall keeps. */
+const RECENT_PROMPTS_CAP = 50;
+
 const DEFAULT_PACKAGE_TOOLS: PackageToolsSettingsDTO = {
 	npm: { mode: "auto", path: "" },
 	git: { mode: "auto", path: "" },
@@ -136,11 +139,17 @@ export class AppSettings {
 	private _packageTools: PackageToolsSettingsDTO = DEFAULT_PACKAGE_TOOLS;
 	/** Sessions pinned to the top of the history list, oldest pin first. */
 	private _pinnedSessions: string[] = [];
+	/**
+	 * Prompts sent from any tab, oldest first — the blank session pane's ↑/↓
+	 * recall list. A tab's own history comes from its transcript; the startup
+	 * card has no transcript yet, so it reads this instead.
+	 */
+	private _recentPrompts: string[] = [];
 
 	// Setters mark dirty; save() persists only the touched fields (per store)
 	// and clears the flags. load() writes the caches directly, so a fresh read
 	// is never re-persisted.
-	private dirty = { theme: false, editor: false, sidebarWidth: false, filetreeWidth: false, sidebarCollapsed: false, filetreeCollapsed: false, windowBounds: false, zoomFactor: false, defaultPermissionMode: false, packageTools: false, pinnedSessions: false };
+	private dirty = { theme: false, editor: false, sidebarWidth: false, filetreeWidth: false, sidebarCollapsed: false, filetreeCollapsed: false, windowBounds: false, zoomFactor: false, defaultPermissionMode: false, packageTools: false, pinnedSessions: false, recentPrompts: false };
 	private editorManager: SettingsManager | null = null;
 
 	get theme(): ThemeMode {
@@ -245,6 +254,28 @@ export class AppSettings {
 		this.dirty.pinnedSessions = true;
 	}
 
+	get recentPrompts(): string[] {
+		return this._recentPrompts;
+	}
+	set recentPrompts(value: string[]) {
+		const next = (asStringList(value) ?? []).slice(-RECENT_PROMPTS_CAP);
+		if (next.length === this._recentPrompts.length && next.every((p, i) => p === this._recentPrompts[i])) return;
+		this._recentPrompts = next;
+		this.dirty.recentPrompts = true;
+	}
+
+	/**
+	 * Remember a sent prompt for the blank pane's recall list: appended at the
+	 * end (newest), a repeat of the newest is a no-op, and the list is capped so
+	 * the settings file cannot grow without bound.
+	 */
+	recordPrompt(text: string): void {
+		const prompt = text.trim();
+		if (prompt === "") return;
+		if (this._recentPrompts[this._recentPrompts.length - 1] === prompt) return;
+		this.recentPrompts = [...this._recentPrompts, prompt];
+	}
+
 	get packageTools(): PackageToolsSettingsDTO {
 		return this._packageTools;
 	}
@@ -292,6 +323,7 @@ export class AppSettings {
 		this._defaultPermissionMode = asPermissionMode(block.defaultPermissionMode) ?? this._defaultPermissionMode;
 		this._packageTools = asPackageTools(block.packageTools) ?? this._packageTools;
 		this._pinnedSessions = asStringList(block.pinnedSessions) ?? this._pinnedSessions;
+		this._recentPrompts = (asStringList(block.recentPrompts) ?? this._recentPrompts).slice(-RECENT_PROMPTS_CAP);
 		// Raw persisted value — no $VISUAL/$EDITOR fallback: the picker is the
 		// only source, and openInEditor errors out when nothing is selected.
 		this._editor = this.editors().getExternalEditorSetting() ?? "";
@@ -311,6 +343,7 @@ export class AppSettings {
 		if (this.dirty.defaultPermissionMode) patch.defaultPermissionMode = this._defaultPermissionMode;
 		if (this.dirty.packageTools) patch.packageTools = this._packageTools;
 		if (this.dirty.pinnedSessions) patch.pinnedSessions = this._pinnedSessions;
+		if (this.dirty.recentPrompts) patch.recentPrompts = this._recentPrompts;
 		if (Object.keys(patch).length > 0) {
 			// Sync + locked merge in the SDK store; a throw keeps the flags dirty
 			// so the next save retries.
@@ -325,6 +358,7 @@ export class AppSettings {
 			this.dirty.defaultPermissionMode = false;
 			this.dirty.packageTools = false;
 			this.dirty.pinnedSessions = false;
+			this.dirty.recentPrompts = false;
 		}
 		if (this.dirty.editor) {
 			this.dirty.editor = false;

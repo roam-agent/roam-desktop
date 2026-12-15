@@ -686,6 +686,12 @@ function init(): void {
 			startupPermission = opts.permission as PermissionMode;
 			void startSession(opts).then(() => newChat.clear());
 		},
+		// Shift+Tab / the card's menu cycle the permission themselves (there is no
+		// tab to read); the host keeps the pick so a refresh within this appearance
+		// does not snap the card back to the default mode.
+		onPermission: (mode) => {
+			startupPermission = mode as PermissionMode;
+		},
 	});
 	// A blank launch has no tab to read defaults from, so they come from the
 	// host: the newest session's folder (else home), that folder's profile and
@@ -832,14 +838,19 @@ function init(): void {
 				break;
 			case "edit-externally":
 				// ⌘⌥E only acts while the chat box is focused — pressed anywhere
-				// else (search bar, file tree, history panel) it is a no-op.
+				// else (search bar, file tree, history panel) it is a no-op. The blank
+				// launch pane has no tab, so its card is the box in question there.
 				if (composerRef?.isFocused()) void composerRef.editExternally();
+				else if (newChat.isFocused()) void newChat.editExternally();
 				break;
 			case "reload-history":
 				void sidebarRef?.refresh();
 				break;
 			case "focus-composer":
-				composerRef?.focus();
+				// With no tab open the composer is off screen and its focus() is a
+				// no-op, so the chord lands on the blank launch card instead.
+				if (newChat.isVisible()) newChat.focus();
+				else composerRef?.focus();
 				break;
 			case "search-messages":
 				messageSearch.open();
