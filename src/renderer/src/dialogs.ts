@@ -205,14 +205,22 @@ function renderOptionList(box: HTMLElement, overlay: HTMLElement, options: Dialo
 		if (event.defaultPrevented) return;
 		if (!overlay.isConnected || overlay.style.display === "none") return;
 		const target = event.target as HTMLElement | null;
-		if (target?.closest("input, textarea, [contenteditable='true']")) return;
+		// A text field *in the box* owns its keys (arrows walk a caret). One
+		// behind the overlay does not: a question asked mid-turn arrives while the
+		// composer still holds focus — the same reason installYesNoKeys exists — so
+		// bailing there is what made ↑/↓ and Enter do nothing. While the list is up
+		// it takes those keys off that field too (`stopPropagation`): an Enter
+		// behind the overlay would send the draft, arrows would walk the caret.
+		if (target && box.contains(target) && target.closest("input, textarea, [contenteditable='true']")) return;
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 			event.preventDefault();
+			event.stopPropagation();
 			move(event.key === "ArrowDown" ? 1 : -1);
 		} else if (event.key === "Enter") {
 			// Cancel/other buttons own their Enter; only the list takes it.
 			if (target?.closest("button:not(.dialog-option), a")) return;
 			event.preventDefault();
+			event.stopPropagation();
 			rows[active]?.click();
 		}
 	};

@@ -739,8 +739,12 @@ function init(): void {
 				sidebar.render();
 				fileTree.sync();
 				todoStrip.sync();
-				dialogs.setActiveTab(store.activeTabId);
+				// Focus the composer *before* activating the tab's dialog: a dialog's
+				// activator puts focus on its own control, so doing this the other way
+				// round handed the keyboard back to the composer and a visible question
+				// took no keys.
 				if (store.activeTabId) composer.focus();
+				dialogs.setActiveTab(store.activeTabId);
 				break;
 			case "chat": {
 				const tab = store.tabs.get(event.tabId);
