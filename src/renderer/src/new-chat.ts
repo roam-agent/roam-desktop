@@ -20,6 +20,8 @@
  * behaviour (⌘N picks a folder first) and lives in main.ts.
  */
 
+import { MAX_ATTACHMENTS } from "../../shared/attachments.ts";
+import { renderAttachChips } from "./attachment-chips.ts";
 import { Completion } from "./completion.ts";
 import { notify } from "./dialogs.ts";
 
@@ -43,17 +45,19 @@ export interface NewChatFormOptions {
 	profiles: () => Promise<{ name: string; model: string | null }[]>;
 	/** Permission modes offered in the permissions card's menu. */
 	permissions: () => { mode: string; label: string; hint: string }[];
-	/** Starts the session with the pane's current choices. */
-	start: (opts: { prompt: string; cwd: string; profile: string | null; permission: string }) => void;
+	/** Starts the session with the pane's current choices. Attachments travel as
+	 *  paths, exactly like a composer send — the host composes the prompt text. */
+	start: (opts: {
+		prompt: string;
+		attachments: string[];
+		cwd: string;
+		profile: string | null;
+		permission: string;
+	}) => void;
 	/** The pane changed the permission itself (Shift+Tab, card menu) — the host
 	 *  keeps it, so a later refresh does not snap the card back to the default. */
 	onPermission?: (mode: string) => void;
 }
-
-const basename = (path: string): string => {
-	const parts = path.split(/[\\/]/).filter(Boolean);
-	return parts.length === 0 ? path : (parts[parts.length - 1] ?? path);
-};
 
 export class NewChatForm {
 	private readonly root: HTMLElement;
@@ -62,7 +66,8 @@ export class NewChatForm {
 	private readonly folderValue: HTMLElement;
 	private readonly profileValue: HTMLElement;
 	private readonly permissionValue: HTMLElement;
-	private readonly attachmentChip: HTMLElement;
+	/** Pending attachments — the composer's chip row, above the box. */
+	private readonly attachmentsRow: HTMLElement;
 	private readonly card: HTMLElement;
 	/** The "@" picker and "/" menu — the composer's, driven by this card's folder. */
 	private readonly completion: Completion;
@@ -118,14 +123,19 @@ export class NewChatForm {
 		// action. Completion comes from typing "@"/"/" in the box (wired below):
 		// there are no insert-a-character buttons here.
 		const tools = el("div", "nc-tools");
-		this.attachmentChip = el("span", "nc-attach");
-		this.attachmentChip.hidden = true;
 		const attach = this.tool("clip", "Attach a file", () => void this.attach());
 		const primary = el("button", "nc-btn") as HTMLButtonElement;
 		primary.type = "button";
 		primary.append("New chat", svg("arrow-up", "sm"));
 		primary.addEventListener("click", () => this.submit());
-		tools.append(attach, this.attachmentChip, el("span", "nc-spacer"), primary);
+		tools.append(attach, el("span", "nc-spacer"), primary);
+
+		// Attachments are chips, not prompt text: the composer shows what was pasted
+		// or dropped as a thumbnailed chip and leaves the box to the words, and a
+		// first turn must look like that too — the card used to paste `@<path>` into
+		// the box, which read nothing like the tab it was about to become.
+		this.attachmentsRow = el("div", "composer-attachments");
+		this.attachmentsRow.hidden = true;
 
 		// "@" lists files in the folder the chat will start in; "/" lists the prompt
 		// templates and skills that folder/profile resolves — the commands the live
@@ -134,13 +144,10 @@ export class NewChatForm {
 			textarea: this.textarea,
 			listDir: (dir, filter) => window.pi.listDirAt(this.cwd, dir, filter),
 			listCommands: () => window.pi.startupCommands(this.cwd, this.profile),
-			onAttach: (entry) => {
-				this.attachments = [...this.attachments, entry.absPath];
-				this.render();
-			},
+			onAttach: (entry) => this.addAttachment(entry.absPath),
 		});
 
-		card.append(this.textarea, this.completion.atMenu, this.completion.slashMenu, tools);
+		card.append(this.attachmentsRow, this.textarea, this.completion.atMenu, this.completion.slashMenu, tools);
 
 		this.folderValue = el("div", "nc-ctx-value");
 		const folderCard = this.ctxCard("Folder", "folder", this.folderValue, () => void this.chooseFolder());
@@ -278,9 +285,27 @@ export class NewChatForm {
 		const mode = this.opts.permissions().find((p) => p.mode === this.permission);
 		this.permissionValue.textContent = mode?.label ?? this.permission;
 		this.permissionValue.title = mode?.hint ?? "";
-		this.attachmentChip.hidden = this.attachments.length === 0;
-		this.attachmentChip.textContent =
-			this.attachments.length === 1 ? basename(this.attachments[0] ?? "") : `${this.attachments.length} files`;
+		this.renderAttachments();
+	}
+
+	/** Same chips as the composer's — thumbnail, name, ✕ to take it back out. */
+	private renderAttachments(): void {
+		renderAttachChips(this.attachmentsRow, this.attachments, {
+			onRemove: (path) => {
+				this.attachments = this.attachments.filter((entry) => entry !== path);
+				this.renderAttachments();
+			},
+		});
+	}
+
+	private addAttachment(path: string): void {
+		if (!path || this.attachments.includes(path)) return;
+		if (this.attachments.length >= MAX_ATTACHMENTS) {
+			notify(`Too many attachments (max ${MAX_ATTACHMENTS}).`, "error");
+			return;
+		}
+		this.attachments = [...this.attachments, path];
+		this.renderAttachments();
 	}
 
 	/** `~/Documents/x/pi-plus-desktop` — the prototype's folder value. */
@@ -293,26 +318,18 @@ export class NewChatForm {
 		return path;
 	}
 
-	private insert(text: string): void {
-		const start = this.textarea.selectionStart ?? this.textarea.value.length;
-		const end = this.textarea.selectionEnd ?? start;
-		this.textarea.setRangeText(text, start, end, "end");
-		this.textarea.focus();
-	}
-
 	private async attach(): Promise<void> {
 		const picked = await window.pi.pickFiles();
 		if (!picked || picked.length === 0) return;
-		this.attachments = [...this.attachments, ...picked];
-		this.insert(picked.map((path) => `@${path} `).join(""));
-		this.render();
+		for (const path of picked) this.addAttachment(path);
 	}
 
 	/**
 	 * Drag a file onto the new-session card, or paste one into it: same result as
-	 * the paperclip. The startup pane owns no session, so a payload without a real
-	 * path (a browser image, a clipboard copy) is persisted to the media inbox
-	 * first — exactly what the composer's drop/paste path does once a tab exists.
+	 * the paperclip, chips included. The startup pane owns no session, so a payload
+	 * without a real path (a browser image, a clipboard copy) is persisted to the
+	 * media inbox first — exactly what the composer's drop/paste path does once a
+	 * tab exists.
 	 */
 	private wireAttachGestures(): void {
 		// A screenshot lives only on the clipboard, so paste is the *only* way to
@@ -381,9 +398,7 @@ export class NewChatForm {
 			}
 		}
 		if (!path) return;
-		this.attachments = [...this.attachments, path];
-		this.insert(`@${path} `);
-		this.render();
+		this.addAttachment(path);
 	}
 
 	private async chooseFolder(): Promise<void> {
@@ -453,8 +468,12 @@ export class NewChatForm {
 	}
 
 	private submit(): void {
+		// Attachments alone are a prompt, like a composer send with an empty box.
+		const prompt = this.textarea.value.trim();
+		if (!prompt && this.attachments.length === 0) return;
 		this.opts.start({
-			prompt: this.textarea.value.trim(),
+			prompt,
+			attachments: [...this.attachments],
 			cwd: this.cwd,
 			profile: this.profile,
 			permission: this.permission,

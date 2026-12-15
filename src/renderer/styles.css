@@ -2593,6 +2593,13 @@ iframe.diagram-embed-html {
 	gap: 6px;
 }
 
+/* The chip row is a flex container, so the `hidden` attribute alone would still
+   paint it (author `display:flex` outranks the UA rule) — the startup card gives
+   the row padding, which would show up as an empty band above an unused box. */
+.composer-attachments[hidden] {
+	display: none;
+}
+
 .attachment-chip {
 	display: inline-flex;
 	align-items: center;
@@ -3003,16 +3010,8 @@ iframe.diagram-embed-html {
 	}
 }
 
-.nc-attach {
-	max-width: 200px;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	padding: 2px 8px;
-	border: 1px solid var(--border);
-	border-radius: 999px;
-	color: var(--text-dim);
-	font-size: 10.5px;
+.nc-card > .composer-attachments {
+	padding: 10px 16px 0;
 }
 
 .nc-spacer {

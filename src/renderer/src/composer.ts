@@ -30,7 +30,8 @@
  * the TabState and restored on tab switch.
  */
 
-import { isImagePath, MAX_ATTACHMENTS } from "../../shared/attachments.ts";
+import { MAX_ATTACHMENTS } from "../../shared/attachments.ts";
+import { basename, renderAttachChips } from "./attachment-chips.ts";
 import type {
 	ChatMessageDTO,
 	CommandDTO,
@@ -43,7 +44,6 @@ import type {
 import { Completion, paperclipSvg } from "./completion.ts";
 import type { Dialogs } from "./dialogs.ts";
 import { icon } from "./icons.ts";
-import { thumbSrc } from "./image-thumb.ts";
 import { formatTokens, store, type TabState } from "./store.ts";
 import { searchSvg } from "./message-search.ts";
 
@@ -78,11 +78,6 @@ export const PERMISSION_UI: Record<PermissionMode, { chip: string; hint: string 
 	auto: { chip: "◎ auto", hint: "in-project reads and edits run unattended; everything else is judged by the model" },
 	plan: { chip: "∥ plan mode", hint: "read-only research; changes are blocked" },
 };
-
-function basename(path: string): string {
-	const parts = path.split(/[/\\]/);
-	return parts[parts.length - 1] || path;
-}
 
 function fileToDataUrl(file: File): Promise<string> {
 	return new Promise((resolve, reject) => {
@@ -1137,36 +1132,10 @@ export class Composer {
 	}
 
 	private renderAttachments(): void {
-		this.attachmentsRow.hidden = this.attachments.length === 0;
-		this.attachmentsRow.replaceChildren(
-			...this.attachments.map((path) => {
-				const chip = document.createElement("span");
-				chip.className = "attachment-chip";
-				chip.title = path;
-				if (isImagePath(path)) {
-					const thumb = document.createElement("img");
-					thumb.className = "attachment-thumb";
-					void thumbSrc(path).then((src) => {
-						if (src) thumb.src = src;
-						else thumb.remove(); // unreadable -> plain chip
-					});
-					chip.append(thumb);
-				} else if (this.folderPaths.has(path)) {
-					chip.append(document.createTextNode("📁 "));
-				}
-				const name = document.createElement("span");
-				name.className = "attachment-chip-name";
-				name.textContent = basename(path);
-				chip.append(name);
-				const remove = document.createElement("button");
-				remove.className = "attachment-chip-remove";
-				remove.textContent = "×";
-				remove.title = "Remove attachment";
-				remove.addEventListener("click", () => this.removeAttachment(path));
-				chip.append(remove);
-				return chip;
-			}),
-		);
+		renderAttachChips(this.attachmentsRow, this.attachments, {
+			folders: this.folderPaths,
+			onRemove: (path) => this.removeAttachment(path),
+		});
 	}
 
 	// ------------------------------------------------------------------

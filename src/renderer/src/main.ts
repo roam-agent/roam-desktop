@@ -75,6 +75,7 @@ async function newTab(firstPrompt?: string): Promise<boolean> {
  *  profile card is the user's answer to that question). */
 async function startSession(opts: {
 	prompt: string;
+	attachments: string[];
 	cwd: string;
 	profile: string | null;
 	permission: string;
@@ -95,7 +96,7 @@ async function startSession(opts: {
 	}
 	const applied = await window.pi.setPermissionMode(tab.tabId, opts.permission as PermissionMode);
 	store.applyPermissionMode(tab.tabId, applied);
-	if (opts.prompt) await sendPrompt(opts.prompt);
+	if (opts.prompt || opts.attachments.length > 0) await sendPrompt(opts.prompt, opts.attachments);
 }
 
 async function closeTab(tabId: string): Promise<void> {
