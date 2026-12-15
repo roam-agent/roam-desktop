@@ -3,10 +3,12 @@
  * from the main process (extension ask_user flows) and answers via
  * dialog:respond. A bridge dialog is a question the agent is blocked on, so it
  * is answered only through its own controls — a click on the backdrop does
- * nothing (an accidental click must not cancel the agent's question). Esc also
- * leaves it pending. Renderer-initiated local asks (promptLocal/selectLocal/
- * confirmLocal: rename, fork pickers, the session-restart confirmation) render
- * the same overlay and keep the old dismissals: backdrop click or Esc cancels.
+ * nothing (an accidental click must not cancel the agent's question), and Esc is
+ * never a mere dismissal: on a yes/no confirm the keys the buttons imply answer
+ * it (Enter = Yes, Esc = No). Renderer-initiated local asks (promptLocal/
+ * selectLocal/confirmLocal: rename, fork pickers, the session-restart
+ * confirmation) render the same overlay and keep the old dismissals: backdrop
+ * click or Esc cancels.
  * Bridge dialogs are individual per session tab: each tab owns its own overlay,
  * only the active tab's is visible, and a dialog raised in a background tab
  * stays pending (never cancelled by another tab's question) until its tab
@@ -54,6 +56,29 @@ function closeOverlay(overlay: HTMLElement): void {
 
 function activateOverlay(overlay: HTMLElement): void {
 	overlayActivators.get(overlay)?.();
+}
+
+/**
+ * The keys a yes/no box implies: **Enter = Yes, Esc = No**. Document-level
+ * (capture) because nothing in the box need hold focus — the composer does —
+ * guarded to the *visible* overlay so a dialog parked in a background tab never
+ * answers, and `stopPropagation` keeps the Enter away from the composer (which
+ * would otherwise send its draft behind the overlay). A focused `.dialog-btn`
+ * keeps its own key, so Tab + Space/Enter stays literal.
+ */
+function installYesNoKeys(overlay: HTMLElement, finish: (value: boolean) => void): void {
+	const onKeyDown = (event: KeyboardEvent) => {
+		if (event.defaultPrevented) return;
+		if (!overlay.isConnected || overlay.style.display === "none") return;
+		const target = event.target as HTMLElement | null;
+		if (event.key === "Enter" && target?.closest(".dialog-btn")) return;
+		if (event.key !== "Enter" && event.key !== "Escape") return;
+		event.preventDefault();
+		event.stopPropagation();
+		finish(event.key === "Enter");
+	};
+	document.addEventListener("keydown", onKeyDown, true);
+	onOverlayClose(overlay, () => document.removeEventListener("keydown", onKeyDown, true));
 }
 
 /** ask_user's convention for the preferred option: a label ending in "(Recommended)". */
@@ -269,24 +294,7 @@ export class Dialogs {
 			// otherwise — the composer keeps focus behind the overlay, so an
 			// un-focused box would swallow what the user types into the dark.
 			overlayActivators.set(overlay, () => ok.focus());
-			// The keys the buttons imply, for the case where focus is NOT on one of
-			// them (the box drag blurs to body): Enter = Yes, Esc = No. Document-level
-			// (capture) because nothing outside the box has handlers worth the
-			// walk, guarded to the visible overlay so a hidden local dialog never
-			// answers, and `stopPropagation` keeps the Enter away from the composer.
-			// A focused button keeps its own Enter (Tab + Space/Enter stays literal).
-			const onKeyDown = (event: KeyboardEvent) => {
-				if (event.defaultPrevented) return;
-				if (!overlay.isConnected || overlay.style.display === "none") return;
-				const target = event.target as HTMLElement | null;
-				if (event.key === "Enter" && target?.closest(".dialog-btn")) return;
-				if (event.key !== "Enter" && event.key !== "Escape") return;
-				event.preventDefault();
-				event.stopPropagation();
-				finish(event.key === "Enter");
-			};
-			document.addEventListener("keydown", onKeyDown, true);
-			onOverlayClose(overlay, () => document.removeEventListener("keydown", onKeyDown, true));
+			installYesNoKeys(overlay, finish);
 		}, title).then((value) => value === true);
 	}
 
@@ -406,6 +414,11 @@ export class Dialogs {
 				cancel.addEventListener("click", () => finish(false));
 				buttons.append(ok, cancel);
 				box.append(buttons);
+				// A yes/no question (the plan-mode entry prompt, ask_user's confirm) is
+				// answered by its buttons' keys too: Enter = Yes, Esc = No. That is an
+				// *answer* through the box's own chrome, not a dismissal — the backdrop
+				// click still does nothing, so a stray click cannot cancel the agent.
+				installYesNoKeys(overlay, finish);
 				break;
 			}
 			case "planReview": {

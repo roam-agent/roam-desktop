@@ -187,7 +187,7 @@ export class NewChatForm {
 		this.textarea.addEventListener("keyup", (event) => {
 			if (event.key.startsWith("Arrow")) this.completion.update();
 		});
-		this.wireDrop();
+		this.wireAttachGestures();
 		void window.pi.homeDirectory().then((home) => {
 			this.home = home;
 			this.render();
@@ -309,12 +309,23 @@ export class NewChatForm {
 	}
 
 	/**
-	 * Drag a file onto the new-session card: same result as the paperclip. The
-	 * startup pane owns no session, so a payload without a real path (a browser
-	 * image, a clipboard copy) is persisted to the media inbox first — exactly
-	 * what the composer's drop path does once a tab exists.
+	 * Drag a file onto the new-session card, or paste one into it: same result as
+	 * the paperclip. The startup pane owns no session, so a payload without a real
+	 * path (a browser image, a clipboard copy) is persisted to the media inbox
+	 * first — exactly what the composer's drop/paste path does once a tab exists.
 	 */
-	private wireDrop(): void {
+	private wireAttachGestures(): void {
+		// A screenshot lives only on the clipboard, so paste is the *only* way to
+		// attach one here — there is no file to drag. Bound on the card rather than
+		// the textarea so the usual target (and any focus inside the card) reaches
+		// it; a plain-text paste has no files and flows through untouched.
+		this.card.addEventListener("paste", (e) => {
+			const files = [...(e.clipboardData?.files ?? [])];
+			if (files.length === 0) return;
+			e.preventDefault();
+			for (const file of files) void this.attachFile(file);
+		});
+
 		let depth = 0;
 		this.card.addEventListener("dragenter", (e) => {
 			if (!e.dataTransfer?.types.includes("Files")) return;
