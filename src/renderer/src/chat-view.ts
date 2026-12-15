@@ -1111,11 +1111,16 @@ export class ChatView {
 				continue;
 			}
 			// Fresh nodes go in ahead of the pointer, the run they displace comes
-			// out, and the pointer picks up after the last node that landed.
+			// out, and the pointer picks up after the last node that landed. A run
+			// that lands nothing (a suppressed row) has to step past the nodes it
+			// just removed: keeping the pointer would name a detached node and the
+			// next insert would throw.
+			const displaced = old && head?.parentNode === parent ? old.nodes : [];
+			const resume = lastOld && displaced.includes(lastOld) ? lastOld.nextSibling : pointer;
 			for (const n of fresh.nodes) parent.insertBefore(n, pointer);
-			if (old && head?.parentNode === parent) for (const n of old.nodes) n.remove();
+			for (const n of displaced) n.remove();
 			const last = fresh.nodes[fresh.nodes.length - 1] ?? null;
-			pointer = last ? last.nextSibling : pointer;
+			pointer = last ? last.nextSibling : resume;
 			// Only a run that actually landed may run its side effect: claiming the
 			// thinking slot folds the node it displaces, so a run built only to be
 			// compared must not take it.
@@ -1292,6 +1297,12 @@ export class ChatView {
 			// search never has to assume anything about the pane's child order.
 			descs.push(() => {
 				const row = this.renderItem(tab, item, i, lastAutoOpenId, view);
+				// A suppressed item paints nothing at all rather than an empty
+				// placeholder div: `.msg-assistant + .msg-assistant` (the one-orb-per-turn
+				// rule) is a sibling combinator, so a zero-height div between two
+				// assistant rows breaks it and the avatar + speaker line come back
+				// mid-turn. patchRuns accepts a run of no nodes.
+				if (!row) return { sig: "", nodes: [] };
 				row.dataset.chatIndex = String(i);
 				return runOfOne(row, commit);
 			});
@@ -1364,7 +1375,7 @@ export class ChatView {
 		index: number,
 		lastAutoOpenToolCallId: string | null,
 		thinking?: LatestThinking
-	): HTMLElement {
+	): HTMLElement | null {
 		switch (item.kind) {
 			case "user":
 				return renderUserItem(item);
@@ -1377,14 +1388,14 @@ export class ChatView {
 				// standalone result row here would just duplicate the card's body.
 				// Orphan results (no matching toolCall in the transcript) still render.
 				if (item.message.toolCallId && toolBlockFor(tab, item.message.toolCallId)) {
-					return el("div", "msg-toolresult-suppressed");
+					return null;
 				}
 				// Hidden work blocks: tool result rows go away with the tool cards
 				// (read contents, task updates, MCP output…) — HIDDEN_BLOCKS' `row`
 				// rules decide, so the FOLD_EXEMPT_TOOLS results (edit/write diffs,
 				// preview_image / draw_diagram figures) still render when folded.
 				if (!tab.showBlocks && itemHiddenWhenFolded(item)) {
-					return el("div", "msg-toolresult-suppressed");
+					return null;
 				}
 				return renderToolResultItem(tab, item.message);
 			case "bash":
@@ -1395,7 +1406,7 @@ export class ChatView {
 				// The task card's fold type is `taskCard` in HIDDEN_BLOCKS; plain
 				// notices are the conversation's own text (exports, retries…) and stay.
 				if (!tab.showBlocks && itemHiddenWhenFolded(item)) {
-					return el("div", "msg-toolresult-suppressed");
+					return null;
 				}
 				if (item.task) {
 					return renderTaskCard(item.task, item.ts ?? 0, this.toolFoldFor(tab, lastAutoOpenToolCallId));
