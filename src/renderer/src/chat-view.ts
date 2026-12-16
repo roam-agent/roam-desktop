@@ -269,6 +269,64 @@ function attachmentChip(path: string): HTMLElement {
 	return chip;
 }
 
+/**
+ * "Save as…" for a file shown in a *sent* prompt — the transcript's answer to
+ * a code block's Copy button. It can only ever copy: the chip's path is the
+ * transcript's single handle on the bytes, so the file is left where it is and
+ * the main process writes a second copy where the user points. Feedback stays
+ * on the control (the label becomes a check for a moment), so a dismissed
+ * dialog is the one silent outcome.
+ */
+function saveAs(path: string, btn: HTMLElement, done: string): void {
+	if (btn.dataset.busy === "1") return;
+	btn.dataset.busy = "1";
+	const settle = (): void => {
+		delete btn.dataset.busy;
+	};
+	void window.pi.savePathAs(path).then(
+		(res) => {
+			settle();
+			if (res?.canceled) {
+				if (res.error) notify(res.error, "error");
+				return;
+			}
+			// The label flashes and comes back; the glyph never moves, so the row
+			// does not jog while the confirmation is on screen.
+			const label = btn.querySelector(".save-label") ?? btn;
+			if (!(label instanceof HTMLElement)) return;
+			label.textContent = "Saved";
+			setTimeout(() => {
+				if (label.isConnected) label.textContent = done;
+			}, 1200);
+		},
+		(e) => {
+			settle();
+			notify(String((e && e.message) || e), "error");
+		},
+	);
+}
+
+/**
+ * The save control for one sent attachment. It is a *neighbour* of the chip (and
+ * a caption under a picture), never an overlay: a chip is mostly filename, a
+ * picture is mostly picture, and a floating pill covers the one thing each
+ * exists to show. Being laid out for real also means it is not a control you
+ * have to go hunting for — quiet at rest, loud on hover — and revealing it can
+ * never rewrap the row.
+ */
+function attachmentSave(path: string): HTMLButtonElement {
+	const btn = document.createElement("button");
+	btn.type = "button";
+	btn.className = "attachment-save";
+	btn.title = `Save a copy of ${path}`;
+	btn.append(icon("export"), el("span", "save-label", "Save as…"));
+	btn.addEventListener("click", (e) => {
+		e.stopPropagation(); // the chip's job is to open the file
+		saveAs(path, btn, "Save as…");
+	});
+	return btn;
+}
+
 function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement {
 	const row = el("div", "msg msg-user");
 	const bubble = el("div", "msg-user-bubble");
@@ -323,7 +381,9 @@ function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement 
 			const image = isImagePath(path);
 			const settled = image ? thumbSrcSync(path) : null;
 			if (!image || settled === null) {
-				cell.append(attachmentChip(path));
+				// A chip and its Save-as pill share one line.
+				cell.classList.add("attachment-item-file");
+				cell.append(attachmentChip(path), attachmentSave(path));
 			} else {
 				const img = document.createElement("img");
 				img.className = "msg-user-image";
@@ -331,16 +391,23 @@ function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement 
 				img.addEventListener("click", () => openAttachment(path));
 				if (settled) img.src = settled; // a re-render keeps the row height: no jump, no flicker
 				cell.append(img);
+				// The pill belongs to the picture, so it only lands with one: a thumbnail
+				// that never arrives must not leave a button under an empty cell.
+				if (settled) cell.append(attachmentSave(path));
 				if (!settled) {
 					// First paint of this attachment: the cell is short (a src-less
 					// thumbnail is display:none) until the read lands, and the `load`
 					// listener follows it (see the constructor).
 					void thumbSrc(path).then((src) => {
-						if (src) img.src = src;
-						else {
-							// Unreadable -> the thumbnail is gone, so the chip takes over.
+						if (src) {
+							img.src = src;
+							cell.append(attachmentSave(path));
+						} else {
+							// Unreadable -> the thumbnail is gone, so the chip takes over
+							// (with its own Save-as: the pill belongs to the picture).
 							img.remove();
-							cell.append(attachmentChip(path));
+							cell.classList.add("attachment-item-file");
+							cell.append(attachmentChip(path), attachmentSave(path));
 						}
 					});
 				}

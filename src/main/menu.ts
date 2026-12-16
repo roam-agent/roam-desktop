@@ -5,10 +5,24 @@
  * via the menu:action push channel to the main window's WebContents.
  */
 
-import { BrowserWindow, Menu, type MenuItemConstructorOptions, type WebContents } from "electron";
+import { BrowserWindow, Menu, type MenuItem, type MenuItemConstructorOptions, type WebContents } from "electron";
 import { IPC, type MenuActionDTO } from "../shared/ipc-types.ts";
 
 const isMac = process.platform === "darwin";
+
+/**
+ * The View › Toggle File Tree item, kept so the renderer can disable it (⌘⌥B
+ * with it) while a cowork tab is in front — that tab has no folder to browse,
+ * and a menu row that appears merely to do nothing reads as a bug. Set on every
+ * menu build; a rebuilt menu replaces the reference.
+ */
+let fileTreeMenuItem: MenuItem | null = null;
+
+/** Enable/disable the Files panel entry from the renderer (see `setFileTreeEnabled`). */
+export function setFileTreeMenuEnabled(enabled: boolean): void {
+	if (!fileTreeMenuItem || fileTreeMenuItem.enabled === enabled) return;
+	fileTreeMenuItem.enabled = enabled;
+}
 
 export function buildApplicationMenu(
 	openSettings: () => void,
@@ -94,7 +108,7 @@ export function buildApplicationMenu(
 				{ label: "Command Palette…", accelerator: "CmdOrCtrl+K", click: () => send({ action: "command-palette" }) },
 				{ type: "separator" },
 				{ label: "Toggle History", accelerator: "CmdOrCtrl+B", click: () => send({ action: "toggle-sidebar" }) },
-				{ label: "Toggle File Tree", accelerator: "CmdOrCtrl+Alt+B", click: () => send({ action: "toggle-filetree" }) },
+				{ label: "Toggle File Tree", id: "view-toggle-filetree", accelerator: "CmdOrCtrl+Alt+B", click: () => send({ action: "toggle-filetree" }) },
 				// ⌘⇧L cycles System → Daylight → Midnight — same as the rail's theme button.
 				{ label: "Toggle Theme", accelerator: "CmdOrCtrl+Shift+L", click: () => send({ action: "toggle-theme" }) },
 				// ⌘⇧H shows/hides the agent's work blocks (thinking + tool rows)
@@ -121,5 +135,7 @@ export function buildApplicationMenu(
 		{ role: "windowMenu" },
 	];
 
-	Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+	const menu = Menu.buildFromTemplate(template);
+	fileTreeMenuItem = menu.getMenuItemById("view-toggle-filetree");
+	Menu.setApplicationMenu(menu);
 }

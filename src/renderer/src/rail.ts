@@ -33,8 +33,12 @@ interface RailItem {
 }
 
 /** Above the spacer, top to bottom. */
+const FILES_TIP = "Toggle context panel  ⌘⌥B";
+/** Shown while a cowork tab is in front (see `setFilesEnabled`). */
+const FILES_OFF_TIP = "Files — project tabs only";
+
 const TOP_ITEMS: RailItem[] = [
-	{ kind: "files", icon: "i-folder", tip: "Toggle context panel  ⌘⌥B" },
+	{ kind: "files", icon: "i-folder", tip: FILES_TIP },
 	{ kind: "packages", icon: "i-cube", tip: "Packages" },
 ];
 
@@ -84,6 +88,21 @@ export class Rail {
 	/** Files reads as active while the context panel (file tree) is open. */
 	setFilesActive(active: boolean): void {
 		this.buttons.get("files")?.classList.toggle("active", active);
+	}
+
+	/**
+	 * The context panel browses the tab's folder, and a cowork tab has none to
+	 * browse (its workspace is a scratch dir the app minted), so the button goes
+	 * flat there instead of opening a tree over a directory nobody chose. The
+	 * hint changes too: a dimmed button still carrying "⌘⌥B" reads as a broken
+	 * shortcut, while naming the tabs that do have files explains the state.
+	 */
+	setFilesEnabled(enabled: boolean): void {
+		const btn = this.buttons.get("files");
+		if (!btn) return;
+		btn.disabled = !enabled;
+		btn.classList.toggle("rail-btn-off", !enabled);
+		this.label(btn, enabled ? FILES_TIP : FILES_OFF_TIP);
 	}
 
 	/** The rail is icon-only: `title` feeds the hover bubble, `aria-label` the

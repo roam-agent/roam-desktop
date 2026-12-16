@@ -462,11 +462,27 @@ export class Sidebar {
 		// Fixed 16px glyph column (the prototype's rhythm): every row carries a
 		// mark, so titles line up whether or not a session is open in a tab.
 		const glyph = el("span", "sidebar-item-glyph");
-		if (liveTabId) {
-			const tab = store.tabs.get(liveTabId);
-			const running = tabIsRunning(tab);
-			const dot = el("span", running ? "sidebar-dot sidebar-dot-working" : "sidebar-dot");
-			dot.title = running ? "Working…" : "Open in a tab";
+		const liveTab = liveTabId ? store.tabs.get(liveTabId) : undefined;
+		const running = tabIsRunning(liveTab);
+		if (running) {
+			// Work in flight outranks the kind: the dot is the same signal the tab
+			// strip carries, and a working session must not look idle.
+			const dot = el("span", "sidebar-dot sidebar-dot-working");
+			dot.title = "Working…";
+			glyph.append(dot);
+		} else if (item.kind === "cowork") {
+			// A cowork session gets the kind's own mark: it has no folder to be
+			// filed under, so the ordinary session glyph would say "a conversation
+			// somewhere in a project" about one that is not in a project at all.
+			// Open-in-a-tab is the dot's *other* meaning and the row is already
+			// lit as the active tab, so the mark loses nothing here.
+			const mark = icon("sparkle", "sm");
+			mark.classList.add("sidebar-item-cowork");
+			mark.setAttribute("aria-label", "Cowork session");
+			glyph.append(mark);
+		} else if (liveTabId) {
+			const dot = el("span", "sidebar-dot");
+			dot.title = "Open in a tab";
 			glyph.append(dot);
 		} else {
 			glyph.append(icon("message", "sm"));
@@ -489,9 +505,14 @@ export class Sidebar {
 			pin.append(icon("pin", "sm"));
 			meta.prepend(pin, " ");
 		}
-		const cwdSpan = el("span", "sidebar-item-cwd", item.cwd.split(/[/\\]/).filter(Boolean).pop() || item.cwd);
-		cwdSpan.title = item.cwd;
-		meta.append(" · ", cwdSpan);
+		// A cowork row stops at the title's own facts: its cwd is a minted scratch
+		// workspace (`~/.roam-desktop/cowork/<stamp>-<id>`), not a place the user
+		// chose, so naming it (or showing it in the tooltip) tells them nothing.
+		if (item.kind !== "cowork") {
+			const cwdSpan = el("span", "sidebar-item-cwd", item.cwd.split(/[/\\]/).filter(Boolean).pop() || item.cwd);
+			cwdSpan.title = item.cwd;
+			meta.append(" · ", cwdSpan);
+		}
 		body.append(meta);
 		row.append(body);
 
@@ -521,7 +542,7 @@ export class Sidebar {
 		tools.append(menuBtn, del);
 		row.append(tools);
 
-		row.title = `${item.cwd}\n${new Date(item.modified).toLocaleString()}`;
+		row.title = item.kind === "cowork" ? new Date(item.modified).toLocaleString() : `${item.cwd}\n${new Date(item.modified).toLocaleString()}`;
 		row.addEventListener("click", () => this.onResume(item));
 		return row;
 	}

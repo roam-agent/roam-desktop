@@ -194,6 +194,17 @@ body {
 	color: var(--text);
 }
 
+/* Files goes flat in a cowork tab (no folder to browse): dimmer than the
+   resting rail buttons and inert — `disabled` already drops the click, this
+   drops the hover wash too, so the button stops inviting one. */
+.rail-btn.rail-btn-off,
+.rail-btn.rail-btn-off:hover {
+	background: none;
+	color: var(--text-faint);
+	opacity: 0.38;
+	cursor: default;
+}
+
 .rail-btn.active {
 	background: var(--rail-2);
 	border-color: var(--border);
@@ -648,6 +659,18 @@ body {
 	flex: none;
 }
 
+/* A cowork tab shows the workspace as a label, not a path: monospace is the
+   signal that the text is a real location, and there is none to show. */
+.filetree-cwd.cowork {
+	font-family: inherit;
+	font-size: 11px;
+	color: var(--accent);
+}
+
+.filetree-cwd.cowork .ic {
+	color: var(--accent);
+}
+
 .filetree-cwd-name {
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -846,6 +869,14 @@ body {
 /* The dot is a status light here, not a bullet: it replaces the glyph. */
 .sidebar-item-glyph .sidebar-dot {
 	margin-top: 0;
+}
+
+/* A cowork row's mark is the kind's accent sparkle (the tab strip's `.tab-kind`,
+   the startup pane's switch), so the list says which sessions have no folder
+   before the meta line has to explain the missing one. */
+.sidebar-item-glyph .sidebar-item-cowork {
+	color: var(--accent);
+	opacity: .85;
 }
 
 .sidebar-item:hover {
@@ -1083,6 +1114,21 @@ body {
 	}
 }
 
+/* A cowork tab's only badge: the strip has no room for a folder name to say
+   what the tab is, and its label is a plain session title. */
+.tab-kind {
+	display: inline-flex;
+	align-items: center;
+	flex: 0 0 auto;
+	color: var(--accent);
+	opacity: .85;
+}
+
+.tab-kind .ic {
+	width: 12px;
+	height: 12px;
+}
+
 .tab-label {
 	flex: 0 1 auto;
 	min-width: 0;
@@ -1304,7 +1350,8 @@ body {
    block reads as one sent prompt instead of two stacked rows. */
 .msg-user-attachments {
 	display: flex;
-	flex-wrap: wrap;
+	flex-direction: column;
+	align-items: flex-end;
 	gap: 6px;
 	margin-top: 10px;
 }
@@ -1493,10 +1540,25 @@ body {
 	position: relative;
 }
 
-.code-copy {
+/* The block's controls sit in one row anchored to the corner, so a block that
+   gains "Save as…" (markdown.ts, when its body is a real file) grows leftwards
+   instead of landing on top of Copy. */
+.code-block-actions {
 	position: absolute;
 	top: 6px;
 	right: 6px;
+	display: flex;
+	gap: 4px;
+	opacity: 0;
+	transition: opacity 0.12s;
+}
+
+.code-block:hover .code-block-actions,
+.code-block-actions:focus-within {
+	opacity: 1;
+}
+
+.code-copy {
 	padding: 2px 8px;
 	font-size: 11px;
 	line-height: 1.5;
@@ -1505,13 +1567,6 @@ body {
 	background: var(--bg);
 	color: var(--text-dim);
 	cursor: pointer;
-	opacity: 0;
-	transition: opacity 0.12s;
-}
-
-.code-block:hover .code-copy,
-.code-copy:focus-visible {
-	opacity: 1;
 }
 
 .code-copy:hover {
@@ -1519,12 +1574,28 @@ body {
 	border-color: var(--text-dim);
 }
 
-/* Floating copy button for inline code snippets (markdown.ts
-   installInlineCodeCopy): one shared button, fixed-positioned above the
-   hovered snippet. */
-.code-copy-inline {
+/* The controls for the inline snippet under the pointer (markdown.ts
+   installInlineCodeCopy): one shared group, fixed-positioned above the hovered
+   snippet. "Copy" is always in it; a snippet that names a real file adds
+   "Save as…" beside it. */
+.code-float {
 	position: fixed;
 	z-index: 60;
+	display: flex;
+	gap: 4px;
+	align-items: center;
+	/* Shrink-to-fit would squeeze the buttons whenever the group's left edge
+	   leaves it little room (the group is anchored by its RIGHT edge, so it grows
+	   leftwards) — a squeezed "Save as…" clips its own label. */
+	width: max-content;
+}
+
+/* The class rule above would otherwise out-rank the UA `[hidden]` display. */
+.code-float[hidden] {
+	display: none;
+}
+
+.code-copy-inline {
 	padding: 1px 7px;
 	font-size: 11px;
 	line-height: 1.5;
@@ -2674,6 +2745,15 @@ iframe.diagram-embed-html {
 	min-width: 0;
 }
 
+/* A file's chip and its Save-as pill share one line, so nothing stacks in a
+   bubble that is only saying "here is a file". An image stacks instead: a pill
+   beside a picture would widen the transcript for no reason. */
+.attachment-item-file {
+	flex-direction: row;
+	align-items: center;
+	gap: 6px;
+}
+
 /* Sent attachments are links: clicking the chip opens the file (folders land
    in Finder/Explorer), so the affordance must show before the click. */
 .attachment-chip-link {
@@ -2694,6 +2774,43 @@ iframe.diagram-embed-html {
 	color: var(--accent);
 	font-size: 11px;
 	line-height: 1;
+}
+
+/* "Save as…" on a sent attachment — the code block's Copy button, for a file.
+   It is laid out rather than revealed on hover: "where do I save my file?" is a
+   question the transcript should answer at a glance, and a control that only
+   exists under the pointer is the wrong answer. Quiet at rest, loud on hover,
+   and it never covers the thing it saves — beside a chip, under a picture. */
+.attachment-save {
+	flex: 0 0 auto;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 4px 10px;
+	font-size: 11px;
+	line-height: 1.4;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--bg);
+	color: var(--text-dim);
+	cursor: pointer;
+	white-space: nowrap;
+	transition:
+		color 0.12s,
+		border-color 0.12s;
+}
+
+.attachment-save .ic {
+	opacity: 0.85;
+}
+
+.attachment-save:hover {
+	color: var(--text);
+	border-color: var(--text-dim);
+}
+
+.attachment-save:hover .ic {
+	opacity: 1;
 }
 
 /* Fixed 3-line height (rows=3 + no autosize); longer drafts scroll inside. */
@@ -2919,7 +3036,59 @@ iframe.diagram-embed-html {
 	font-size: 12.5px;
 	color: var(--text-dim);
 	max-width: 640px;
-	margin-bottom: 20px;
+	margin-bottom: 14px;
+}
+
+/* Kind sits above the card because it decides what the card is for: a cowork
+   tab has no folder question at all. */
+.nc-kind {
+	display: inline-flex;
+	gap: 4px;
+	padding: 3px;
+	margin-bottom: 16px;
+	background: color-mix(in srgb, var(--bg-input) 70%, transparent);
+	border: 1px solid var(--border);
+	border-radius: 11px;
+	user-select: none;
+}
+
+.nc-kind-opt {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 12px;
+	border: 0;
+	border-radius: 8px;
+	background: none;
+	color: var(--text-dim);
+	font: inherit;
+	font-size: 12.5px;
+	font-weight: 500;
+	cursor: pointer;
+	transition:
+		color var(--dur) var(--ease),
+		background var(--dur) var(--ease);
+}
+
+.nc-kind-opt .ic {
+	width: 13px;
+	height: 13px;
+	opacity: 0.75;
+}
+
+.nc-kind-opt:hover {
+	color: var(--text);
+}
+
+.nc-kind-opt.on {
+	color: var(--text);
+	background: color-mix(in srgb, var(--accent) 16%, var(--bg-input));
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.nc-kind-opt.on .ic {
+	color: var(--accent);
+	opacity: 1;
 }
 
 .nc-card {
@@ -3083,6 +3252,12 @@ iframe.diagram-embed-html {
 	transition:
 		border-color var(--dur) var(--ease),
 		background var(--dur) var(--ease);
+}
+
+/* `hidden` must beat the flex display above: a cowork pane drops the folder
+   card entirely rather than showing an empty one. */
+.nc-ctx-card[hidden] {
+	display: none;
 }
 
 /* Folder/profile/permission pickers hang off their card. `.profile-menu` is the
@@ -4279,6 +4454,139 @@ iframe.diagram-embed-html {
 	background: var(--danger);
 	border-color: var(--danger);
 	color: #fff;
+}
+
+/* Rich choice dialog (dialogs.ts:chooseLocal): a glyph header, a stack of
+   described options with a chip each, and a Cancel/Continue footer on its own
+   band. The flat .dialog-option rules above stay for plain answer lists. */
+.dialog-box.dialog-box-rich {
+	width: min(600px, 92vw);
+	max-width: 92vw;
+	padding: 20px 22px 0;
+	border-radius: 14px;
+	overflow: hidden;
+}
+
+.dialog-head {
+	display: flex;
+	align-items: flex-start;
+	gap: 14px;
+	margin-bottom: 18px;
+}
+
+.dialog-tile {
+	flex: none;
+	width: 46px;
+	height: 46px;
+	border-radius: 13px;
+	display: grid;
+	place-items: center;
+	color: var(--accent);
+	background: color-mix(in srgb, var(--accent) 14%, transparent);
+	border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.dialog-head .dialog-title {
+	margin: 2px 0 0;
+	font-size: 15px;
+	cursor: grab;
+}
+
+.dialog-head .dialog-message {
+	margin: 5px 0 0;
+	line-height: 1.45;
+}
+
+.dialog-opt-list {
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	overflow: hidden;
+	margin-bottom: 18px;
+}
+
+.dialog-option.dialog-option-rich {
+	display: flex;
+	align-items: flex-start;
+	gap: 12px;
+	width: 100%;
+	margin: 0;
+	padding: 14px 16px 14px 22px;
+	background: transparent;
+	border: none;
+	border-top: 1px solid var(--border);
+	border-radius: 0;
+	cursor: pointer;
+}
+
+.dialog-option-rich:first-child {
+	border-top: none;
+}
+
+.dialog-option-rich > svg {
+	flex: none;
+	margin-top: 2px;
+	color: var(--text-dim);
+}
+
+.dialog-option-main {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.dialog-option-name {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--text);
+}
+
+.dialog-option-desc {
+	margin-top: 3px;
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--text-dim);
+}
+
+.dialog-option-hint {
+	flex: none;
+	align-self: flex-start;
+	padding: 3px 7px;
+	border-radius: 5px;
+	font-size: 9.5px;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--accent);
+	background: color-mix(in srgb, var(--accent) 12%, transparent);
+	border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+/* The highlight is a wash of the app's own selection gradient, not an outline:
+   the row is a described choice, so it reads as "this one" rather than a focused
+   button. */
+.dialog-option.dialog-option-rich.dialog-option-active,
+.dialog-option.dialog-option-rich.dialog-option-active:hover {
+	background: var(--grad-soft);
+	border-top-color: transparent;
+	outline: none;
+}
+
+.dialog-box-rich .dialog-buttons {
+	margin: 0 -22px;
+	padding: 14px 22px;
+	border-top: 1px solid var(--border);
+	background: color-mix(in srgb, var(--accent) 5%, var(--bg));
+}
+
+.dialog-box-rich .dialog-btn {
+	padding: 8px 20px;
+	border-radius: 9px;
+}
+
+.dialog-box-rich .dialog-btn-primary {
+	background: var(--grad);
+	border-color: transparent;
+	color: #fff;
+	box-shadow: 0 8px 18px -8px rgba(99, 102, 241, 0.9);
 }
 
 .dialog-input {

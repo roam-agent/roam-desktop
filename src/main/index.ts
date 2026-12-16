@@ -4,20 +4,20 @@
  */
 
 import { existsSync, statSync } from "node:fs";
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, copyFile, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell } from "electron";
-import type { MenuItemConstructorOptions } from "electron";
+import type { MenuItemConstructorOptions, SaveDialogOptions } from "electron";
 import { isImagePath } from "../shared/attachments.ts";
-import { IPC, type CommandDTO, type CompactionPatch, type DirEntryDTO, type ListDirResultDTO, type McpPatchScopeDTO, type McpTargetDTO, type PackageLogEntryDTO, type PackageToolsSettingsDTO, type PermissionMode, type ProfileDTO, type SessionExportResultDTO, type SessionImportResultDTO, type ThemeMode } from "../shared/ipc-types.ts";
+import { IPC, type CommandDTO, type CompactionPatch, type DirEntryDTO, type ListDirResultDTO, type McpPatchScopeDTO, type McpTargetDTO, type PackageLogEntryDTO, type PackageToolsSettingsDTO, type PermissionMode, type ProfileDTO, type SessionExportResultDTO, type SessionImportResultDTO, type TabKind, type ThemeMode } from "../shared/ipc-types.ts";
 import { LoginBridge } from "./auth-bridge.ts";
 import { openInNewTab } from "./browser-link.ts";
 import { DialogBridge } from "./dialogs.ts";
 import { EXTRA_BIN_DIRS, listAvailableEditors, openInEditor } from "./editor.ts";
-import { buildApplicationMenu } from "./menu.ts";
+import { buildApplicationMenu, setFileTreeMenuEnabled } from "./menu.ts";
 import { McpStore } from "./mcp.ts";
 import { PanelStore } from "./panels.ts";
 import type { PanelApplyRequestDTO } from "../shared/panels.ts";
@@ -509,7 +509,7 @@ async function listDirIn(cwd: string, subpath: string, prefixRaw?: string): Prom
 function registerIpc(): void {
 	// Profile mutations refresh the native menu + broadcast via profileStore.onChanged.
 	ipcMain.handle(IPC.invoke.panelApply, (_e, tabId: string, request: PanelApplyRequestDTO) => panelStore.apply(tabId, request));
-	ipcMain.handle(IPC.invoke.createTab, (_e, opts: { cwd?: string; profileName?: string | null }) => sessionHost.createTab(opts));
+	ipcMain.handle(IPC.invoke.createTab, (_e, opts: { cwd?: string; profileName?: string | null; kind?: TabKind }) => sessionHost.createTab(opts));
 	ipcMain.handle(IPC.invoke.ensureSession, (_e, tabId: string, resumePath?: string, opts?: { mode?: "fork" | "relocate" }) => sessionHost.ensureSession(tabId, resumePath, opts));
 	ipcMain.handle(IPC.invoke.prompt, (_e, tabId: string, text: string, attachments?: string[], mode?: "steer" | "followUp") => {
 		// Every prompt a user sends — from a tab's composer or the blank pane's card
@@ -662,6 +662,7 @@ function registerIpc(): void {
 		if (kind === "about") openAboutWindow();
 		else openSettingsWindow(pane ?? "");
 	});
+	ipcMain.handle(IPC.invoke.setFileTreeEnabled, (_e, enabled: boolean) => setFileTreeMenuEnabled(!!enabled));
 	ipcMain.handle(IPC.invoke.setEditor, async (_e, command: string) => {
 		settings.editor = command.trim();
 		await settings.save();
@@ -725,6 +726,18 @@ function registerIpc(): void {
 		}
 	});
 
+	// A transcript snippet that names a file can be saved out of the chat, so the
+	// renderer asks whether the path it read is really a file. Folders do not
+	// qualify: there is nothing to copy out of one.
+	ipcMain.handle(IPC.invoke.fileExists, (_e, target: string) => {
+		if (!target) return false;
+		try {
+			return statSync(target).isFile();
+		} catch {
+			return false;
+		}
+	});
+
 	// The blank state shows a working folder before any tab exists; with no
 	// remembered session folder it falls back to home.
 	ipcMain.handle(IPC.invoke.homeDirectory, () => homedir());
@@ -767,6 +780,38 @@ function registerIpc(): void {
 		if (!target) return "No path given";
 		if (!existsSync(target)) return `'${target}' does not exist`;
 		return shell.openPath(target);
+	});
+
+	// "Save as…" for a file shown in the transcript (a sent attachment). Ask where
+	// first, then copy: the source is never moved, because the transcript knows a
+	// file only by its path — taking it away would break the chip that was
+	// clicked. A dismissed dialog is a cancel, not an error, so it resolves quietly
+	// and the renderer leaves the button alone.
+	ipcMain.handle(IPC.invoke.savePathAs, async (event, target: string) => {
+		if (!target) return { canceled: true, error: "No path given" };
+		if (!existsSync(target)) return { canceled: true, error: `'${target}' does not exist` };
+		const name = path.basename(target);
+		const ext = path.extname(name).slice(1);
+		const parent = BrowserWindow.fromWebContents(event.sender);
+		const options: SaveDialogOptions = {
+			title: "Save a copy",
+			defaultPath: path.join(app.getPath("downloads"), name),
+			buttonLabel: "Save",
+			filters: ext
+				? [
+						{ name: `${ext.toUpperCase()} file`, extensions: [ext] },
+						{ name: "All files", extensions: ["*"] },
+					]
+				: undefined,
+		};
+		const result = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options);
+		if (result.canceled || !result.filePath) return { canceled: true };
+		try {
+			await copyFile(target, result.filePath);
+			return { canceled: false, path: result.filePath };
+		} catch (e) {
+			return { canceled: true, error: String((e as Error)?.message ?? e) };
+		}
 	});
 
 	// Open a URL in a NEW tab of the OS default web browser. The renderer is

@@ -85,6 +85,15 @@ export class FileTree {
 	private selected: string | null = null;
 
 	private loading = false;
+	/**
+	 * The panel may not be shown at all: the active tab is a cowork one, whose cwd
+	 * is a workspace the app minted (`~/.roam-desktop/cowork/…`) rather than a
+	 * folder the user picked. Browsing it would offer attachments out of a scratch
+	 * dir that disappears with the session, so the panel folds itself away and the
+	 * rail button goes flat; `hidden` still means "no tab", and the difference is
+	 * what `isBlocked()` reports.
+	 */
+	private blocked = false;
 	/** Bumped on every refresh; renders from a stale pass are dropped. */
 	private loadSeq = 0;
 	private refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -136,8 +145,14 @@ export class FileTree {
 	}
 
 	toggle(): void {
-		if (this.hidden) return; // no open tab — nothing to show
+		if (this.hidden || this.blocked) return; // no open tab / nothing browsable
 		this.setCollapsed(!this.collapsed, true);
+	}
+
+	/** True while a cowork tab is in front — the panel is unavailable, not just
+	 *  folded, so the rail disables its button instead of un-lighting it. */
+	isBlocked(): boolean {
+		return this.blocked;
 	}
 
 	/**
@@ -173,9 +188,11 @@ export class FileTree {
 	 *  With no tab open the panel hides entirely (not the folded chip). */
 	sync(): void {
 		const tab = store.active;
-		if (!tab) {
-			if (!this.hidden) {
+		const blocked = tab?.kind === "cowork";
+		if (!tab || blocked) {
+			if (!this.hidden || this.blocked !== blocked) {
 				this.hidden = true;
+				this.blocked = blocked;
 				this.lastKey = "";
 				this.expanded.clear();
 				this.children.clear();
@@ -189,6 +206,7 @@ export class FileTree {
 			return;
 		}
 		this.hidden = false; // a tab exists: the chip may come back, per `collapsed`
+		this.blocked = false;
 		const key = `${tab.tabId}\n${tab.cwd}`;
 		if (key === this.lastKey) return;
 		this.lastKey = key;
@@ -322,10 +340,15 @@ export class FileTree {
 		// The cwd line names the folder, not the path: the path is long enough to
 		// push the panel's right edge out, and it already lives in the tab tooltip
 		// and this row's title. Display only, like the prototype's `.ctx-cwd`.
+		const cowork = tab?.kind === "cowork";
 		const cwdLabel = el("div", "filetree-cwd");
-		cwdLabel.append(icon("folder-open", "sm"));
-		cwdLabel.append(el("span", "filetree-cwd-name", tab ? baseName(tab.cwd) : ""));
-		cwdLabel.title = tab ? tab.cwd : "";
+		cwdLabel.append(icon(cowork ? "sparkle" : "folder-open", "sm"));
+		cwdLabel.append(el("span", "filetree-cwd-name", tab ? (cowork ? "cowork workspace" : baseName(tab.cwd)) : ""));
+		// The tooltip carries the path for a project tab. A cowork tab's workspace
+		// name is a timestamp (`20261216-143355-k3f9`) — showing it is noise on top
+		// of noise, so the row states what the folder is instead of where it is.
+		cwdLabel.title = tab ? (cowork ? "Scratch workspace for this tab — no project folder" : tab.cwd) : "";
+		if (cowork) cwdLabel.classList.add("cowork");
 		this.root.append(cwdLabel);
 
 		if (!tab) {

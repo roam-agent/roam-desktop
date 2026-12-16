@@ -20,6 +20,7 @@ import type {
 	SessionMetaDTO,
 	TaskCompletionCardDTO,
 	TabDescriptor,
+	TabKind,
 	TextCommentCardDTO,
 	TaskDTO,
 	UpdateDTO,
@@ -111,6 +112,10 @@ export type ChatItem =
 export interface TabState {
 	tabId: string;
 	cwd: string;
+	/** Project tab (works inside `cwd`) or cowork tab (scratch workspace, no
+	 *  visible CWD, no /cd). Mirrors `meta.kind`, which main derives from the
+	 *  cwd — the renderer only reads it. */
+	kind: TabKind;
 	profileName: string | null;
 	ready: boolean;
 	streaming: boolean;
@@ -344,6 +349,7 @@ class Store {
 		const state: TabState = {
 			tabId: desc.tabId,
 			cwd: desc.cwd,
+			kind: desc.kind,
 			profileName: desc.profileName,
 			ready: false,
 			streaming: false,
@@ -462,6 +468,7 @@ class Store {
 		tab.model = meta.model;
 		tab.thinkingLevel = meta.thinkingLevel;
 		tab.cwd = meta.cwd;
+		tab.kind = meta.kind;
 		tab.permissionMode = meta.permissionMode;
 	}
 
@@ -1025,7 +1032,9 @@ class Store {
 		this.emit({ type: "stream", tabId: tab.tabId });
 	}
 
-	/** "<cwd folder name> - <session title>"; title is the session name or the first user message. */
+	/** "<cwd folder name> - <session title>"; title is the session name or the first
+	 *  user message. A cowork tab has no project folder, so it gets no folder
+	 *  prefix — the scratch workspace's name is a timestamp, not a label. */
 	tabLabel(tab: TabState): string {
 		let title = "New session";
 		if (tab.sessionName) {
@@ -1037,6 +1046,7 @@ class Store {
 				if (text) title = text.length > 32 ? `${text.slice(0, 32)}…` : text;
 			}
 		}
+		if (tab.kind === "cowork") return title;
 		const folder = tab.cwd ? tab.cwd.replace(/[/\\]+$/, "").split(/[/\\]/).filter(Boolean).pop() : undefined;
 		return folder ? `${folder} - ${title}` : title;
 	}

@@ -17,6 +17,7 @@ import type { WebContents } from "electron";
 import "./sdk-shim.ts";
 import { createHtmlDiagramTool } from "./diagram-tool.ts";
 import { createImagePreviewTool } from "./image-tool.ts";
+import { createCoworkFolder, isCoworkPath } from "./cowork.ts";
 import { relocateSessionFile, removeSessionCopies } from "./session-store.ts";
 import type { AgentSession, AgentSessionEvent, InlineExtension, PermissionModeState, AgentSessionRuntime, SessionInfo, SettingsManager, SlashCommandInfo } from "@roam-agent/roam-sdk";
 import { composePromptText } from "../shared/attachments.ts";
@@ -39,6 +40,7 @@ import {
 	type SkillDTO,
 	type TabCloseResult,
 	type TabDescriptor,
+	type TabKind,
 	type TaskDTO,
 } from "../shared/ipc-types.ts";
 import type { DialogBridge } from "./dialogs.ts";
@@ -134,6 +136,8 @@ type PlusAgentSession = AgentSession & {
 interface TabHandle {
 	tabId: string;
 	cwd: string;
+	/** Read off the cwd (`isCoworkPath`), never stored separately: resume, fork
+	 *  and /cd all move `cwd`, and the kind has to follow it. */
 	profileName: string | null;
 	agentDir: string;
 	agentDirWarning?: string;
@@ -186,6 +190,7 @@ function toSessionListItem(info: SessionInfo): SessionListItemDTO {
 		path: info.path,
 		id: info.id,
 		cwd: info.cwd,
+		kind: isCoworkPath(info.cwd) ? "cowork" : "project",
 		name: info.name,
 		created: info.created.toISOString(),
 		modified: info.modified.toISOString(),
@@ -238,9 +243,17 @@ export class SessionHost {
 		return this.tabs.size;
 	}
 
-	createTab(opts: { cwd?: string; profileName?: string | null }): TabDescriptor {
+	/** A tab's kind: cowork iff its cwd lives under the cowork root. */
+	kindOf(tabId: string): TabKind {
+		return isCoworkPath(this.getTab(tabId).cwd) ? "cowork" : "project";
+	}
+
+	createTab(opts: { cwd?: string; profileName?: string | null; kind?: TabKind }): TabDescriptor {
 		const profileName = opts.profileName ?? null;
-		const cwd = opts.cwd ?? process.cwd();
+		// A cowork tab has no folder to ask for: it gets a scratch workspace of
+		// its own, and `createCoworkFolder()` is what makes the kind derivable
+		// from the cwd later (there is no separate flag to keep in sync).
+		const cwd = opts.kind === "cowork" ? createCoworkFolder() : (opts.cwd ?? process.cwd());
 		const { agentDir, error } = this.profiles.resolveAgentDir(profileName);
 		const tabId = randomUUID();
 		const permission: PermissionModeState = { mode: this.defaultPermissionMode() };
@@ -259,7 +272,7 @@ export class SessionHost {
 			permission,
 			compactionWaiters: [],
 		});
-		return { tabId, cwd, profileName, permissionMode: permission.mode };
+		return { tabId, cwd, profileName, permissionMode: permission.mode, kind: isCoworkPath(cwd) ? "cowork" : "project" };
 	}
 
 	private getTab(tabId: string): TabHandle {
@@ -497,6 +510,7 @@ export class SessionHost {
 		const usage = session.getContextUsage();
 		return {
 			cwd: tab.runtime?.cwd ?? tab.cwd,
+			kind: isCoworkPath(tab.cwd) ? "cowork" : "project",
 			sessionId: session.sessionId,
 			sessionName: session.sessionName,
 			sessionFile: session.sessionFile,
@@ -648,6 +662,13 @@ export class SessionHost {
 	}
 
 	private async submitPrompt(tab: TabHandle, composed: string, behavior: "steer" | "followUp"): Promise<PromptResultDTO> {
+		// A cowork tab owns a scratch folder and nothing else, so /cd has no target
+		// it is allowed to move to. The check lives here rather than in cd(): a
+		// typed `/cd …` never goes through cd(), and the SDK's command handler
+		// would happily move the session out of the workspace.
+		if (isCoworkPath(tab.cwd) && /^\/cd(\s|$)/.test(composed.trimStart())) {
+			throw new Error("A cowork tab stays in its own workspace, so /cd is disabled. Open a project tab to work in a folder.");
+		}
 		const deadline = Date.now() + SessionHost.promptRetryMs;
 		for (;;) {
 			// Re-read the live session every attempt: a session replacement during a
@@ -802,6 +823,11 @@ export class SessionHost {
 	/** Relocate the session to another folder via the /cd extension command. */
 	async cd(tabId: string, dirPath: string): Promise<EnsureResult> {
 		const tab = this.getTab(tabId);
+		// Checked before ensureSession so a cowork tab is refused without paying for
+		// a session boot; submitPrompt's guard is the belt to this braces.
+		if (isCoworkPath(tab.cwd)) {
+			throw new Error("A cowork tab stays in its own workspace, so /cd is disabled. Open a project tab to work in a folder.");
+		}
 		await this.ensureSession(tabId);
 		const before = tab.runtime!.cwd;
 		// The /cd handler resolves relative args against the current cwd and
@@ -937,11 +963,14 @@ export class SessionHost {
 		const session = this.sessionOf(tab);
 		// Extension commands + prompt templates + skills: exactly what
 		// session.prompt() can execute (TUI builtins are interactive-mode only).
-		return session.getSlashCommands().map((command) => ({
+		const commands = session.getSlashCommands().map((command) => ({
 			name: command.name,
 			description: command.description,
 			source: command.source,
 		}));
+		// A cowork tab stays in its own workspace, so /cd is not offered at all.
+		// Same rule as cd() and submitPrompt, stated where the user looks for it.
+		return isCoworkPath(tab.cwd) ? commands.filter((command) => command.name !== "cd") : commands;
 	}
 
 	async listModels(tabId: string): Promise<ModelRefDTO[]> {

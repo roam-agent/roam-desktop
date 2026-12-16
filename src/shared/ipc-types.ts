@@ -17,7 +17,18 @@ export interface TabDescriptor {
 	cwd: string;
 	profileName: string | null;
 	permissionMode: PermissionMode;
+	/** "cowork" tabs run in a scratch workspace (`~/.roam-desktop/cowork/…`)
+	 *  instead of a project folder — there is no CWD to show or change. */
+	kind: TabKind;
 }
+
+/**
+ * A tab either works inside a project folder (`project`) or in a scratch
+ * workspace Roam owns (`cowork`). The kind is derived from the cwd's location,
+ * never stored: `isCoworkPath()` main-side is the single source of truth, so a
+ * resumed, forked or imported cowork transcript comes back as cowork.
+ */
+export type TabKind = "project" | "cowork";
 
 /** Tool-call permission mode, mirroring the SDK's roam-permissions modes. */
 export type PermissionMode = "bypass" | "acceptEdits" | "auto" | "plan";
@@ -165,6 +176,9 @@ export interface ContextUsageDTO {
  *  truth for tab labels, chips, and menu gating. */
 export interface SessionMetaDTO {
 	cwd: string;
+	/** Same derivation as TabDescriptor.kind — the renderer hides every cwd
+	 *  affordance on a cowork tab instead of showing a scratch path. */
+	kind: TabKind;
 	sessionId: string;
 	sessionName?: string;
 	sessionFile?: string;
@@ -297,6 +311,12 @@ export interface SessionListItemDTO {
 	path: string;
 	id: string;
 	cwd: string;
+	/** Which kind of tab this session is. Derived from `cwd` main-side
+	 *  (`isCoworkPath`), never stored: a cowork workspace minted under
+	 *  `~/.roam-desktop/cowork` *is* the kind. The row needs it to draw the
+	 *  cowork mark and to leave the folder out of its meta line — a cowork
+	 *  workspace path is noise, not a place the user chose. */
+	kind: TabKind;
 	name?: string;
 	created: string;
 	modified: string;
@@ -752,6 +772,8 @@ export const IPC = {
 		listEditors: "settings:listEditors",
 		setSidebarWidth: "settings:setSidebarWidth",
 		setFiletreeWidth: "settings:setFiletreeWidth",
+		/** Renderer-owned availability of the Files panel (see `PiBridge.setFileTreeEnabled`). */
+		setFileTreeEnabled: "ui:setFileTreeEnabled",
 		setSidebarCollapsed: "settings:setSidebarCollapsed",
 		setPinnedSessions: "settings:setPinnedSessions",
 		recentPrompts: "settings:recentPrompts",
@@ -770,9 +792,13 @@ export const IPC = {
 		startupCommands: "session:startupCommands",
 		/** Per-file git status (modified / untracked) for the Files panel dots. */
 		folderExists: "fs:folderExists",
+		/** Whether `path` is an existing file (a transcript snippet may name one). */
+		fileExists: "fs:fileExists",
 		homeDirectory: "app:homeDirectory",
 		revealPath: "shell:revealPath",
 		openPath: "shell:openPath",
+		/** Renderer-owned "Save as…" for a file shown in the transcript. */
+		savePathAs: "shell:savePathAs",
 		openExternal: "shell:openExternal",
 		respondDialog: "dialog:respond",
 		/** Save an inline panel form, answer its picker, or run a list action. */
@@ -837,7 +863,7 @@ export interface PiApi {
 	 *  (keyhints.ts). Exposed as a plain value, not an IPC call, so hints
 	 *  built during component construction already know the OS. */
 	platform: string;
-	createTab(opts: { cwd?: string; profileName?: string | null }): Promise<TabDescriptor>;
+	createTab(opts: { cwd?: string; profileName?: string | null; kind?: TabKind }): Promise<TabDescriptor>;
 	/** Build the tab's runtime. `resumePath` opens that transcript; `opts.mode`
 	 *  says what happens to it: `fork` copies it into the tab's folder and leaves
 	 *  the original untouched, `relocate` moves it into the tab's folder (same
@@ -957,6 +983,13 @@ export interface PiApi {
 	 * switches panes through `onSettingsPane` instead of reloading.
 	 */
 	openSubWindow(kind: "settings" | "about", pane?: string): Promise<void>;
+	/**
+	 * Enable/disable the View › Toggle File Tree item (and its ⌘⌥B accelerator)
+	 * for the tab in front. A cowork tab has no folder to browse, so the panel
+	 * must not open there; the renderer knows the kind (the menu does not), so it
+	 * pushes the state rather than the main process re-deriving it.
+	 */
+	setFileTreeEnabled(enabled: boolean): Promise<void>;
 	/** External editor command line for the composer ("" = none picked yet). */
 	setEditor(command: string): Promise<void>;
 	/** Installed blocking-GUI editors for the Settings picker. */
@@ -990,6 +1023,13 @@ export interface PiApi {
 	pickDirectory(opts?: { title?: string; buttonLabel?: string }): Promise<string | undefined>;
 	/** Whether `dir` is an existing folder (session resume needs a real cwd). */
 	folderExists(dir: string): Promise<boolean>;
+	/**
+	 * Whether `path` is an existing *file*. A transcript snippet that names a
+	 * file is a handle on it, so it earns the same "Save as…" an attachment
+	 * gets — but only when the path really resolves, since a button that opens a
+	 * failed Save dialog is a broken promise. A folder is not a file here.
+	 */
+	fileExists(path: string): Promise<boolean>;
 	/** The user's home directory — the blank state's fallback working folder. */
 	homeDirectory(): Promise<string>;
 	/** Native multi-file picker for prompt attachments; absolute paths ([] on cancel). */
@@ -1033,6 +1073,15 @@ export interface PiApi {
 	 * lands in the default browser). Resolves to "" on success, or the error.
 	 */
 	openPath(path: string): Promise<string>;
+	/**
+	 * Save a copy of `path` where the user picks in a native Save dialog. Used by
+	 * the "Save as…" affordance on a file shown in the transcript: a sent
+	 * attachment lives wherever it was sent from, so the only way to get your own
+	 * copy is to ask where it should land. The source is never moved or deleted.
+	 * Resolves `{ canceled: true }` when the dialog is dismissed (or the path is
+	 * unreadable, with `error` set), else `{ canceled: false, path }`.
+	 */
+	savePathAs(path: string): Promise<{ canceled: boolean; path?: string; error?: string }>;
 	/**
 	 * Open a URL in a NEW tab of the OS default web browser (http/https only).
 	 * Resolves to "" on success, or the error message.

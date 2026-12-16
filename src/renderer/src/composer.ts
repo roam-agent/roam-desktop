@@ -499,7 +499,13 @@ export class Composer {
 			disabled: !persisted,
 			title: persisted ? "New transcript file with the full history" : "Available after the first assistant reply",
 		});
-		item("Change folder… (/cd)", () => actions.changeFolder(tab));
+		// A cowork tab has no folder to move to — the workspace it runs in is the
+		// point of the kind — so the row is disabled with the reason, rather than
+		// opening a Finder panel whose answer the host will refuse.
+		item("Change folder… (/cd)", () => actions.changeFolder(tab), {
+			disabled: tab.kind === "cowork",
+			title: tab.kind === "cowork" ? "A cowork tab works in its own scratch folder. Open a project tab to pick a folder." : undefined,
+		});
 		item("Fork from message…", () => actions.forkMessage(tab));
 		item("Rewind to message…", () => actions.rewind(tab));
 		item("Export session… (/export)", () => actions.exportSession(tab), {
@@ -1329,7 +1335,9 @@ export class Composer {
 			this.button.classList.remove("composer-stop");
 		}
 		if (active) {
-			this.textarea.placeholder = `Message pi… (${active.cwd})`;
+			// A cowork tab has no CWD to name — its workspace is a scratch folder
+			// Roam made, not the user's choice, so the prompt names the kind instead.
+			this.textarea.placeholder = active.kind === "cowork" ? "Message pi… (cowork)" : `Message pi… (${active.cwd})`;
 		}
 		this.syncToolbar(active);
 		// Per-tab chatbox: park the leaving tab's draft, restore the entering

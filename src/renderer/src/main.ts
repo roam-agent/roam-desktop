@@ -3,7 +3,7 @@
  * surface, and owns tab-level actions (new tab, close tab, resume, prompt).
  */
 
-import type { EnsureResult, PermissionMode, SessionListItemDTO, ThemeMode } from "../../shared/ipc-types.ts";
+import type { EnsureResult, PermissionMode, SessionListItemDTO, TabKind, ThemeMode } from "../../shared/ipc-types.ts";
 import "../styles.css";
 import { ChatView } from "./chat-view.ts";
 import { Composer, PERMISSION_ORDER, PERMISSION_UI, type TabActions } from "./composer.ts";
@@ -18,7 +18,7 @@ import { clampSidebarWidth, Sidebar } from "./sidebar.ts";
 import { store, type TabState } from "./store.ts";
 import { TabsBar } from "./tabs.ts";
 import { installTooltip } from "./tooltip.ts";
-import { installInlineCodeCopy, installSelectionCopy } from "./markdown.ts";
+import { installInlineCodeCopy, installSelectionCopy, setCodeBaseDir } from "./markdown.ts";
 import { TodoStrip } from "./todo-strip.ts";
 
 const $ = <T extends HTMLElement>(selector: string): T => {
@@ -37,12 +37,74 @@ async function resolveProfileForDir(cwd: string): Promise<string | null> {
 	return window.pi.resolveProfileForDirectory(cwd);
 }
 
+/** The app's default profile. A cowork tab has no folder to remember a profile
+ *  for, so this is the one it always starts under. */
+async function defaultProfileName(): Promise<string | null> {
+	const data = await window.pi.listProfiles();
+	return data.default ?? null;
+}
+
 // Visible text (a toast, not a `title`), so it is translated here — the
 // tooltip manager only covers hover hints.
 const NO_DEFAULT_PROFILE_MSG = formatKeyHints("No default profile — create one in Settings (⌘,) and click Set Default.");
 
-/** Folder picker + tab + session. Optional text becomes the first prompt. */
+/** Kind → (project only) folder picker → tab → session. Optional text becomes
+ *  the first prompt. */
 async function newTab(firstPrompt?: string): Promise<boolean> {
+	// Kind before folder, the same order the startup pane teaches: a cowork tab
+	// never reaches the picker, so asking for a folder first would have to be
+	// undone afterwards.
+	// Kind first: it decides whether a folder is asked for at all, so the question
+	// is a described pair (glyph, what each kind means, whether it owns a folder)
+	// rather than a bare list of names.
+	const kind = await dialogs.chooseLocal({
+		icon: "plus",
+		title: "New tab",
+		message: "Pick the kind first — it decides whether there is a folder to choose at all.",
+		confirmLabel: "Continue",
+		items: [
+			{
+				id: "project",
+				label: "Project tab",
+				icon: "folder",
+				description: "Works inside one folder. You pick the CWD next, and tools run there.",
+				hint: "Folder",
+			},
+			{
+				id: "cowork",
+				label: "Cowork tab",
+				icon: "sparkle",
+				description: "No CWD to choose. Roam gives the tab a scratch workspace of its own.",
+				hint: "No folder",
+			},
+		],
+	});
+	if (!kind) return false;
+	if (kind === "cowork") {
+		// A cowork tab owns a fresh scratch workspace every time, so there is no
+		// folder whose remembered profile it could inherit: it starts under the app
+		// default profile (Settings → Profiles → "Make default"), which is also what
+		// the startup pane's profile card shows in cowork mode.
+		const [profileName, settings] = await Promise.all([defaultProfileName(), window.pi.getSettings()]);
+		if (!profileName) {
+			dialogs.notify(NO_DEFAULT_PROFILE_MSG, "error");
+			return false;
+		}
+		try {
+			await startSession({
+				prompt: firstPrompt ?? "",
+				attachments: [],
+				cwd: await window.pi.homeDirectory(),
+				kind: "cowork",
+				profile: profileName,
+				permission: settings.defaultPermissionMode,
+			});
+		} catch (err) {
+			dialogs.notify(`Failed to start session: ${String((err as Error).message ?? err)}`, "error");
+			return false;
+		}
+		return true;
+	}
 	// macOS native open panels ignore the dialog title, so the reason for the
 	// pick lives in a toast under the sheet (see main pickDirectory title too).
 	dialogs.notify("Select a folder for CWD — the chat will work inside it.", "info", 12000);
@@ -76,16 +138,19 @@ async function newTab(firstPrompt?: string): Promise<boolean> {
 async function startSession(opts: {
 	prompt: string;
 	attachments: string[];
+	/** Ignored for a cowork tab — the host mints the workspace folder. */
 	cwd: string;
+	kind?: TabKind;
 	profile: string | null;
 	permission: string;
 }): Promise<void> {
+	const cowork = opts.kind === "cowork";
 	const profileName = opts.profile ?? (await resolveProfileForDir(opts.cwd));
 	if (!profileName) {
 		dialogs.notify(NO_DEFAULT_PROFILE_MSG, "error");
 		return;
 	}
-	const desc = await window.pi.createTab({ cwd: opts.cwd, profileName });
+	const desc = await window.pi.createTab(cowork ? { kind: "cowork", profileName } : { cwd: opts.cwd, profileName });
 	const tab = store.addTab(desc);
 	try {
 		const result = await window.pi.ensureSession(tab.tabId);
@@ -434,6 +499,12 @@ const tabActions: TabActions = {
 		void runCapability(tab.tabId, "Clone", () => window.pi.clone(tab.tabId));
 	},
 	changeFolder(tab: TabState): void {
+		// The workspace is the point of a cowork tab, and the host refuses /cd there
+		// anyway; asking for a folder first would only throw away the user's pick.
+		if (tab.kind === "cowork") {
+			dialogs.notify("No folder to change — a cowork tab works in its own scratch workspace. Open a project tab to pick one.", "info", 5000);
+			return;
+		}
 		void (async () => {
 			const dir = await window.pi.pickDirectory();
 			if (!dir) return;
@@ -493,6 +564,11 @@ function init(): void {
 	installTooltip();
 	installInlineCodeCopy();
 	installSelectionCopy();
+	// A transcript snippet names a path the agent used *in this session's folder*,
+	// so that folder is what a relative path in a snippet resolves against. The
+	// active tab can change (and a cowork tab has a folder of its own), hence a
+	// reader rather than a value.
+	setCodeBaseDir(() => store.active?.cwd);
 	// Drag-resized history width (CSS clamps 180–520px live in the Sidebar) and
 	// the panels' remembered fold state, replayed as soon as the settings land
 	// (both panels ignore a replay once the user has toggled by hand).
@@ -568,8 +644,15 @@ function init(): void {
 	applyThemeMode(themeMode);
 	// One source of truth for the rail's Files state: the tree's own
 	// visibility, pushed after every render (open tab + not folded). Synced once
-	// up front so the first frame already agrees with the panel.
-	const syncRailFiles = (): void => rail.setFilesActive(fileTree.isOpen());
+	// up front so the first frame already agrees with the panel. The same push
+	// carries availability: a cowork tab has no folder to browse, so the button
+	// goes flat and the View menu item (⌘⌥B) is disabled main-side — the rule
+	// lives in the renderer because only it knows which tab is in front.
+	const syncRailFiles = (): void => {
+		rail.setFilesActive(fileTree.isOpen());
+		rail.setFilesEnabled(!fileTree.isBlocked());
+		void window.pi.setFileTreeEnabled(!fileTree.isBlocked()).catch((err) => console.warn("[files] sync menu state failed", err));
+	};
 	fileTree.onStateChange(syncRailFiles);
 	syncRailFiles();
 	const tabsBar = new TabsBar($("#tabbar"));
@@ -618,14 +701,22 @@ function init(): void {
 		const rows: PaletteRow[] = [
 			{ group: "Start", icon: "plus", label: "New session", kbd: "⌘N", run: () => void newTab() },
 			{ group: "Session", icon: "search", label: "Search this session", kbd: "⌘F", run: () => messageSearch.open() },
-			{ group: "Session", icon: "folder", label: "Change folder…", sub: "/cd", run: () => tab && tabActions.changeFolder(tab) },
+			// A cowork tab's workspace is the point of the kind, so there is no folder
+			// to change: the row is absent instead of present-and-refused.
+			...(tab?.kind === "cowork"
+				? []
+				: [{ group: "Session", icon: "folder", label: "Change folder…", sub: "/cd", run: () => tab && tabActions.changeFolder(tab) }]),
 			{ group: "Session", icon: "fork", label: "Clone session", sub: "branch copy", run: () => tab && tabActions.clone(tab) },
 			{ group: "Session", icon: "fork", label: "Fork from message…", run: () => tab && tabActions.forkMessage(tab) },
 			{ group: "Session", icon: "fork", label: "Rewind to message…", run: () => tab && tabActions.rewind(tab) },
 			{ group: "Session", icon: "export", label: "Export session…", sub: "/export", run: () => tab && tabActions.exportSession(tab) },
 			{ group: "Session", icon: "import", label: "Load session…", run: () => void loadSession() },
 			{ group: "View", icon: "panel", label: "Toggle history", kbd: "⌘B", run: () => sidebar.toggle() },
-			{ group: "View", icon: "panel", label: "Toggle files", kbd: "⌘⌥B", run: () => fileTree.toggle() },
+			// Same rule as /cd next to it: the Files panel browses the tab's folder, and
+			// a cowork tab has none, so the row is absent rather than dead.
+			...(tab?.kind === "cowork"
+				? []
+				: [{ group: "View", icon: "panel", label: "Toggle files", kbd: "⌘⌥B", run: () => fileTree.toggle() }]),
 			{ group: "View", icon: "dot", label: "Toggle work blocks", kbd: "⌘⇧H", run: () => composer.toggleBlocks() },
 			{ group: "View", icon: "sun", label: "Toggle theme", kbd: "⌘⇧L", run: () => toggleTheme() },
 			{ group: "View", icon: "search", label: "Search history", kbd: "⌘⇧F", run: () => sidebar.focusSearch() },
@@ -685,7 +776,7 @@ function init(): void {
 		start: (opts) => {
 			startupProfile = opts.profile;
 			startupPermission = opts.permission as PermissionMode;
-			void startSession(opts).then(() => newChat.clear());
+			void startSession({ ...opts, kind: opts.kind }).then(() => newChat.clear());
 		},
 		// Shift+Tab / the card's menu cycle the permission themselves (there is no
 		// tab to read); the host keeps the pick so a refresh within this appearance
@@ -693,15 +784,33 @@ function init(): void {
 		onPermission: (mode) => {
 			startupPermission = mode as PermissionMode;
 		},
+		// Kind decides the profile. A cowork tab has no folder that could remember
+		// one, so it runs under the app default (Settings → Profiles → "Make
+		// default"); a project tab takes its folder's memory, which is what the
+		// card showed before the switch.
+		onKind: (kind) => {
+			void (async () => {
+				const profile = kind === "cowork" ? await defaultProfileName() : await resolveProfileForDir(startupCwd);
+				startupProfile = profile;
+				startupModel = (await profileEntries()).find((p) => p.name === profile)?.model ?? null;
+				newChat.refresh();
+			})();
+		},
 	});
 	// A blank launch has no tab to read defaults from, so they come from the
 	// host: the newest session's folder (else home), that folder's profile and
-	// model, and the configured default permission mode.
+	// model, and the configured default permission mode. The pane keeps its own
+	// kind across appearances, and the kind is what picks the profile — a pane
+	// left on Cowork must come back under the app default, not the folder's
+	// remembered profile (`startupCwd` means nothing to a cowork tab).
 	async function refreshStartupDefaults(): Promise<void> {
 		const [sessions, settings] = await Promise.all([window.pi.listSessions(), window.pi.getSettings()]);
 		startupCwd = sessions[0]?.cwd ?? (await window.pi.homeDirectory());
 		startupPermission = settings.defaultPermissionMode;
-		const [profile, entries] = await Promise.all([resolveProfileForDir(startupCwd), profileEntries()]);
+		const [profile, entries] = await Promise.all([
+			newChat.currentKind === "cowork" ? defaultProfileName() : resolveProfileForDir(startupCwd),
+			profileEntries(),
+		]);
 		startupProfile = profile;
 		startupModel = entries.find((p) => p.name === profile)?.model ?? null;
 		newChat.refresh();

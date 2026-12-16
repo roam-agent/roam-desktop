@@ -65,10 +65,100 @@ export function installSelectionCopy(): void {
 	});
 }
 
-/** Post-process a container holding sanitized markdown: wrap every fenced code
- *  block and give it a copy button (top right, revealed on hover). Runs after
- *  DOMPurify on purpose — the button markup is ours, never the model's.
- *  Idempotent, so repeated re-renders of the same node are safe. */
+/**
+ * Where a transcript's *relative* paths are read from. A snippet usually repeats
+ * a path the agent just used inside the session's folder, so that folder is the
+ * only sensible base — injected by the host instead of imported, because
+ * markdown.ts is also bundled by harnesses that have no store.
+ */
+let baseDir: (() => string | undefined) | null = null;
+
+export function setCodeBaseDir(fn: () => string | undefined): void {
+	baseDir = fn;
+}
+
+let homeDir: Promise<string | undefined> | null = null;
+
+/** Resolve a snippet's text to the absolute path it names, or null when the text
+ *  is prose rather than a path. Deliberately conservative: a wrong guess draws a
+ *  Save-as button over a sentence. */
+function snippetPath(text: string): string | null {
+	const raw = text.trim().replace(/^[`"'<>]+|[`"'<>]+$/g, "");
+	if (!raw || raw.length > 512 || /\s/.test(raw)) return null;
+	// Brackets and commas mean "…see src/main.ts:42" or a list, not a filename.
+	if (/[()[\]{},;]/.test(raw)) return null;
+	if (!/\.[A-Za-z0-9]{1,12}$/.test(raw)) return null;
+	if (raw.startsWith("/") || raw.startsWith("~/") || /^[A-Za-z]:[\\/]/.test(raw)) return raw;
+	// A bare name with an extension is a file in the session folder; anything
+	// deeper must show its separators.
+	const base = baseDir?.();
+	return base ? `${base.replace(/[\\/]+$/, "")}/${raw.replace(/^\.\//, "")}` : null;
+}
+
+/** Snippet text → the existing file it names, or null. Existence is what makes
+ *  the button honest, so it is checked once per path and cached: the transcript
+ *  re-renders constantly and each render would otherwise hit the disk. */
+const snippetFiles = new Map<string, Promise<string | null>>();
+
+function existingFile(text: string): Promise<string | null> {
+	const candidate = snippetPath(text);
+	if (!candidate) return Promise.resolve(null);
+	const cached = snippetFiles.get(candidate);
+	if (cached) return cached;
+	const pending = (async (): Promise<string | null> => {
+		let full = candidate;
+		if (candidate.startsWith("~")) {
+			homeDir ??= window.pi?.homeDirectory?.().catch(() => undefined) ?? Promise.resolve(undefined);
+			const home = await homeDir;
+			if (home) full = `${home}${candidate.slice(1)}`;
+		}
+		// Harnesses (and any host built before this bridge method existed) have no
+		// bridge here; a snippet is then just a snippet.
+		const fileExists = window.pi?.fileExists;
+		if (typeof fileExists !== "function") return null;
+		try {
+			return (await fileExists(full)) ? full : null;
+		} catch {
+			return null;
+		}
+	})();
+	snippetFiles.set(candidate, pending);
+	return pending;
+}
+
+/** "Save as…" on a snippet: the same copy-out the transcript's attachments get,
+ *  with the label flashing in place so the control never moves. */
+function saveSnippet(path: string, btn: HTMLButtonElement, idle: string): void {
+	if (btn.dataset.busy === "1") return;
+	btn.dataset.busy = "1";
+	void window.pi.savePathAs(path).then(
+		(res) => {
+			delete btn.dataset.busy;
+			// A dismissed dialog is a cancel — say nothing.
+			if (res?.canceled) return;
+			btn.textContent = "Saved";
+			setTimeout(() => {
+				if (btn.isConnected) btn.textContent = idle;
+			}, 1200);
+		},
+		() => {
+			delete btn.dataset.busy;
+			btn.textContent = "Save failed";
+			setTimeout(() => {
+				if (btn.isConnected) btn.textContent = idle;
+			}, 1200);
+		}
+	);
+}
+
+/**
+ * Post-process a container holding sanitized markdown: wrap every fenced code
+ * block and give it a copy button (top right, revealed on hover). A block whose
+ * whole body is a path gains a "Save as…" beside that Copy — the block is a
+ * handle on the file, exactly like a sent attachment. Runs after DOMPurify on
+ * purpose: the button markup is ours, never the model's. Idempotent, so repeated
+ * re-renders of the same node are safe.
+ */
 export function enhanceCodeBlocks(root: HTMLElement): void {
 	for (const pre of Array.from(root.querySelectorAll("pre"))) {
 		if (pre.parentElement?.classList.contains("code-block")) continue;
@@ -76,6 +166,8 @@ export function enhanceCodeBlocks(root: HTMLElement): void {
 		wrap.className = "code-block";
 		pre.replaceWith(wrap);
 		wrap.append(pre);
+		const actions = document.createElement("div");
+		actions.className = "code-block-actions";
 		const btn = document.createElement("button");
 		btn.type = "button";
 		btn.className = "code-copy";
@@ -93,80 +185,127 @@ export function enhanceCodeBlocks(root: HTMLElement): void {
 				}, 1200);
 			});
 		});
-		wrap.append(btn);
+		actions.append(btn);
+		wrap.append(actions);
+		// A path block earns its Save-as once the disk confirms the file, and the
+		// button joins the same row (which grows leftwards from the corner).
+		void existingFile(pre.textContent ?? "").then((file) => {
+			if (!file || actions.querySelector(".code-save")) return;
+			const save = document.createElement("button");
+			save.type = "button";
+			save.className = "code-copy code-save";
+			save.textContent = "Save as…";
+			save.title = `Save a copy of ${file}`;
+			save.addEventListener("click", () => saveSnippet(file, save, "Save as…"));
+			actions.append(save);
+		});
 	}
 }
 
 /**
- * Inline code snippets (`<code>` not inside a `<pre>`) get a copy button too:
- * a single floating button that appears next to whichever snippet is hovered
- * (a per-snippet button would break the text flow). Installed once at app
- * init; delegates via a document-level mouseover, so per-token re-renders of
- * the chat need no wiring.
+ * Inline code snippets (`<code>` not inside a `<pre>`) get the same controls:
+ * one floating group that appears next to whichever snippet is hovered (a
+ * per-snippet button would break the text flow). "Copy" is always there; a
+ * snippet that names a real file also gets "Save as…", because a path in the
+ * transcript is a handle on the file it names. Installed once at app init;
+ * delegates via a document-level mouseover, so per-token re-renders of the chat
+ * need no wiring.
  *
- * The button floats just above the snippet, so leaving the snippet for the
- * button crosses a few px of surrounding text — a plain "hide on leave" timer
- * dropped the button mid-move. Hiding therefore hit-tests the pointer against
- * a keep region (the snippet and the button, each padded) and only starts the
- * timer outside it.
+ * The group floats just above the snippet, so leaving the snippet for it
+ * crosses a few px of surrounding text — a plain "hide on leave" timer dropped
+ * the buttons mid-move. Hiding therefore hit-tests the pointer against a keep
+ * region (snippet and group, each padded) and only starts the timer outside it.
  */
 export function installInlineCodeCopy(): void {
+	const float = document.createElement("div");
+	float.className = "code-float";
+	float.hidden = true;
 	const btn = document.createElement("button");
 	btn.type = "button";
 	btn.className = "code-copy-inline";
 	btn.textContent = "Copy";
 	btn.title = "Copy code";
-	btn.hidden = true;
-	document.body.append(btn);
+	const save = document.createElement("button");
+	save.type = "button";
+	save.className = "code-copy-inline code-save";
+	save.textContent = "Save as…";
+	save.hidden = true;
+	float.append(btn, save);
+	document.body.append(float);
 	let target: HTMLElement | null = null;
+	let file: string | null = null;
 	let hideTimer: ReturnType<typeof setTimeout> | undefined;
 	/** Hover-intent tolerance. The snippet gets a couple of px of slack (it
-	 *  re-shows the button on every mouseover anyway), the button more, so a
-	 *  slow diagonal move off the snippet and onto the button never starts the
-	 *  hide timer — together they also cover the 2px seam between them. */
+	 *  re-shows the group on every mouseover anyway), the group more, so a slow
+	 *  diagonal move off the snippet and onto it never starts the hide timer —
+	 *  together they also cover the 2px seam between them. */
 	const SNIPPET_PAD = 2;
 	const BUTTON_PAD = 6;
 	const within = (r: DOMRect, x: number, y: number, pad: number): boolean =>
 		x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
 	const inKeepRegion = (x: number, y: number): boolean => {
-		if (btn.hidden || !target) return false;
-		return within(target.getBoundingClientRect(), x, y, SNIPPET_PAD) || within(btn.getBoundingClientRect(), x, y, BUTTON_PAD);
+		if (float.hidden || !target) return false;
+		return within(target.getBoundingClientRect(), x, y, SNIPPET_PAD) || within(float.getBoundingClientRect(), x, y, BUTTON_PAD);
 	};
 	const hide = (e?: MouseEvent): void => {
 		clearTimeout(hideTimer);
 		if (e && inKeepRegion(e.clientX, e.clientY)) return;
 		hideTimer = setTimeout(() => {
-			btn.hidden = true;
+			float.hidden = true;
 			target = null;
+			file = null;
 		}, 120);
+	};
+	/** Anchor the group to the snippet's right edge. Runs again when the Save-as
+	 *  button arrives, because the group just got wider. */
+	const place = (): void => {
+		if (!target) return;
+		const r = target.getBoundingClientRect();
+		float.hidden = false; // unhide first: offsetWidth/Height are 0 while hidden
+		float.style.left = "0px"; // measure at full width, never squeezed by its anchor
+		float.style.left = `${Math.max(4, Math.min(window.innerWidth - float.offsetWidth - 4, r.right - float.offsetWidth))}px`;
+		// Above the snippet when there is room (the usual case); a snippet
+		// hugging the window's top edge puts the group below it instead, so it
+		// never lands off-screen and out of reach.
+		const above = r.top - float.offsetHeight - 2; // 2px gap
+		float.style.top = `${above >= 4 ? above : r.bottom + 2}px`;
 	};
 	const show = (code: HTMLElement): void => {
 		clearTimeout(hideTimer);
-		if (target !== code) {
-			target = code;
+		const changed = target !== code;
+		target = code;
+		if (changed) {
 			btn.textContent = "Copy";
+			// Until the disk answers, the snippet is just a snippet.
+			save.hidden = true;
+			file = null;
 		}
-		const r = code.getBoundingClientRect();
-		btn.hidden = false; // unhide first: offsetWidth/Height are 0 while hidden
-		btn.style.left = `${Math.max(4, Math.min(window.innerWidth - btn.offsetWidth - 4, r.right - btn.offsetWidth))}px`;
-		// Above the snippet when there is room (the usual case); a snippet
-		// hugging the window's top edge puts the button below it instead, so it
-		// never lands off-screen and out of reach.
-		const above = r.top - btn.offsetHeight - 2; // 2px gap
-		btn.style.top = `${above >= 4 ? above : r.bottom + 2}px`;
+		place();
+		if (!changed) return;
+		const mine = code;
+		void existingFile(code.textContent ?? "").then((path) => {
+			// The pointer may have moved on, and a stale path would save the
+			// wrong file — the group is shared, so it must only ever describe
+			// the snippet under it right now.
+			if (target !== mine || !path) return;
+			file = path;
+			save.hidden = false;
+			save.title = `Save a copy of ${path}`;
+			place();
+		});
 	};
 	document.addEventListener("mouseover", (e) => {
 		const el = e.target as HTMLElement | null;
-		if (el === btn) {
+		if (el && float.contains(el)) {
 			clearTimeout(hideTimer);
 			return;
 		}
 		const code = el?.closest?.(".md code, .msg-notice code");
-		// Only true inline snippets: fenced blocks have their own button.
+		// Only true inline snippets: fenced blocks have their own buttons.
 		if (code instanceof HTMLElement && !code.closest("pre")) show(code);
-		else if (!btn.hidden) hide(e);
+		else if (!float.hidden) hide(e);
 	});
-	btn.addEventListener("mouseleave", (e) => hide(e));
+	float.addEventListener("mouseleave", (e) => hide(e));
 	btn.addEventListener("click", () => {
 		if (!target) return;
 		const text = target.textContent ?? "";
@@ -176,6 +315,10 @@ export function installInlineCodeCopy(): void {
 				btn.textContent = "Copy";
 			}, 1200);
 		});
+	});
+	save.addEventListener("click", () => {
+		if (!file) return;
+		saveSnippet(file, save, "Save as…");
 	});
 }
 

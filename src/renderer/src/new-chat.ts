@@ -20,6 +20,7 @@
  * behaviour (⌘N picks a folder first) and lives in main.ts.
  */
 
+import type { TabKind } from "../../shared/ipc-types.ts";
 import { MAX_ATTACHMENTS } from "../../shared/attachments.ts";
 import { renderAttachChips } from "./attachment-chips.ts";
 import { Completion } from "./completion.ts";
@@ -50,13 +51,18 @@ export interface NewChatFormOptions {
 	start: (opts: {
 		prompt: string;
 		attachments: string[];
+		/** Ignored for a cowork tab: the host mints its own workspace folder. */
 		cwd: string;
+		kind: TabKind;
 		profile: string | null;
 		permission: string;
 	}) => void;
 	/** The pane changed the permission itself (Shift+Tab, card menu) — the host
 	 *  keeps it, so a later refresh does not snap the card back to the default. */
 	onPermission?: (mode: string) => void;
+	/** The pane switched kind. Kind decides the profile (a cowork tab has no folder
+	 *  to remember one for), so the host re-resolves it and refreshes the card. */
+	onKind?: (kind: TabKind) => void;
 }
 
 export class NewChatForm {
@@ -64,6 +70,11 @@ export class NewChatForm {
 	private readonly opts: NewChatFormOptions;
 	private readonly textarea: HTMLTextAreaElement;
 	private readonly folderValue: HTMLElement;
+	private readonly folderCard: HTMLElement;
+	private readonly kindSwitch: HTMLElement;
+	private readonly primary: HTMLButtonElement;
+	private readonly sub: HTMLElement;
+	private readonly hint: HTMLElement;
 	private readonly profileValue: HTMLElement;
 	private readonly permissionValue: HTMLElement;
 	/** Pending attachments — the composer's chip row, above the box. */
@@ -76,6 +87,8 @@ export class NewChatForm {
 	/** The picked profile's own model — `getContext().model` describes the pre-pick one. */
 	private model: string | null;
 	private permission: string;
+	/** Project or cowork — chosen *before* any folder, on this pane. */
+	private kind: TabKind = "project";
 	private attachments: string[] = [];
 	private menu: HTMLElement | null = null;
 	/** Home directory, once known — the folder card shows `~/…`, not a basename. */
@@ -101,15 +114,31 @@ export class NewChatForm {
 
 		const orb = el("div", "nc-orb", "R");
 		const head = el("div", "nc-head");
-		head.append(
-			orb,
-			el("div", "nc-title", "Roam"),
-			el(
-				"div",
-				"nc-sub",
-				"A tab is a conversation with a working directory. Pick a folder or accept the one below."
-			)
+		this.sub = el(
+			"div",
+			"nc-sub",
+			"A tab is a conversation with a working directory. Pick a folder or accept the one below."
 		);
+		head.append(orb, el("div", "nc-title", "Roam"), this.sub);
+
+		// Kind first, folder second: a cowork tab has no folder to choose at all, so
+		// the choice cannot live behind the folder picker. Tab (and ←/→, Space)
+		// switch it — the pane's other keys belong to the composer's contract, and
+		// this one is the pane's own.
+		this.kindSwitch = el("div", "nc-kind");
+		this.kindSwitch.setAttribute("role", "radiogroup");
+		this.kindSwitch.setAttribute("aria-label", "Tab kind");
+		for (const kind of ["project", "cowork"] as const) {
+			const opt = el("button", "nc-kind-opt") as HTMLButtonElement;
+			opt.type = "button";
+			opt.dataset.kind = kind;
+			opt.setAttribute("role", "radio");
+			opt.append(svg(kind === "cowork" ? "sparkle" : "folder", "sm"));
+			opt.append(el("span", "nc-kind-label", kind === "cowork" ? "Cowork" : "Project"));
+			if (kind === "cowork") opt.title = "Its own scratch workspace — no folder to pick";
+			opt.addEventListener("click", () => this.setKind(kind));
+			this.kindSwitch.append(opt);
+		}
 
 		const card = el("div", "nc-card");
 		this.card = card;
@@ -125,6 +154,7 @@ export class NewChatForm {
 		const tools = el("div", "nc-tools");
 		const attach = this.tool("clip", "Attach a file", () => void this.attach());
 		const primary = el("button", "nc-btn") as HTMLButtonElement;
+		this.primary = primary;
 		primary.type = "button";
 		primary.append("New chat", svg("arrow-up", "sm"));
 		primary.addEventListener("click", () => this.submit());
@@ -151,6 +181,7 @@ export class NewChatForm {
 
 		this.folderValue = el("div", "nc-ctx-value");
 		const folderCard = this.ctxCard("Folder", "folder", this.folderValue, () => void this.chooseFolder());
+		this.folderCard = folderCard;
 		this.profileValue = el("div", "nc-ctx-value");
 		const profileCard = this.ctxCard("Profile", "bot", this.profileValue, () => void this.openProfileMenu());
 		this.permissionValue = el("div", "nc-ctx-value");
@@ -160,12 +191,8 @@ export class NewChatForm {
 		const ctxRow = el("div", "nc-ctx");
 		ctxRow.append(folderCard, profileCard, permissionCard);
 
-		root.append(
-			head,
-			card,
-			el("div", "nc-hint", "Enter to start a chat · Shift+Enter for newline"),
-			ctxRow
-		);
+		this.hint = el("div", "nc-hint", "Enter to start a chat · Shift+Enter for newline");
+		root.append(head, this.kindSwitch, card, this.hint, ctxRow);
 		this.textarea.addEventListener("keydown", (event) => {
 			// The menus take arrows, Enter/Tab and Escape first: a picked row must win
 			// over "start the chat" and over recall.
@@ -184,10 +211,13 @@ export class NewChatForm {
 		// only thing on screen. Window-level for the same reason as there — the key
 		// must not depend on where inside the card focus sits.
 		window.addEventListener("keydown", (event) => {
-			if (event.key !== "Tab" || !event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+			if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey) return;
 			if (event.isComposing || !this.isVisible() || document.querySelector(".dialog-overlay")) return;
+			// A menu owns Tab while it is open (it answers "complete this row").
+			if (this.completion.atOpen || this.completion.slashOpen) return;
 			event.preventDefault();
-			this.cyclePermission();
+			if (event.shiftKey) this.cyclePermission();
+			else this.setKind(this.kind === "cowork" ? "project" : "cowork");
 		});
 		this.textarea.addEventListener("input", () => this.completion.update());
 		this.textarea.addEventListener("click", () => this.completion.update());
@@ -275,8 +305,46 @@ export class NewChatForm {
 
 	// -- state ---------------------------------------------------------------
 
+	/** Kind is the pane's first answer, so changing it repaints everything that
+	 *  depends on it: the folder card, the sub-line, and the primary action. The
+	 *  profile follows the kind too, so the card's own pick is dropped and the host
+	 *  re-resolves it (cowork → the app default, project → the folder's memory). */
+	/** The kind the pane currently has on screen. The host re-resolves the profile
+	 *  when the pane appears again (the last tab closed), and the kind is what
+	 *  decides which profile that is: cowork → the app default, project → the
+	 *  folder's memory. Reading it back keeps the two from drifting. */
+	get currentKind(): TabKind {
+		return this.kind;
+	}
+
+	private setKind(kind: TabKind): void {
+		if (kind === this.kind) return;
+		this.kind = kind;
+		this.profile = null;
+		this.model = null;
+		this.closeMenu();
+		this.opts.onKind?.(kind);
+		this.render();
+	}
+
 	private render(): void {
 		const ctx = this.opts.getContext();
+		const cowork = this.kind === "cowork";
+		for (const opt of this.kindSwitch.querySelectorAll<HTMLButtonElement>(".nc-kind-opt")) {
+			const on = opt.dataset.kind === this.kind;
+			opt.classList.toggle("on", on);
+			opt.setAttribute("aria-checked", on ? "true" : "false");
+		}
+		// No folder to show, and nothing it could mean: the card is not rendered
+		// for a cowork tab at all (a hidden empty card still reads as a question).
+		this.folderCard.hidden = cowork;
+		this.sub.textContent = cowork
+			? "A cowork tab works in its own scratch folder — a fresh workspace, no project to pick."
+			: "A tab is a conversation with a working directory. Pick a folder or accept the one below.";
+		this.primary.replaceChildren(cowork ? "Start cowork" : "New chat", svg("arrow-up", "sm"));
+		this.hint.textContent = cowork
+			? "Enter to start · Tab switches back to a project tab"
+			: "Enter to start a chat · Shift+Enter for newline · Tab for a cowork tab";
 		this.folderValue.textContent = this.shortPath(this.cwd);
 		this.folderValue.title = this.cwd;
 		const profile = this.profile ?? ctx.profile;
@@ -475,6 +543,7 @@ export class NewChatForm {
 			prompt,
 			attachments: [...this.attachments],
 			cwd: this.cwd,
+			kind: this.kind,
 			profile: this.profile,
 			permission: this.permission,
 		});

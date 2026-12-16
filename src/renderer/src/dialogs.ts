@@ -14,10 +14,14 @@
  * stays pending (never cancelled by another tab's question) until its tab
  * is shown. The promptLocal/selectLocal/confirmLocal helpers render the
  * same overlay for renderer-initiated asks (rename, fork pickers,
- * compaction instructions).
+ * compaction instructions). chooseLocal is the read-then-confirm variant a
+ * described pair uses (the New-tab kind question): rows carry an icon, a
+ * description and a chip, a click only highlights, and Continue/Enter answers
+ * the highlighted row.
  */
 
 import type { DialogRequestDTO } from "../../shared/ipc-types.ts";
+import { icon } from "./icons.ts";
 import { renderMarkdownToHtml, enhanceCodeBlocks } from "./markdown.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
@@ -160,6 +164,20 @@ interface DialogOption {
 	label: string;
 	disabled?: boolean;
 	choose: () => void;
+	/** Rich row: a glyph before the label, a description under it, a chip after it. */
+	icon?: string;
+	description?: string;
+	hint?: string;
+}
+
+interface OptionListOps {
+	/**
+	 * A list that picks-then-confirms: every highlight change (click, hover, arrow)
+	 * reports the row it landed on, so the pending answer is always the highlighted
+	 * row and the confirm button can't disagree with what is lit.
+	 */
+	onSelect?: (index: number) => void;	/** Enter activates through this instead of clicking (a list that picks, then confirms). */
+	onEnter?: (index: number) => void;
 }
 
 /**
@@ -170,26 +188,48 @@ interface DialogOption {
  * after a click blurs the rows to <body>, but it is guarded to the *visible*
  * overlay — a dialog parked in a background tab must not respond to keys.
  */
-function renderOptionList(box: HTMLElement, overlay: HTMLElement, options: DialogOption[]): void {
+function renderOptionList(box: HTMLElement, overlay: HTMLElement, options: DialogOption[], ops: OptionListOps = {}): void {
 	const rows: HTMLButtonElement[] = [];
+	// A rich list (icon + description + hint chips) keeps the caller's order — it is
+	// a pair of described choices, not a recommended-first answer list — and lives
+	// in its own framed stack instead of loose rows.
+	const rich = options.some((option) => option.icon || option.description || option.hint);
+	const list = rich ? el("div", "dialog-opt-list") : box;
 	// Preselected row: the recommended option, which recommendedFirst() puts first.
 	let active = 0;
-	for (const option of recommendedFirst(options)) {
-		const btn = el("button", "dialog-option", option.label) as HTMLButtonElement;
+	for (const option of rich ? options : recommendedFirst(options)) {
+		const btn = el("button", rich ? "dialog-option dialog-option-rich" : "dialog-option") as HTMLButtonElement;
+		if (rich) {
+			if (option.icon) btn.append(icon(option.icon, "sm"));
+			const main = el("div", "dialog-option-main");
+			main.append(el("div", "dialog-option-name", option.label));
+			if (option.description) main.append(el("div", "dialog-option-desc", option.description));
+			btn.append(main);
+			if (option.hint) btn.append(el("span", "dialog-option-hint", option.hint));
+		} else {
+			btn.textContent = option.label;
+			if (isRecommended(option.label)) btn.classList.add("dialog-option-recommended");
+		}
 		if (option.disabled) btn.disabled = true;
-		if (isRecommended(option.label)) btn.classList.add("dialog-option-recommended");
-		btn.addEventListener("click", option.choose);
+		btn.addEventListener("click", () => {
+			// A described list answers through its footer, so a click only moves the
+			// highlight (select() reports it through onSelect).
+			if (ops.onSelect) select(rows.indexOf(btn));
+			else option.choose();
+		});
 		btn.addEventListener("mouseenter", () => {
 			select(rows.indexOf(btn));
 		});
 		rows.push(btn);
-		box.append(btn);
+		list.append(btn);
 	}
+	if (list !== box) box.append(list);
 	active = Math.max(0, rows.findIndex((row) => !row.disabled));
 	function select(index: number): void {
 		if (index < 0 || index >= rows.length || rows[index]?.disabled) return;
 		active = index;
 		rows.forEach((row, i) => row.classList.toggle("dialog-option-active", i === index));
+		ops.onSelect?.(index);
 	}
 	const move = (delta: number) => {
 		if (!rows.length) return;
@@ -221,7 +261,8 @@ function renderOptionList(box: HTMLElement, overlay: HTMLElement, options: Dialo
 			if (target?.closest("button:not(.dialog-option), a")) return;
 			event.preventDefault();
 			event.stopPropagation();
-			rows[active]?.click();
+			if (ops.onEnter) ops.onEnter(active);
+			else rows[active]?.click();
 		}
 	};
 	select(active);
@@ -285,6 +326,59 @@ export class Dialogs {
 		}, title);
 	}
 
+	/**
+	 * A described choice — glyph, name, one-line explanation and a right-hand chip
+	 * per option, with a Cancel/Continue footer. A click only *highlights*; Continue
+	 * (or Enter) answers, because the pairing is a decision to read, not a list of
+	 * commands to fire from a stray click.
+	 */
+	chooseLocal(opts: {
+		title: string;
+		icon?: string;
+		message?: string;
+		confirmLabel?: string;
+		items: { id: string; label: string; icon?: string; description?: string; hint?: string; disabled?: boolean }[];
+	}): Promise<string | undefined> {
+		return this.showLocal<string>(
+			(box, finish, accept, overlay) => {
+				const items = opts.items;
+				const first = items.findIndex((item) => !item.disabled);
+				let picked = items[Math.max(first, 0)]!.id;
+				renderOptionList(
+					box,
+					overlay,
+					items.map((item) => ({
+						label: item.label,
+						icon: item.icon,
+						description: item.description,
+						hint: item.hint,
+						disabled: item.disabled,
+						choose: () => finish(item.id),
+					})),
+					{
+						onSelect: (index) => {
+							picked = items[index]!.id;
+						},
+						onEnter: (index) => finish(items[index]!.id),
+					}
+				);
+				const buttons = el("div", "dialog-buttons");
+				const cancel = el("button", "dialog-btn", "Cancel");
+				cancel.addEventListener("click", () => finish(undefined));
+				const ok = el("button", "dialog-btn dialog-btn-primary", opts.confirmLabel ?? "Continue");
+				ok.addEventListener("click", () => finish(picked));
+				buttons.append(cancel, ok);
+				box.append(buttons);
+				// The keys that answer it also type otherwise (the composer keeps focus
+				// behind the overlay), so the confirm button owns Enter from the start.
+				overlayActivators.set(overlay, () => ok.focus());
+				accept(() => finish(picked));
+			},
+			opts.title,
+			{ icon: opts.icon, message: opts.message }
+		);
+	}
+
 	/** Yes/no ask; false on cancel. Enter answers Yes, Esc answers No. */
 	confirmLocal(title: string, message: string): Promise<boolean> {
 		return this.showLocal((box, finish, _accept, overlay) => {
@@ -308,7 +402,8 @@ export class Dialogs {
 
 	private showLocal<T>(
 		render: (box: HTMLElement, finish: (value: T | undefined) => void, accept: (fn: () => void) => void, overlay: HTMLElement) => void,
-		title: string
+		title: string,
+		header?: { icon?: string; message?: string }
 	): Promise<T | undefined> {
 		return new Promise((resolve) => {
 			// Two locals shouldn't stack; bridge dialogs live in their own overlays.
@@ -324,7 +419,24 @@ export class Dialogs {
 			};
 			this.cancelLocal = () => finish(undefined);
 			const box = el("div", "dialog-box");
-			box.append(el("div", "dialog-title", title));
+			// A glyph + a standing sub-line make the question itself the header, the
+			// way the prototype's dialogs read; a plain ask stays a bare title.
+			if (header?.icon || header?.message) {
+				box.classList.add("dialog-box-rich");
+				const head = el("div", "dialog-head");
+				if (header.icon) {
+					const tile = el("div", "dialog-tile");
+					tile.append(icon(header.icon, "sm"));
+					head.append(tile);
+				}
+				const titles = el("div", "dialog-titles");
+				titles.append(el("div", "dialog-title", title));
+				if (header.message) titles.append(el("div", "dialog-message", header.message));
+				head.append(titles);
+				box.append(head);
+			} else {
+				box.append(el("div", "dialog-title", title));
+			}
 			installDialogDrag(box, overlay);
 			let onAccept: (() => void) | null = null;
 			render(

@@ -24,7 +24,9 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { SessionListItemDTO } from "../shared/ipc-types.ts";
 
-const CACHE_VERSION = 1;
+/* Row shape changed (`kind` joined the row); a cache from before it would list
+   every cowork session as a project row, so the version bumps with the shape. */
+const CACHE_VERSION = 2;
 
 /** A scan older than this is replaced in the background; rows stay on screen. */
 export const FRESH_MS = 30_000;

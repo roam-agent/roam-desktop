@@ -48,7 +48,7 @@ export class TabsBar {
 		const node = el("div", "tab");
 		node.dataset.tabId = tab.tabId;
 		if (tab.tabId === store.activeTabId) node.classList.add("tab-active");
-		node.title = `${tab.cwd}\n${tab.model || ""}`;
+		node.title = tab.kind === "cowork" ? `Cowork — no project folder\n${tab.model || ""}` : `${tab.cwd}\n${tab.model || ""}`;
 
 		// Status dot: pulsing green while the tab runs (streaming or compacting),
 		// plain otherwise. One dot carries the state the old spinner did without
@@ -56,6 +56,16 @@ export class TabsBar {
 		const dot = el("span", "tab-dot");
 		if (tabIsRunning(tab)) dot.classList.add("tab-dot-live");
 		node.append(dot);
+
+		// A cowork tab has no folder in its tooltip or label to say what it is, and
+		// its label is the plain session title, so the strip carries one small
+		// sparkle chip instead — the same mark the startup pane's switch uses.
+		if (tab.kind === "cowork") {
+			const kind = el("span", "tab-kind");
+			kind.append(icon("sparkle", "sm"));
+			kind.title = "Cowork tab — works in its own scratch workspace";
+			node.append(kind);
+		}
 
 		const label = el("span", "tab-label", store.tabLabel(tab));
 		// Rename on double-click: the same dialog the ⋯ menu opens, without
