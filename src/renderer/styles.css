@@ -1821,6 +1821,34 @@ body {
 	transition: transform var(--dur) var(--ease);
 }
 
+/* The label never gives way to the preview: the preview is the part that
+   truncates, so "Thinking" must not wrap to one syllable per line. */
+.thinking-label {
+	flex: 0 0 auto;
+	white-space: nowrap;
+}
+
+/* Folded, the pill previews its reasoning on the same line as the label: one
+   line, cut by an ellipsis at the pill's edge. It must shrink past its own text
+   (min-width: 0) so a long block ellipsizes instead of widening the pill, and
+   it wears the body's own size so the folded and open states read alike. */
+.thinking-preview {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	margin-right: 2px;
+	color: var(--text-faint);
+	font-size: 12.5px;
+}
+
+/* Open, the label owns the header row: the preview would repeat the body it
+   now sits above. */
+.thinking[open] .thinking-preview {
+	display: none;
+}
+
 .thinking[open] .thinking-summary::after {
 	transform: rotate(-90deg);
 }
@@ -2780,7 +2808,9 @@ iframe.diagram-embed-html {
    It is laid out rather than revealed on hover: "where do I save my file?" is a
    question the transcript should answer at a glance, and a control that only
    exists under the pointer is the wrong answer. Quiet at rest, loud on hover,
-   and it never covers the thing it saves — beside a chip, under a picture. */
+   and it never covers the thing it saves — beside a chip, under a picture. The
+   label gives way in a group (`.icon-only`): a lone file can afford the words,
+   six files cannot. */
 .attachment-save {
 	flex: 0 0 auto;
 	display: inline-flex;
@@ -2811,6 +2841,15 @@ iframe.diagram-embed-html {
 
 .attachment-save:hover .ic {
 	opacity: 1;
+}
+
+/* One of several attachments: the same pill with its repeated word dropped, so
+   five files read as five chips and one column of glyphs instead of five
+   buttons. The glyph keeps the labelled pill's size, so the column is uniform
+   and the title (and the check it flashes on success) still names the action. */
+.attachment-save.icon-only {
+	gap: 0;
+	padding: 5px 8px;
 }
 
 /* Fixed 3-line height (rows=3 + no autosize); longer drafts scroll inside. */

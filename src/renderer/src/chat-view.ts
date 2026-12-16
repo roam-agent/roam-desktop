@@ -277,7 +277,7 @@ function attachmentChip(path: string): HTMLElement {
  * on the control (the label becomes a check for a moment), so a dismissed
  * dialog is the one silent outcome.
  */
-function saveAs(path: string, btn: HTMLElement, done: string): void {
+function saveAs(path: string, btn: HTMLElement): void {
 	if (btn.dataset.busy === "1") return;
 	btn.dataset.busy = "1";
 	const settle = (): void => {
@@ -290,13 +290,20 @@ function saveAs(path: string, btn: HTMLElement, done: string): void {
 				if (res.error) notify(res.error, "error");
 				return;
 			}
-			// The label flashes and comes back; the glyph never moves, so the row
-			// does not jog while the confirmation is on screen.
-			const label = btn.querySelector(".save-label") ?? btn;
-			if (!(label instanceof HTMLElement)) return;
-			label.textContent = "Saved";
+			// The confirmation lands *on the control* and comes back, so the row
+			// never jogs while it is on screen: a labelled pill says "Saved" in
+			// place of its label, a glyph-only pill (one of several attachments)
+			// swaps the glyph for a check — a word there would defeat the reason
+			// it has no label in the first place.
+			const label = btn.querySelector(".save-label");
+			const glyph = btn.querySelector("svg.ic");
+			if (label instanceof HTMLElement) label.textContent = "Saved";
+			const check = !label && glyph ? icon("check") : null;
+			if (glyph && check) glyph.replaceWith(check);
 			setTimeout(() => {
-				if (label.isConnected) label.textContent = done;
+				if (!btn.isConnected) return;
+				if (label instanceof HTMLElement) label.textContent = "Save as…";
+				if (check?.isConnected) check.replaceWith(icon("export"));
 			}, 1200);
 		},
 		(e) => {
@@ -313,16 +320,26 @@ function saveAs(path: string, btn: HTMLElement, done: string): void {
  * exists to show. Being laid out for real also means it is not a control you
  * have to go hunting for — quiet at rest, loud on hover — and revealing it can
  * never rewrap the row.
+ *
+ * The *word* is what repeats once a prompt carries several files: five files
+ * would stack five identical "Save as…" pills, and the pills would out-shout
+ * the filenames they act on. So the label belongs to a lone attachment and gives
+ * way in a group, where the pill keeps its glyph in the same column for every
+ * row — one action repeated down a column reads as one control, not as N
+ * buttons. The title still names the file, and the flash turns the glyph into a
+ * check, so nothing is hidden behind a hover.
  */
-function attachmentSave(path: string): HTMLButtonElement {
+function attachmentSave(path: string, labelled: boolean): HTMLButtonElement {
 	const btn = document.createElement("button");
 	btn.type = "button";
-	btn.className = "attachment-save";
+	btn.className = labelled ? "attachment-save" : "attachment-save icon-only";
 	btn.title = `Save a copy of ${path}`;
-	btn.append(icon("export"), el("span", "save-label", "Save as…"));
+	btn.setAttribute("aria-label", btn.title); // the glyph-only pill has no text
+	btn.append(icon("export"));
+	if (labelled) btn.append(el("span", "save-label", "Save as…"));
 	btn.addEventListener("click", (e) => {
 		e.stopPropagation(); // the chip's job is to open the file
-		saveAs(path, btn, "Save as…");
+		saveAs(path, btn);
 	});
 	return btn;
 }
@@ -371,6 +388,9 @@ function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement 
 		// text, so a sent prompt reads as one block.
 		bubble.classList.add("msg-user-bubble-with-attachments");
 		const chipRow = el("div", "msg-user-attachments");
+		// A lone attachment can afford the full pill; in a group the pills drop
+		// their label (see attachmentSave).
+		const labelled = item.attachments.length === 1;
 		for (const path of item.attachments) {
 			// One cell per attachment. A non-image file is its link chip; an image
 			// is the thumbnail alone — the picture IS the button (clicking it opens
@@ -383,7 +403,7 @@ function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement 
 			if (!image || settled === null) {
 				// A chip and its Save-as pill share one line.
 				cell.classList.add("attachment-item-file");
-				cell.append(attachmentChip(path), attachmentSave(path));
+				cell.append(attachmentChip(path), attachmentSave(path, labelled));
 			} else {
 				const img = document.createElement("img");
 				img.className = "msg-user-image";
@@ -393,7 +413,7 @@ function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement 
 				cell.append(img);
 				// The pill belongs to the picture, so it only lands with one: a thumbnail
 				// that never arrives must not leave a button under an empty cell.
-				if (settled) cell.append(attachmentSave(path));
+				if (settled) cell.append(attachmentSave(path, labelled));
 				if (!settled) {
 					// First paint of this attachment: the cell is short (a src-less
 					// thumbnail is display:none) until the read lands, and the `load`
@@ -401,13 +421,13 @@ function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement 
 					void thumbSrc(path).then((src) => {
 						if (src) {
 							img.src = src;
-							cell.append(attachmentSave(path));
+							cell.append(attachmentSave(path, labelled));
 						} else {
 							// Unreadable -> the thumbnail is gone, so the chip takes over
 							// (with its own Save-as: the pill belongs to the picture).
 							img.remove();
 							cell.classList.add("attachment-item-file");
-							cell.append(attachmentChip(path), attachmentSave(path));
+							cell.append(attachmentChip(path), attachmentSave(path, labelled));
 						}
 					});
 				}
@@ -741,7 +761,14 @@ function renderAssistantBlocks(
 				// The turn's newest block is the one still streaming: accent border
 				// plus a shimmer on the summary line (the prototype's live pill).
 				if (live && i === content.length - 1) details.classList.add("thinking-live");
-				const summary = el("summary", "thinking-summary", "Thinking");
+				// Folded, the pill shows what is being thought: the label, then the
+				// reasoning as one line cut by an ellipsis at the pill's edge. The
+				// preview collapses every newline, so a long block cannot turn the
+				// summary row into a paragraph — the open block keeps the full text.
+				const summary = el("summary", "thinking-summary");
+				summary.append(el("span", "thinking-label", "Thinking"));
+				const preview = block.thinking.replace(/\s+/g, " ").trim();
+				if (preview) summary.append(el("span", "thinking-preview", preview));
 				details.append(summary);
 				details.append(el("div", "thinking-body", block.thinking));
 				if (thinking && i === thinking.index) {
