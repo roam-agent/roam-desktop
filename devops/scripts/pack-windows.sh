@@ -122,6 +122,12 @@ mkdir -p "$APP_RES"
 cp package.json package-lock.json "$APP_RES/"
 cp -R dist "$APP_RES/dist"
 rm -rf "$APP_RES/dist/pack" "$APP_RES/dist/pack-win" # don't nest pack staging inside the payload
+# The Windows speech engine is the PowerShell helper itself; never ship an
+# installer without it.
+[ -s "$APP_RES/dist/bin/roam-stt.ps1" ] || {
+	echo "[pack-win] refusing to pack: dist/bin/roam-stt.ps1 missing from the staged payload" >&2
+	exit 1
+}
 # --ignore-scripts: install scripts execute at resolve time on THIS machine,
 # and esbuild's postinstall spawns the target binary to validate it — impossible
 # cross-platform. Its runtime finds the @esbuild/win32-x64 optional package

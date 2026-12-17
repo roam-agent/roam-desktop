@@ -56,6 +56,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Releases always include the speech engine: the Swift helper on macOS
+      # and the PowerShell helper on Windows. Fail fast before the slow
+      # Electron staging/packing steps if either cannot be built.
+      - name: Verify speech engine builds
+        shell: bash
+        run: |
+          REQUIRE_SPEECH=1 node devops/module/build.mjs --production
+          test -s dist/bin/roam-stt.ps1
+          test -x dist/bin/roam-stt
+
       # pack-windows.sh refuses to pack while assets/icon.png is newer than
       # assets/icon.ico. A fresh checkout stamps every file with the checkout
       # time, which can leave icon.png microseconds ahead of the .ico.

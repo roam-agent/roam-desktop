@@ -61,6 +61,19 @@ function helperPath(): string | null {
 	return existsSync(p) ? p : null;
 }
 
+// CreateProcessW cannot execute a .ps1 directly. Use inbox Windows PowerShell
+// 5.1 (powershell.exe): the script relies on .NET Framework's System.Speech,
+// which PowerShell 7 (pwsh) does not provide.
+function helperCommand(bin: string, args: string[]): { command: string; args: string[] } {
+	if (process.platform === "win32") {
+		return {
+			command: "powershell.exe",
+			args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", bin, ...args],
+		};
+	}
+	return { command: bin, args };
+}
+
 export class Dictation {
 	private session: ActiveSession | null = null;
 	private probe: { at: number; status: DictationStatusDTO } | null = null;
@@ -96,7 +109,12 @@ export class Dictation {
 
 	private async runProbe(bin: string): Promise<DictationStatusDTO> {
 		return new Promise((resolve) => {
-			const child = spawn(bin, this.probeArgs(bin), { stdio: ["ignore", "pipe", "pipe"] });
+			const { command, args } = helperCommand(bin, [
+				process.platform === "win32" ? "-Probe" : "--probe",
+				process.platform === "win32" ? "-Locale" : "--locale",
+				localeArg(),
+			]);
+			const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
 			let out = "";
 			let err = "";
 			let done = false;
@@ -174,12 +192,6 @@ export class Dictation {
 		return "this build does not declare speech recognition, so macOS will not let it listen";
 	}
 
-	private probeArgs(bin: string): string[] {
-		return process.platform === "win32"
-			? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", bin, "-Probe", "-Locale", localeArg()]
-			: ["--probe", "--locale", localeArg()];
-	}
-
 	private busy(): DictationStatusDTO["busy"] {
 		return this.session ? { owner: this.session.owner } : null;
 	}
@@ -205,11 +217,11 @@ export class Dictation {
 			this.session = null;
 			return { available: false, reason: "no-engine" };
 		}
-		const args =
-			process.platform === "win32"
-				? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", bin, "-Locale", locale ?? localeArg()]
-				: ["--locale", locale ?? localeArg()];
-		const child = spawn(bin, args, { stdio: ["pipe", "pipe", "pipe"] });
+		const { command, args } = helperCommand(bin, [
+			process.platform === "win32" ? "-Locale" : "--locale",
+			locale ?? localeArg(),
+		]);
+		const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
 		session.child = child;
 
 		let buffer = "";

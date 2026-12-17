@@ -64,6 +64,14 @@ mkdir -p "$APP_RES"
 cp package.json package-lock.json "$APP_RES/"
 cp -R dist "$APP_RES/dist"
 rm -rf "$APP_RES/dist/pack" # don't nest pack staging inside the payload
+# Release publishes set REQUIRE_SPEECH=1 so a missing Swift speech helper fails
+# the pack instead of silently shipping an app with no microphone.
+if [ "${REQUIRE_SPEECH:-0}" = "1" ]; then
+	[ -x "$APP_RES/dist/bin/roam-stt" ] || {
+		echo "[pack] refusing to pack: dist/bin/roam-stt missing or not executable in the staged payload (install swiftc: xcode-select --install)" >&2
+		exit 1
+	}
+fi
 echo "[pack] installing production dependencies (npm ci --omit=dev)…"
 (
 	cd "$APP_RES"

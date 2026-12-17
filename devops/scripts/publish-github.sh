@@ -128,6 +128,9 @@ else
 	echo "[publish] publishing v$VERSION"
 fi
 
+# Every published release ships the speech engine; a missing swiftc helper or
+# PowerShell script aborts the pack instead of silently hiding the mic.
+export REQUIRE_SPEECH=1
 bash devops/scripts/pack-macos.sh
 bash devops/scripts/pack-windows.sh
 

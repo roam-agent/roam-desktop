@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds main (ESM), preload (CJS for sandbox), and renderer (ESM) bundles with esbuild.
-// Usage: node devops/module/build.mjs [--watch] [--production]
+// Usage: node devops/module/build.mjs [--watch] [--production] [--require-speech]
 //
 // Lives in devops/module rather than scripts/ because that dir is gitignored
 // (local dev + scratch tooling); CI packs run this from a fresh checkout, so
@@ -16,6 +16,9 @@ import { dirname, resolve } from "node:path";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const watch = process.argv.includes("--watch");
 const production = process.argv.includes("--production");
+// Release packs set REQUIRE_SPEECH=1 (or pass --require-speech) so a missing
+// speech helper fails the build instead of silently shipping a mic-less app.
+const requireSpeech = process.argv.includes("--require-speech") || process.env.REQUIRE_SPEECH === "1";
 
 const common = {
 	absWorkingDir: root,
@@ -98,10 +101,11 @@ if (watch) {
 async function buildDictationHelper() {
 	const outDir = resolve(root, "dist/bin");
 	mkdirSync(outDir, { recursive: true });
-	await cp(
-		resolve(root, "native/dictation/win/roam-stt.ps1"),
-		resolve(outDir, "roam-stt.ps1"),
-	);
+	const ps1Out = resolve(outDir, "roam-stt.ps1");
+	await cp(resolve(root, "native/dictation/win/roam-stt.ps1"), ps1Out);
+	if (requireSpeech && !existsSync(ps1Out)) {
+		throw new Error(`[build] speech helper missing: ${ps1Out}`);
+	}
 
 	if (process.platform !== "darwin") return;
 	const src = resolve(root, "native/dictation/swift/main.swift");
@@ -137,6 +141,9 @@ async function buildDictationHelper() {
 		// Keep an older binary if one is there; a missing one degrades to "the mic
 		// is not drawn", never to a broken click.
 		const reason = err instanceof Error ? err.message : String(err);
+		if (requireSpeech) {
+			throw new Error(`[build] speech helper is required for this release but swiftc failed: ${reason}`);
+		}
 		console.warn(`[build] speech helper not compiled (${reason.split("\n")[0]})`);
 		if (!existsSync(out)) {
 			console.warn("[build] dictation will be unavailable until swiftc is installed (xcode-select --install)");
