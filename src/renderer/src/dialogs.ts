@@ -14,10 +14,11 @@
  * stays pending (never cancelled by another tab's question) until its tab
  * is shown. The promptLocal/selectLocal/confirmLocal helpers render the
  * same overlay for renderer-initiated asks (rename, fork pickers,
- * compaction instructions). chooseLocal is the read-then-confirm variant a
- * described pair uses (the New-tab kind question): rows carry an icon, a
- * description and a chip, a click only highlights, and Continue/Enter answers
- * the highlighted row.
+ * compaction instructions). chooseLocal is the variant a described pair uses
+ * (the New-tab kind question): rows carry an icon, a description and a chip;
+ * hover and ↑/↓ move the highlight, and a click, Enter or Continue answers the
+ * row that is lit. One rule for every option list: hover/↑↓ select, click/⏎
+ * fire.
  */
 
 import type { AskQuestionDTO, DialogRequestDTO } from "../../shared/ipc-types.ts";
@@ -221,11 +222,11 @@ interface DialogOption {
 
 interface OptionListOps {
 	/**
-	 * A list that picks-then-confirms: every highlight change (click, hover, arrow)
-	 * reports the row it landed on, so the pending answer is always the highlighted
-	 * row and the confirm button can't disagree with what is lit.
+	 * Every highlight change (hover, ↑/↓) reports the row it landed on, so a footer's
+	 * pending answer is always the lit row and can't disagree with it.
 	 */
-	onSelect?: (index: number) => void;	/** Enter activates through this instead of clicking (a list that picks, then confirms). */
+	onSelect?: (index: number) => void;
+	/** What fires — a click on a row or Enter — answers the lit row through this. */
 	onEnter?: (index: number) => void;
 }
 
@@ -261,10 +262,13 @@ function renderOptionList(box: HTMLElement, overlay: HTMLElement, options: Dialo
 		}
 		if (option.disabled) btn.disabled = true;
 		btn.addEventListener("click", () => {
-			// A described list answers through its footer, so a click only moves the
-			// highlight (select() reports it through onSelect).
-			if (ops.onSelect) select(rows.indexOf(btn));
-			else option.choose();
+			// One rule for the whole list: hover/↑↓ select, click/⏎ fire. A described
+			// list reports its highlight through onSelect and fires through onEnter, so
+			// the click answers the very row it lit.
+			const index = rows.indexOf(btn);
+			if (ops.onSelect) select(index);
+			if (ops.onEnter) ops.onEnter(index);
+			else if (!ops.onSelect) option.choose();
 		});
 		btn.addEventListener("mouseenter", () => {
 			select(rows.indexOf(btn));
@@ -486,9 +490,9 @@ function renderAskCard(
 				repaint();
 				return;
 			}
-			// A single answer is a decision to read first: a click moves the tick,
-			// the footer (or Enter) answers it.
-			repaint();
+			// Hover and ↑/↓ move the tick, click and ⏎ answer it — a click fires the
+			// row it lit, exactly like Enter (multi still toggles; Answer commits).
+			answer();
 		});
 		row.btn.addEventListener("mouseenter", () => select(rows.indexOf(row)));
 	}
@@ -672,9 +676,9 @@ export class Dialogs {
 
 	/**
 	 * A described choice — glyph, name, one-line explanation and a right-hand chip
-	 * per option, with a Cancel/Continue footer. A click only *highlights*; Continue
-	 * (or Enter) answers, because the pairing is a decision to read, not a list of
-	 * commands to fire from a stray click.
+	 * per option, with a Cancel/Continue footer. Hover and ↑/↓ move the highlight;
+	 * a click, Enter or Continue answers the lit row, so the row you clicked is the
+	 * row that answers and the footer's choice can never disagree with it.
 	 */
 	chooseLocal(opts: {
 		title: string;
