@@ -19,6 +19,12 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# Windows PowerShell 5.1 pipes stdout using the OEM code page (e.g. GBK on a
+# zh-CN system), which the host decodes as UTF-8. Force UTF-8 so non-ASCII
+# transcripts (and localized errors) survive the pipe.
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
 Add-Type -AssemblyName System.Speech
 
 function Emit($obj) {

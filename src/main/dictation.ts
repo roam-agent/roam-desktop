@@ -229,7 +229,7 @@ export class Dictation {
 			buffer += chunk.toString("utf8");
 			const lines = buffer.split("\n");
 			buffer = lines.pop() ?? "";
-			for (const line of lines) this.onLine(owner, line);
+			for (const line of lines) this.onLine(owner, line.replace(/^\uFEFF/, ""));
 		});
 		let err = "";
 		child.stderr?.on("data", (chunk: Buffer) => (err += chunk.toString("utf8")));
