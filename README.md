@@ -13,7 +13,7 @@
 1. **Download** the package for your platform from the [GitHub releases page](https://github.com/roam-agent/roam-desktop/releases/latest):
    - **macOS**: `Roam-<version>.dmg` — open it and drag **Roam** into `/Applications`. The build is ad-hoc signed and not notarized, so on first launch use **right-click → Open** (or allow it under System Settings → Privacy & Security).
    - **Windows (x64)**: `Roam-<version>-win-x64.msi` — run the installer (accept the UAC prompt): it installs to `C:\Program Files\Roam` and adds a Start-menu shortcut; uninstall via Settings → Apps. New versions replace the old one in place. The build is unsigned, so SmartScreen may intervene on first run — **More info → Run anyway**.
-2. **Authenticate** — add a provider token under Settings → Profiles (⌘, / Ctrl+,). Roam uses the same `~/.pi/agent` directory as the pi CLI and creates it on first use; an existing setup (and its sessions and profiles) is picked up as-is. On Windows that's `%USERPROFILE%\.pi\agent`.
+2. **Authenticate** — add a provider token under Settings → Profiles (⌘, / Ctrl+,). Roam uses the same `~/.pi/agent` directory as the pi CLI and creates it on first use; an existing setup (and its sessions and profiles) is picked up as-is. On Windows that's `%USERPROFILE%\.pi\agent`. A machine with **no profile at all** gets that pane unasked: launch opens Settings → Profiles with the **New Profile** form already up, because no session can start without one — cancel it and the empty pane is there, with **New profile** in its header.
 
 ## Usage
 

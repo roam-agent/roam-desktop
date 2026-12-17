@@ -43,6 +43,7 @@
     "test:filetree": "node scripts/test-filetree.mjs",
     "test:theme-mode": "node scripts/test-theme-mode.mjs",
     "test:windows": "node scripts/test-window-state.mjs",
+    "test:profile-setup": "node scripts/test-profile-setup.mjs",
     "test:panel": "node scripts/test-panel-card.mjs",
     "test:keys": "node scripts/test-key-hints.mjs",
     "test:codecopy": "node scripts/test-code-copy.mjs",

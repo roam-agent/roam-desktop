@@ -356,8 +356,11 @@ function stripWindowMenu(win: BrowserWindow): void {
  * for the Extensions › Packages pane that replaced the old standalone window.
  * An already-open window is *steered* to that pane over `settings:pane`
  * instead of reloading, so unsaved edits elsewhere in it survive.
+ * `setup` is the launch-time onboarding flag: with no profile stored there is
+ * nothing a session could run on, so the window opens Profiles *and* the create
+ * form (the pane cannot draw a profile card that does not exist yet).
  */
-function openSettingsWindow(pane = ""): void {
+function openSettingsWindow(pane = "", setup = false): void {
 	if (settingsWindow && !settingsWindow.isDestroyed()) {
 		settingsWindow.focus();
 		if (pane) settingsWindow.webContents.send(IPC.push.settingsPane, pane);
@@ -376,7 +379,7 @@ function openSettingsWindow(pane = ""): void {
 	guardNavigation(settingsWindow);
 	installContextMenu(settingsWindow);
 	settingsWindow.loadFile(path.join(__dirname, "renderer/settings.html"), {
-		query: { desktop: app.getVersion(), sdk: sdkVersion },
+		query: { desktop: app.getVersion(), sdk: sdkVersion, ...(setup ? { setup: "profiles" } : {}) },
 		hash: pane ? pane.toLowerCase() : undefined,
 	});
 	// A running install/remove/update owns npm/git children and the package
@@ -1011,6 +1014,11 @@ app.whenReady().then(() => {
 		if (icon) app.dock?.setIcon(icon);
 	}
 	createWindow();
+	// A fresh machine (or a wiped profiles.json) has no profile, and a tab cannot
+	// start without one: open the setup rather than leave the user in a window
+	// whose Start button would only complain. Checked on every launch, because
+	// "no profiles" is exactly the state that needs the question asked.
+	if (Object.keys(profileStore.list().profiles).length === 0) openSettingsWindow("Profiles", true);
 
 	app.on("activate", () => {
 		if (BrowserWindow.getAllWindows().length === 0) createWindow();

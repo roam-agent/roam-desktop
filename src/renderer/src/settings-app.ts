@@ -918,6 +918,11 @@ function init(): void {
 		paintReset();
 
 		await refreshProfiles();
+		// Opened at launch because the machine has no profile: put the create form
+		// in front of the empty pane so setup is one step, not "find the button".
+		// Re-checked here (not only main-side) so the flag can never open a form
+		// over existing profiles — another window may have created one meanwhile.
+		if (params.get("setup") === "profiles" && Object.keys(profilesData.profiles).length === 0) profileForm.openCreate();
 	})().catch((err) => console.warn("[settings] load failed", err));
 
 	window.pi.onProfilesChanged(() => void refreshProfiles());
