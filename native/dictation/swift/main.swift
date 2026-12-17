@@ -290,28 +290,6 @@ func makeRequest() -> SFSpeechAudioBufferRecognitionRequest {
 	return req
 }
 
-/// The pre-27 way of installing a tap. It reports nothing, so the caller can only
-/// hope it worked; `installMicTap` prefers the 27 API and falls back to this.
-@available(macOS, introduced: 10.15, deprecated: 27.0)
-func legacyInstallTap(_ node: AVAudioNode, format: AVAudioFormat?, block: @escaping AVAudioNodeTapBlock) {
-	node.installTap(onBus: 0, bufferSize: 1024, format: format, block: block)
-}
-
-/// macOS 27 deprecated `installTap(onBus:bufferSize:format:block:)` for a throwing
-/// form that reports *why* a tap was refused. The new call is kept behind
-/// `#available` because the helper still has to start on older systems, and the
-/// legacy call sits in a wrapper that is itself marked deprecated — the one context
-/// in which Swift does not repeat the deprecation diagnostic.
-func installMicTap(_ node: AVAudioNode, format: AVAudioFormat?, block: @escaping AVAudioNodeTapBlock) throws {
-	if #available(macOS 27.0, *) {
-		// The refined import keeps the error slot in the signature but speaks
-		// through `throws`, so the slot takes an empty tuple.
-		try node.__installTap(onBus: 0, bufferSize: 1024, format: format, error: (), block: block)
-	} else {
-		legacyInstallTap(node, format: format, block: block)
-	}
-}
-
 func beginAudio() {
 	let req = makeRequest()
 	startTask(req)
@@ -322,26 +300,23 @@ func beginAudio() {
 		fail("no-input", "no microphone input device")
 	}
 	var lastLevel = 0.0
-	do {
-		try installMicTap(input, format: format) { buffer, _ in
-			(request as? SFSpeechAudioBufferRecognitionRequest)?.append(buffer)
-			// The wave bars are the only proof the mic is actually hearing something
-			// rather than the process merely having started, so they are measured
-			// from real samples, not animated.
-			let now = Date().timeIntervalSince1970
-			if now - lastLevel < 0.05 { return }
-			lastLevel = now
-			guard let channel = buffer.floatChannelData?[0] else { return }
-			let n = Int(buffer.frameLength)
-			if n == 0 { return }
-			var sum: Float = 0
-			for i in 0 ..< n { sum += channel[i] * channel[i] }
-			emit(["type": "level", "rms": Double(sqrt(sum / Float(n)))])
-		}
-	} catch {
-		// The tap is what feeds the recognizer: without it the take would record
-		// silence and end looking like the user said nothing.
-		fail("no-tap", "could not open the microphone tap: \(error.localizedDescription)")
+	// Keep the classic tap API: the throwing installTap(onBus:bufferSize:format:
+	// error:block:) was introduced in the macOS 27 SDK, so referencing it fails
+	// to compile with the macOS 26 SDK (Xcode 26) even inside #available.
+	input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+		(request as? SFSpeechAudioBufferRecognitionRequest)?.append(buffer)
+		// The wave bars are the only proof the mic is actually hearing something
+		// rather than the process merely having started, so they are measured
+		// from real samples, not animated.
+		let now = Date().timeIntervalSince1970
+		if now - lastLevel < 0.05 { return }
+		lastLevel = now
+		guard let channel = buffer.floatChannelData?[0] else { return }
+		let n = Int(buffer.frameLength)
+		if n == 0 { return }
+		var sum: Float = 0
+		for i in 0 ..< n { sum += channel[i] * channel[i] }
+		emit(["type": "level", "rms": Double(sqrt(sum / Float(n)))])
 	}
 	tapInstalled = true
 	do {
