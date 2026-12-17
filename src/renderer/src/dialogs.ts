@@ -20,7 +20,8 @@
  * the highlighted row.
  */
 
-import type { DialogRequestDTO } from "../../shared/ipc-types.ts";
+import type { AskQuestionDTO, DialogRequestDTO } from "../../shared/ipc-types.ts";
+import { commitAtCaret, DictationControl } from "./dictation.ts";
 import { icon } from "./icons.ts";
 import { renderMarkdownToHtml, enhanceCodeBlocks } from "./markdown.ts";
 
@@ -160,6 +161,54 @@ function installDialogDrag(box: HTMLElement, overlay: HTMLElement): void {
 	onOverlayClose(overlay, stop);
 }
 
+/** What Tab may reach inside a box, in document order (hidden and switched-off skipped). */
+function tabbablesIn(box: HTMLElement): HTMLElement[] {
+	const nodes = box.querySelectorAll<HTMLElement>(
+		'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]',
+	);
+	// `getClientRects` is the test for "actually on screen": a card's Other field is
+	// hidden, not removed, and must not take a Tab stop nobody can see.
+	return [...nodes].filter((node) => node.tabIndex >= 0 && node.getClientRects().length > 0);
+}
+
+/**
+ * Tab stays inside an open dialog. The box is a question about the whole app, so its
+ * own controls are the only thing the keyboard may reach while it is up: left alone,
+ * Tab walked out of the box into the window behind it, and the next keystrokes went
+ * into a draft the user could not see. Focus that starts outside the box (a bridge
+ * dialog opens while the composer still holds it) is pulled into the box rather than
+ * stepped past, which is the same rule seen from the other side.
+ */
+export function installFocusTrap(box: HTMLElement, overlay: HTMLElement): void {
+	const detach = () => document.removeEventListener("keydown", onKeyDown, true);
+	const onKeyDown = (event: KeyboardEvent) => {
+		// Gone is gone. Settings' panes rebuild their boxes without the dialog close hooks,
+		// so a trap whose overlay has left the document takes itself off the document.
+		if (!overlay.isConnected) {
+			detach();
+			return;
+		}
+		if (event.key !== "Tab" || event.defaultPrevented) return;
+		if (event.metaKey || event.ctrlKey || event.altKey) return;
+		if (overlay.style.display === "none") return;
+		const items = tabbablesIn(box);
+		const index = items.indexOf(document.activeElement as HTMLElement);
+		event.preventDefault();
+		event.stopPropagation();
+		if (items.length === 0) return;
+		if (index === -1) {
+			items[event.shiftKey ? items.length - 1 : 0]?.focus();
+			return;
+		}
+		const step = event.shiftKey ? -1 : 1;
+		items[(index + step + items.length) % items.length]?.focus();
+	};
+	// Document-level (capture), like the box's other key rules: nothing in the box need
+	// hold focus, and a walk that has already left the box still has to be caught.
+	document.addEventListener("keydown", onKeyDown, true);
+	onOverlayClose(overlay, detach);
+}
+
 interface DialogOption {
 	label: string;
 	disabled?: boolean;
@@ -271,6 +320,301 @@ function renderOptionList(box: HTMLElement, overlay: HTMLElement, options: Dialo
 	overlayActivators.set(overlay, () => rows[active]?.focus());
 }
 
+/** A trailing "(Recommended)" is a marker the card turns into a chip, not words. */
+const RECOMMENDED_TAIL = /\s*[([{]\s*recommended[^)\]}]*[)\]}]\s*$/i;
+
+function optionParts(label: string): { name: string; recommended: boolean } {
+	const match = RECOMMENDED_TAIL.exec(label);
+	if (!match || match.index < 0) return { name: label, recommended: false };
+	return { name: label.slice(0, match.index).trim(), recommended: true };
+}
+
+/**
+ * ask_user's question card: the tool's header chip, the question itself, the
+ * rows with the descriptions that make them worth reading, an automatic "Other"
+ * row that swaps for a typing field (with the dictation mic), and a footer that
+ * answers. Everything the flat `select` channel can carry — labels only — is
+ * dropped on purpose: a question is read, then answered, so the card keeps the
+ * reading. Esc steps back out of the field before it skips.
+ */
+function renderAskCard(
+	box: HTMLElement,
+	overlay: HTMLElement,
+	ask: AskQuestionDTO,
+	question: string,
+	finish: (value: unknown) => void
+): void {
+	const total = ask.total && ask.total > 1 ? ask.total : 1;
+	const position = ask.index && ask.index > 0 ? Math.min(ask.index, total) : 1;
+	const multi = ask.multiSelect === true;
+
+	const head = el("div", "dialog-head ask-head");
+	const tile = el("div", "dialog-tile ask-glyph");
+	tile.append(icon("sparkle", "sm"));
+	const titles = el("div", "dialog-titles");
+	titles.append(el("div", "dialog-title", "Roam is waiting on you"));
+	const prog = el("div", "ask-prog");
+	prog.append(el("span", "ask-who", ask.header));
+	if (total > 1) {
+		prog.append(el("span", "ask-sep", "·"));
+		prog.append(el("span", "ask-what", `question ${position} of ${total}`));
+	}
+	titles.append(prog);
+	head.append(tile, titles);
+	if (total > 1) {
+		const dots = el("div", "ask-dots");
+		for (let i = 0; i < total; i++) {
+			const dot = el("span", "ask-dot");
+			if (i === position - 1) dot.classList.add("ask-dot-on");
+			else if (i < position - 1) dot.classList.add("ask-dot-done");
+			dots.append(dot);
+		}
+		head.append(dots);
+	}
+	box.append(head);
+
+	const body = el("div", "ask-body");
+	body.append(el("div", "ask-q", question));
+	const opts = el("div", "ask-opts");
+	// One row per option, in the tool's order — the recommended one is marked, not
+	// reordered, because the model wrote the order the choices make sense in.
+	const rows: { btn: HTMLButtonElement; label: string; value: string }[] = [];
+	const picked = new Set<string>();
+	const activeIndex = () => rows.findIndex((row) => row.btn.classList.contains("ask-opt-active"));
+	for (const option of ask.options ?? []) {
+		const { name, recommended } = optionParts(option.label);
+		const btn = el("button", "ask-opt") as HTMLButtonElement;
+		btn.type = "button";
+		btn.setAttribute("role", multi ? "checkbox" : "radio");
+		btn.setAttribute("aria-checked", "false");
+		btn.append(el("span", `ask-tick${multi ? " ask-tick-box" : ""}`));
+		const main = el("div", "ask-main");
+		// The label keeps the row's words; the chip is a separate mark beside them, so
+		// nothing that reads the label ever finds "(Recommended)" inside it.
+		const nameRow = el("div", "ask-name");
+		nameRow.append(el("span", "ask-label", name));
+		if (recommended) nameRow.append(el("span", "ask-chip", "Recommended"));
+		main.append(nameRow);
+		if (option.description) main.append(el("div", "ask-desc", option.description));
+		btn.append(main);
+		const row = { btn, label: option.label, value: option.label };
+		rows.push(row);
+		opts.append(btn);
+	}
+
+	const otherBtn = el("button", "ask-opt ask-opt-other") as HTMLButtonElement;
+	otherBtn.type = "button";
+	otherBtn.append(el("span", "ask-tick ask-tick-other"));
+	const otherMain = el("div", "ask-main");
+	otherMain.append(el("div", "ask-name", "Other"));
+	otherMain.append(el("div", "ask-desc", "Say it in your own words"));
+	otherBtn.append(otherMain);
+	const otherRow = { btn: otherBtn, label: "Other", value: "" };
+	rows.push(otherRow);
+	opts.append(otherBtn);
+
+	// The Other row swaps for a field instead of stacking one below it: the row is
+	// what was picked, so it becomes the answer's box.
+	const field = el("div", "dialog-field ask-field");
+	field.style.display = "none";
+	const input = el("input", "dialog-input ask-input") as HTMLInputElement;
+	input.type = "text";
+	input.placeholder = "Your answer";
+	field.append(input);
+	opts.append(field);
+
+	body.append(opts);
+	box.append(body);
+
+	let active = 0;
+	const select = (index: number) => {
+		if (index < 0 || index >= rows.length) return;
+		active = index;
+		rows.forEach((row, i) => {
+			row.btn.classList.toggle("ask-opt-active", i === index);
+			const on = multi ? picked.has(row.value) : i === index;
+			row.btn.classList.toggle("ask-opt-on", on);
+			row.btn.setAttribute("aria-checked", on ? "true" : "false");
+		});
+	};
+	const repaint = () => {
+		rows.forEach((row) => {
+			const on = picked.has(row.value);
+			row.btn.classList.toggle("ask-opt-on", on);
+			row.btn.setAttribute("aria-checked", on ? "true" : "false");
+		});
+	};
+
+	const openField = () => {
+		otherBtn.style.display = "none";
+		field.style.display = "";
+		select(rows.indexOf(otherRow));
+		input.focus();
+	};
+	const closeField = () => {
+		field.style.display = "none";
+		otherBtn.style.display = "";
+		if (multi) repaint();
+	};
+
+	const answer = () => {
+		const text = input.value.trim();
+		if (text) {
+			finish(picked.size > 0 ? { labels: [...picked], text } : { text, label: text });
+			return;
+		}
+		if (multi) {
+			if (picked.size === 0) finish({});
+			else finish({ labels: [...picked] });
+			return;
+		}
+		const row = rows[active];
+		if (!row || row === otherRow) {
+			openField();
+			return;
+		}
+		finish({ label: row.label });
+	};
+	const skip = () => finish({});
+
+	for (const row of rows.slice(0, -1)) {
+		row.btn.addEventListener("click", () => {
+			select(rows.indexOf(row));
+			if (multi) {
+				if (picked.has(row.value)) picked.delete(row.value);
+				else picked.add(row.value);
+				repaint();
+				return;
+			}
+			// A single answer is a decision to read first: a click moves the tick,
+			// the footer (or Enter) answers it.
+			repaint();
+		});
+		row.btn.addEventListener("mouseenter", () => select(rows.indexOf(row)));
+	}
+	otherBtn.addEventListener("click", () => {
+		select(rows.indexOf(otherRow));
+		openField();
+	});
+	otherBtn.addEventListener("mouseenter", () => select(rows.indexOf(otherRow)));
+
+	// Dictation: the same control the composer and the new-chat card carry, so a
+	// spoken answer files itself at the caret instead of being re-typed. A take in
+	// flight owns the field's keys — ⏎ stops-and-keeps before it means "answer".
+	const dictate = new DictationControl({
+		label: "Dictate the answer",
+		row: false,
+		commit: (text) => commitAtCaret(input, text),
+		// The field is the only surface this box has, so the take has to be readable
+		// in it while it is still being recognized — otherwise a person talks into a
+		// placeholder and cannot see a word until the recognizer settles.
+		onLive: (text) => {
+			input.value = text;
+			input.classList.toggle("ask-input-live", text !== "");
+		},
+	});
+	field.append(dictate.mic);
+
+	const foot = el("div", "ask-foot");
+	const hints = el("div", "ask-hints");
+	hints.append(el("kbd", "", "↑↓"), document.createTextNode(" move"), el("span", "ask-hint-sep", "·"));
+	hints.append(el("kbd", "", "⏎"), document.createTextNode(multi ? " toggle" : " answer"), el("span", "ask-hint-sep", "·"));
+	hints.append(el("kbd", "", "esc"), document.createTextNode(" skip"));
+	const skipBtn = el("button", "dialog-btn ask-skip", "Skip") as HTMLButtonElement;
+	skipBtn.addEventListener("click", skip);
+	const answerBtn = el("button", "dialog-btn dialog-btn-primary ask-answer", multi ? "Answer" : "Answer") as HTMLButtonElement;
+	answerBtn.addEventListener("click", answer);
+	foot.append(hints, skipBtn, answerBtn);
+	box.append(foot);
+
+	const move = (delta: number) => {
+		if (field.style.display !== "none") return;
+		select((active + delta + rows.length) % rows.length);
+	};
+	const onKeyDown = (event: KeyboardEvent) => {
+		if (event.defaultPrevented) return;
+		if (!overlay.isConnected || overlay.style.display === "none") return;
+		// A recording owns the box's keys wherever the caret is: ⌘⇧D toggles, ⏎
+		// keeps the words, esc throws them away — none of that is "answer".
+		if (dictate.handleKeydown(event)) return;
+		const target = event.target as HTMLElement | null;
+		// "In the field" is about the field being *open*, not about where the node
+		// lives: a hidden field keeps the input as a child (and often as the focus),
+		// so containment alone would make a second Esc close a field twice and never
+		// reach the skip.
+		const inField = !!target && field.style.display !== "none" && field.contains(target);
+		// A field that is not this card's keeps its keys (the composer behind the
+		// overlay holds focus while a question is up). The card's own field is the
+		// one exception, and it includes the field after it closes: the hidden input
+		// keeps focus, and Esc there still has to skip the question.
+		if (!inField && !box.contains(target) && target?.closest("input, textarea, [contenteditable='true']")) return;
+		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+			if (inField) return;
+			event.preventDefault();
+			event.stopPropagation();
+			move(event.key === "ArrowDown" ? 1 : -1);
+			return;
+		}
+		if (event.key === "Enter") {
+			// The field submits its own words. The footer's buttons are answered
+			// here rather than by their own activation: the card's key listener is
+			// the document's, so a button that answered itself would answer twice.
+			if (inField) return;
+			event.preventDefault();
+			event.stopPropagation();
+			if (target?.closest(".ask-skip")) {
+				skip();
+				return;
+			}
+			if (multi) {
+				const row = rows[active];
+				if (row === otherRow) openField();
+				else if (row) {
+					if (picked.has(row.value)) picked.delete(row.value);
+					else picked.add(row.value);
+					repaint();
+				}
+				return;
+			}
+			answer();
+			return;
+		}
+		if (event.key === "Escape") {
+			// Esc is not a dismissal: it steps back out of the field first, and only
+			// then skips the question (the call moves on to the next one).
+			event.preventDefault();
+			event.stopPropagation();
+			if (inField || field.style.display !== "none") {
+				input.value = "";
+				closeField();
+				return;
+			}
+			skip();
+		}
+	};
+	input.addEventListener("keydown", (event) => {
+		if (dictate.handleKeydown(event)) return;
+		if (event.key === "Enter") {
+			event.preventDefault();
+			event.stopPropagation();
+			answer();
+		} else if (event.key === "Escape") {
+			event.preventDefault();
+			event.stopPropagation();
+			input.value = "";
+			closeField();
+		}
+	});
+	document.addEventListener("keydown", onKeyDown, true);
+	onOverlayClose(overlay, () => {
+		document.removeEventListener("keydown", onKeyDown, true);
+		dictate.dispose();
+	});
+	select(active);
+	if (multi) repaint();
+	overlayActivators.set(overlay, () => answerBtn.focus());
+}
+
 export class Dialogs {
 	private root: HTMLElement;
 	private getActiveTabId: () => string;
@@ -373,6 +717,20 @@ export class Dialogs {
 				// behind the overlay), so the confirm button owns Enter from the start.
 				overlayActivators.set(overlay, () => ok.focus());
 				accept(() => finish(picked));
+				// Esc backs out of the decision — the same answer the Cancel button gives.
+				// Document-level (capture) for the same reason the yes/no keys are: nothing
+				// in the box need hold focus, so a box-scoped listener would never see it.
+				const onKeyDown = (event: KeyboardEvent) => {
+					if (event.defaultPrevented || event.key !== "Escape") return;
+					if (!overlay.isConnected || overlay.style.display === "none") return;
+					// Esc means the same thing from anywhere in the box, including a focused
+					// button (no button answers Esc itself), so nothing is exempted here.
+					event.preventDefault();
+					event.stopPropagation();
+					finish(undefined);
+				};
+				document.addEventListener("keydown", onKeyDown, true);
+				onOverlayClose(overlay, () => document.removeEventListener("keydown", onKeyDown, true));
 			},
 			opts.title,
 			{ icon: opts.icon, message: opts.message }
@@ -438,6 +796,7 @@ export class Dialogs {
 				box.append(el("div", "dialog-title", title));
 			}
 			installDialogDrag(box, overlay);
+			installFocusTrap(box, overlay);
 			let onAccept: (() => void) | null = null;
 			render(
 				box,
@@ -504,9 +863,13 @@ export class Dialogs {
 
 		const overlay = el("div", "dialog-overlay");
 		if (!isActive) overlay.style.display = "none";
-		const box = el("div", "dialog-box");
-		box.append(el("div", "dialog-title", request.title));
+		// An ask_user question is a card with its own head (glyph, who is waiting,
+		// progress) — the flat title line would say the same thing twice.
+		const askCard = request.kind === "select" && !!request.question;
+		const box = el("div", `dialog-box${askCard ? " dialog-box-ask" : ""}`);
+		if (!askCard) box.append(el("div", "dialog-title", request.title));
 		installDialogDrag(box, overlay);
+		installFocusTrap(box, overlay);
 
 		const finish = (value: unknown) => {
 			closeOverlay(overlay);
@@ -518,6 +881,10 @@ export class Dialogs {
 
 		switch (request.kind) {
 			case "select": {
+				if (request.question) {
+					renderAskCard(box, overlay, request.question, request.title, finish);
+					break;
+				}
 				renderOptionList(
 					box,
 					overlay,
@@ -575,15 +942,32 @@ export class Dialogs {
 				} else {
 					(input as HTMLTextAreaElement).value = request.prefill ?? "";
 				}
+				// A dictated answer is the same contract here as in the composer: the mic
+				// hears, ⏎ stops-and-keeps, esc throws the recording away. The dialog's
+				// own ⏎ meaning (send) only applies once nothing is being recorded.
+				const dictate = new DictationControl({
+					label: "Dictate the answer",
+					row: false,
+					commit: (text) => commitAtCaret(input as HTMLInputElement, text),
+				});
+				const field = el("div", "dialog-field");
+				field.append(input, dictate.mic);
 				const buttons = el("div", "dialog-buttons");
+				// The answer ends the dialog, and the mic must not outlive it: a live
+				// owner with no field would commit words into a detached input.
+				const done = (value?: string) => {
+					dictate.dispose();
+					finish(value);
+				};
 				const ok = el("button", "dialog-btn dialog-btn-primary", "OK");
-				const submit = () => finish((input as HTMLInputElement).value || undefined);
+				const submit = () => done((input as HTMLInputElement).value || undefined);
 				ok.addEventListener("click", submit);
 				const cancel = el("button", "dialog-btn", "Cancel");
-				cancel.addEventListener("click", () => finish(undefined));
+				cancel.addEventListener("click", () => done(undefined));
 				buttons.append(ok, cancel);
-				box.append(input, buttons);
+				box.append(field, buttons);
 				input.addEventListener("keydown", (e) => {
+					if (dictate.handleKeydown(e)) return;
 					if (e.key === "Enter" && request.kind === "input") {
 						e.preventDefault();
 						submit();

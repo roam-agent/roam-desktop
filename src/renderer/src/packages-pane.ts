@@ -16,6 +16,7 @@
  * window chrome (title, subtitle, nav) and mounts the body in `.sx-pane`.
  */
 import type { PackageDTO, PackageLogEntryDTO, PackageToolsSettingsDTO } from "../../shared/ipc-types.ts";
+import { installFocusTrap } from "./dialogs.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
 	const node = document.createElement(tag);
@@ -512,6 +513,7 @@ export function buildPackagesPane(): PackagesPane {
 		document.querySelector(".dialog-overlay")?.remove();
 		const overlay = el("div", "dialog-overlay");
 		const box = el("div", "dialog-box dialog-form");
+		installFocusTrap(box, overlay);
 		box.append(el("div", "dialog-title", "Add package"));
 		box.append(el("div", "dialog-message", "An npm package, a git repo, or a local path — anything `pipi install` accepts."));
 		const row = el("label", "form-row");
@@ -574,6 +576,7 @@ export function buildPackagesPane(): PackagesPane {
 		document.querySelector(".dialog-overlay")?.remove();
 		const overlay = el("div", "dialog-overlay");
 		const box = el("div", "dialog-box dialog-form");
+		installFocusTrap(box, overlay);
 		box.append(el("div", "dialog-title", "Remove package?"));
 		box.append(el("div", "dialog-message", `Remove ${source}? Its declaration and checkout under ~/.pi/agent are deleted.`));
 		const buttons = el("div", "dialog-buttons");

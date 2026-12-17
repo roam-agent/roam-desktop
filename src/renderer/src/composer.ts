@@ -42,6 +42,7 @@ import type {
 	SkillDTO,
 } from "../../shared/ipc-types.ts";
 import { Completion, paperclipSvg } from "./completion.ts";
+import { commitAtCaret, DictationControl } from "./dictation.ts";
 import type { Dialogs } from "./dialogs.ts";
 import { icon } from "./icons.ts";
 import { formatTokens, store, type TabState } from "./store.ts";
@@ -117,6 +118,8 @@ export class Composer {
 	private attachButton: HTMLButtonElement;
 	private sessionMenuBtn: HTMLButtonElement;
 	private editorBtn: HTMLButtonElement;
+	/** The OS recognizer's one handle in the box (mic + listening row). */
+	private dictate!: DictationControl;
 	private searchBtn: HTMLButtonElement;
 	private actions: TabActions | null = null;
 	private attachmentsRow: HTMLElement;
@@ -295,6 +298,9 @@ export class Composer {
 		this.attachButton.addEventListener("click", () => void this.pickFiles());
 		this.textarea.addEventListener("keydown", (e) => {
 			if (e.isComposing) return;
+			// A recording owns ⏎ and esc before the box's own meanings do: ⏎ ends the
+			// recording (never sends), esc throws it away.
+			if (this.dictate.handleKeydown(e)) return;
 			if (this.completion.handleKeydown(e)) return;
 			if (this.handleHistoryKeydown(e)) return;
 			if (e.key === "Escape" && store.active?.streaming) {
@@ -348,6 +354,9 @@ export class Composer {
 		// keeps the send cluster in the bottom-right corner at every width while
 		// costing roughly the same height as the old toolbar-above-the-box layout.
 		const meta = this.buildMeta();
+		// The mic sits with the draft's other verbs (attach · editor · search): it
+		// edits the words you are about to send, not the session they go to.
+		this.dictate = new DictationControl({ commit: (text) => this.commitDictation(text) });
 		const actions = document.createElement("div");
 		actions.className = "composer-actions";
 		const actionSpacer = document.createElement("span");
@@ -355,6 +364,7 @@ export class Composer {
 		actions.append(
 			this.blocksBtn,
 			this.attachButton,
+			this.dictate.mic,
 			this.editorBtn,
 			this.searchBtn,
 			this.sessionMenuBtn,
@@ -364,7 +374,7 @@ export class Composer {
 		);
 		const box = document.createElement("div");
 		box.className = "composer-box";
-		box.append(this.textarea, meta, actions);
+		box.append(this.dictate.row, this.textarea, meta, actions);
 		this.box = box;
 		this.root = root;
 		// Queue status sits ABOVE the box, not in either band: it reports pending
@@ -863,6 +873,16 @@ export class Composer {
 		this.textarea.setSelectionRange(next, next);
 		this.addAttachment(entry.absPath, entry.isDir);
 		this.textarea.focus();
+	}
+
+	/**
+	 * A finished dictation joins the draft **at the caret**, the way typing would:
+	 * space-padded so it never glues itself to a word on either side, and left with
+	 * the caret just after it so typing continues from the words it added.
+	 */
+	private commitDictation(text: string): void {
+		commitAtCaret(this.textarea, text);
+		this.completion.update();
 	}
 
 	/** Insert text at the textarea caret (used by the skills popover). */

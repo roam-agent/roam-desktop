@@ -25,6 +25,7 @@ import { MAX_ATTACHMENTS } from "../../shared/attachments.ts";
 import { renderAttachChips } from "./attachment-chips.ts";
 import { Completion } from "./completion.ts";
 import { notify } from "./dialogs.ts";
+import { commitAtCaret, DictationControl } from "./dictation.ts";
 
 export interface NewChatContext {
 	/** Absolute working directory the tab will open in. */
@@ -73,6 +74,8 @@ export class NewChatForm {
 	private readonly folderCard: HTMLElement;
 	private readonly kindSwitch: HTMLElement;
 	private readonly primary: HTMLButtonElement;
+	/** The mic beside the tools (the card is the blank pane's composer). */
+	private dictate!: DictationControl;
 	private readonly sub: HTMLElement;
 	private readonly hint: HTMLElement;
 	private readonly profileValue: HTMLElement;
@@ -153,12 +156,19 @@ export class NewChatForm {
 		// there are no insert-a-character buttons here.
 		const tools = el("div", "nc-tools");
 		const attach = this.tool("clip", "Attach a file", () => void this.attach());
+		// A first prompt is dictated as often as typed: the card is the blank pane,
+		// so the mic has to be here before any session exists. Same contract as the
+		// composer's — ⏎ stops and keeps the words, it never starts the chat.
+		this.dictate = new DictationControl({
+			label: "Dictate your first prompt",
+			commit: (text) => this.commitDictation(text),
+		});
 		const primary = el("button", "nc-btn") as HTMLButtonElement;
 		this.primary = primary;
 		primary.type = "button";
 		primary.append("New chat", svg("arrow-up", "sm"));
 		primary.addEventListener("click", () => this.submit());
-		tools.append(attach, el("span", "nc-spacer"), primary);
+		tools.append(attach, this.dictate.mic, el("span", "nc-spacer"), primary);
 
 		// Attachments are chips, not prompt text: the composer shows what was pasted
 		// or dropped as a thumbnailed chip and leaves the box to the words, and a
@@ -177,7 +187,14 @@ export class NewChatForm {
 			onAttach: (entry) => this.addAttachment(entry.absPath),
 		});
 
-		card.append(this.attachmentsRow, this.textarea, this.completion.atMenu, this.completion.slashMenu, tools);
+		card.append(
+			this.attachmentsRow,
+			this.dictate.row,
+			this.textarea,
+			this.completion.atMenu,
+			this.completion.slashMenu,
+			tools
+		);
 
 		this.folderValue = el("div", "nc-ctx-value");
 		const folderCard = this.ctxCard("Folder", "folder", this.folderValue, () => void this.chooseFolder());
@@ -194,6 +211,10 @@ export class NewChatForm {
 		this.hint = el("div", "nc-hint", "Enter to start a chat · Shift+Enter for newline");
 		root.append(head, this.kindSwitch, card, this.hint, ctxRow);
 		this.textarea.addEventListener("keydown", (event) => {
+			// Dictation first: while words are being heard ⏎ ends the recording and
+			// esc throws it away, so neither may fall through to "start the chat" or
+			// to a completion row. ⌘⇧D toggles from anywhere in the box.
+			if (this.dictate.handleKeydown(event)) return;
 			// The menus take arrows, Enter/Tab and Escape first: a picked row must win
 			// over "start the chat" and over recall.
 			if (this.completion.handleKeydown(event)) {
@@ -535,6 +556,15 @@ export class NewChatForm {
 		this.opts.onPermission?.(mode);
 	}
 
+	/**
+	 * Where a settled transcript lands: at the caret, space-padded, exactly like a
+	 * composer send's text — the card's words become the first prompt.
+	 */
+	private commitDictation(text: string): void {
+		commitAtCaret(this.textarea, text);
+		this.completion.update();
+	}
+
 	private submit(): void {
 		// Attachments alone are a prompt, like a composer send with an empty box.
 		const prompt = this.textarea.value.trim();
@@ -557,6 +587,9 @@ export class NewChatForm {
 		this.textarea.value = "";
 		this.attachments = [];
 		this.endHistoryWalk();
+		// A take still recording belongs to the draft that is being cleared: the
+		// next appearance is a fresh box, so the words go with it.
+		this.dictate.cancel();
 		// The list grew by the prompt just sent, so drop the snapshot and re-read it
 		// the next time the pane shows.
 		this.historyLoaded = false;
@@ -583,6 +616,9 @@ export class NewChatForm {
 			this.closeMenu();
 			this.completion.close();
 			this.endHistoryWalk();
+			// A take that outlived its pane would commit into a box the user can no
+			// longer see: closing the card discards the recording.
+			this.dictate.cancel();
 		}
 		this.root.classList.toggle("newchat-visible", visible);
 		if (visible) {

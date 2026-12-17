@@ -21,7 +21,7 @@
  * found so far — every keystroke used to start (and wait out) a full-store scan.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { SessionListItemDTO } from "../shared/ipc-types.ts";
 
 /* Row shape changed (`kind` joined the row); a cache from before it would list
@@ -30,6 +30,12 @@ const CACHE_VERSION = 2;
 
 /** A scan older than this is replaced in the background; rows stay on screen. */
 export const FRESH_MS = 30_000;
+
+/** A transcript path spelled the way a row spells it (so one file is one key). */
+function pathKey(path: string): string {
+	const full = resolve(path);
+	return process.platform === "win32" ? full.toLowerCase() : full;
+}
 
 /** Partial rows are pushed at most this often while a scan runs. */
 const PARTIAL_PUBLISH_MS = 250;
@@ -147,6 +153,19 @@ export interface SessionListSourceOptions {
 export class SessionListSource {
 	private inFlight: Promise<SessionListItemDTO[]> | null = null;
 	private readonly now: () => number;
+	/**
+	 * Transcripts deleted in this process — path → the epoch at which they went.
+	 *
+	 * A delete cannot be expressed by patching the snapshot alone, because a sweep
+	 * that was already reading the store finishes holding the file, and putting that
+	 * listing back is exactly how a deleted session stayed in the sidebar until a
+	 * force refresh. The ledger is applied to every listing, so no sweep can revive
+	 * the row; a marker retires once a sweep that *started* after the delete lands,
+	 * which keeps a transcript legitimately recreated at the same path (a re-import)
+	 * visible.
+	 */
+	private readonly removed = new Map<string, number>();
+	private epoch = 0;
 
 	constructor(private readonly opts: SessionListSourceOptions) {
 		this.now = opts.now ?? Date.now;
@@ -175,19 +194,43 @@ export class SessionListSource {
 		return this.rescan();
 	}
 
+	/**
+	 * A transcript was deleted: it leaves the snapshot now, and every listing from
+	 * here on — including the one a sweep in flight is about to finish.
+	 */
+	remove(path: string): void {
+		this.removed.set(pathKey(path), (this.epoch += 1));
+		this.opts.cache.patch((items) => this.keep(items));
+		this.rescanInBackground();
+	}
+
 	/** The newest rows without ever scanning (a mutation has just been applied). */
 	peek(): SessionListItemDTO[] | null {
 		const cached = this.opts.cache.get();
 		return cached ? this.patch(cached.items) : null;
 	}
 
+	/** Drop the ledgers' entries — every listing passes through here. */
+	private keep(rows: SessionListItemDTO[]): SessionListItemDTO[] {
+		if (this.removed.size === 0) return rows;
+		return rows.filter((row) => !this.removed.has(pathKey(row.path)));
+	}
+
+	/** Forget markers a sweep begun at `epoch` has already been able to see. */
+	private absorb(epoch: number): void {
+		for (const [path, at] of this.removed) if (at <= epoch) this.removed.delete(path);
+	}
+
 	private patch(rows: SessionListItemDTO[]): SessionListItemDTO[] {
-		return this.opts.patch ? this.opts.patch(rows) : rows;
+		const visible = this.keep(rows);
+		return this.opts.patch ? this.opts.patch(visible) : visible;
 	}
 
 	private rescan(): Promise<SessionListItemDTO[]> {
 		const running = this.inFlight;
 		if (running) return running;
+		// A delete that lands mid-sweep must not be signalled away by that sweep.
+		const startEpoch = this.epoch;
 		// Only a cold store streams: with a snapshot already painted, per-pulse
 		// pushes would just re-render the sidebar a dozen times for nothing.
 		const cold = this.opts.cache.get() === null;
@@ -201,9 +244,11 @@ export class SessionListSource {
 		});
 		const run = scan
 			.then((rows) => {
-				this.opts.cache.put(rows);
-				const patched = this.patch(rows);
+				const kept = this.keep(rows);
+				this.opts.cache.put(kept);
+				const patched = this.patch(kept);
 				this.opts.publish?.(patched, true);
+				this.absorb(startEpoch);
 				return patched;
 			})
 			.finally(() => {

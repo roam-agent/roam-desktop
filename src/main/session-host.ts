@@ -1198,10 +1198,10 @@ export class SessionHost {
 		}
 		const deleted = SessionManager.deleteSession(resolved);
 		if (deleted) {
-			// Drop the row now: the cached listing must not resurrect it while the
-			// next background sweep is still running.
-			this.sessionListCache.patch((items) => items.filter((item) => resolvePath(item.path) !== resolved));
-			this.sessionListSource.rescanInBackground();
+			// Drop the row now *and* keep the next sweep from putting it back: a sweep
+			// already reading the store finished holding this file, and its listing is
+			// what left the session in the sidebar until a force refresh.
+			this.sessionListSource.remove(resolved);
 		}
 		return deleted;
 	}

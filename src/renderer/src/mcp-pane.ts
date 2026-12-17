@@ -22,7 +22,7 @@ import type {
 	McpTargetDTO,
 	ProfilesDataDTO,
 } from "../../shared/ipc-types.ts";
-import { notify } from "./dialogs.ts";
+import { notify, installFocusTrap } from "./dialogs.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
 	const node = document.createElement(tag);
@@ -326,6 +326,7 @@ export function buildMcpPane(): HTMLElement {
 	function openRemoveDialog(server: McpServerDTO): void {
 		const overlay = el("div", "dialog-overlay");
 		const box = el("div", "dialog-box dialog-form");
+		installFocusTrap(box, overlay);
 		box.append(el("div", "dialog-title", "Remove MCP server?"));
 		const where =
 			state.local && state.cwd ? state.snapshot?.paths.project ?? "the project config" : state.snapshot?.paths.global ?? "the agent-dir config";
@@ -359,6 +360,7 @@ export function buildMcpPane(): HTMLElement {
 		const editing = Boolean(server);
 		const overlay = el("div", "dialog-overlay");
 		const box = el("div", "dialog-box dialog-form mcp-dialog");
+		installFocusTrap(box, overlay);
 		box.append(el("div", "dialog-title", editing ? `Edit MCP server "${server?.name}"` : "Add MCP server"));
 
 		const nameInput = el("input", "form-input") as HTMLInputElement;

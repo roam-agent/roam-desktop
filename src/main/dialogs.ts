@@ -7,7 +7,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { WebContents } from "electron";
-import type { PlanReviewDialogChoice, PlusUIDialogHandlers } from "@roam-agent/roam-sdk";
+import type { AskQuestionAnswer, PlanReviewDialogChoice, PlusUIDialogHandlers } from "@roam-agent/roam-sdk";
 import { IPC, type DialogKind, type DialogRequestDTO } from "../shared/ipc-types.ts";
 import { selectFitsPicker } from "../shared/panels.ts";
 
@@ -80,6 +80,20 @@ export class DialogBridge {
 				return answer === true;
 			},
 			input: (title, placeholder) => this.enqueue<string | undefined>(tabId, "input", { title, placeholder }),
+			// ask_user's question card: the rows keep their descriptions and the card
+			// shows which question of the call this is, so a question worth reading
+			// reads like one instead of a list of labels.
+			askQuestion: (question) =>
+				this.enqueue<AskQuestionAnswer | undefined>(tabId, "select", {
+					title: question.question,
+					question: {
+						header: question.header,
+						index: question.index,
+						total: question.total,
+						multiSelect: question.multiSelect,
+						options: question.options.map((option) => ({ label: option.label, description: option.description })),
+					},
+				}),
 			editor: (title, prefill) => this.enqueue<string | undefined>(tabId, "editor", { title, prefill }),
 			planReview: (plan) => {
 				const webContents = this.getWebContents(tabId);

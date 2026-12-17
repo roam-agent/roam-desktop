@@ -2679,6 +2679,190 @@ iframe.diagram-embed-html {
 	cursor: default;
 }
 
+/* ---------------------------------------------------------------- dictation
+   The mic is a draft verb, so it wears the paperclip's shell. Its three states
+   are the three facts it can report: quiet (dim glyph), hearing (`--danger` fill
+   + ring, because the microphone is open *now*), settling (spinner — the mic is
+   closed but the words are not final yet).
+   A refused permission keeps the button, painted as refused: it is the only
+   failure with a door, and the door is the button. */
+.dictate-mic {
+	height: 30px;
+	width: 30px;
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: none;
+	color: var(--text-dim);
+	border: none;
+	border-radius: 50%;
+	cursor: pointer;
+}
+
+.dictate-mic[hidden] {
+	display: none;
+}
+
+.dictate-mic:hover:not(:disabled) {
+	color: var(--text);
+	background: var(--bg-hover);
+}
+
+.dictate-mic[data-state="listening"] {
+	color: var(--danger);
+	background: rgba(248, 113, 113, 0.14);
+	box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.34);
+}
+
+.dictate-mic[data-state="denied"] {
+	color: var(--warn);
+}
+
+/* A build that never declared the usage strings: a permission is not the problem,
+   so the mic is dim rather than amber and wears a thin red ring — the click asks
+   again (a rebuilt app answers) instead of promising a settings pane that cannot
+   help. */
+.dictate-mic[data-state="blocked"] {
+	color: var(--text-dim);
+	box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.34);
+}
+
+/* The mic glyph is swapped for a spinner, never shown beside it. */
+.dictate-mic-spin {
+	display: none;
+}
+
+.dictate-mic[data-state="transcribing"] > svg,
+.dictate-mic[data-state="transcribing"] > .ic {
+	display: none;
+}
+
+.dictate-mic[data-state="transcribing"] .dictate-mic-spin {
+	display: flex;
+}
+
+/* The listening row: one line above the input, so the box never jumps. Its
+   width is the box's width, and the words are the only thing that scrolls. */
+.dictate-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	height: 30px;
+	padding: 0 2px;
+	font-size: 12.5px;
+	line-height: 1;
+	color: var(--text-faint);
+	--lvl: 0;
+}
+
+.dictate-row[hidden] {
+	display: none;
+}
+
+.dictate-dot {
+	flex: 0 0 auto;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--danger);
+	box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.16);
+}
+
+/* Bars read the *microphone level*, not a loop: what they show is what the room
+   is doing, which is the one thing that tells a person the mic is really open. */
+.dictate-wave {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	height: 14px;
+}
+
+.dictate-wave i {
+	width: 2px;
+	height: 100%;
+	border-radius: 1px;
+	background: var(--danger);
+	transform: scaleY(calc(0.22 + var(--lvl) * 0.78));
+	transition: transform 90ms linear;
+}
+
+.dictate-wave i:nth-child(2),
+.dictate-wave i:nth-child(4) {
+	opacity: 0.72;
+}
+
+.dictate-wave i:nth-child(1),
+.dictate-wave i:nth-child(5) {
+	opacity: 0.45;
+}
+
+.dictate-row[data-state="transcribing"] .dictate-wave,
+.dictate-row[data-state="transcribing"] .dictate-dot {
+	display: none;
+}
+
+.dictate-spin {
+	display: none;
+	flex: 0 0 auto;
+	color: var(--text-dim);
+}
+
+.dictate-row[data-state="transcribing"] .dictate-spin {
+	display: flex;
+}
+
+/* Heard, not yet yours: interim words stay quiet until the recognizer settles.
+   They turn to --text only when the session is over and the text is final. */
+.dictate-words {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	color: var(--text-faint);
+}
+
+.dictate-row[data-state="transcribing"] .dictate-words {
+	color: var(--text-dim);
+}
+
+.dictate-time {
+	flex: 0 0 auto;
+	font-variant-numeric: tabular-nums;
+	color: var(--text-faint);
+}
+
+.dictate-act {
+	flex: 0 0 auto;
+	width: 22px;
+	height: 22px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: none;
+	border: none;
+	border-radius: 50%;
+	color: var(--text-dim);
+	cursor: pointer;
+}
+
+.dictate-act:hover {
+	color: var(--text);
+	background: var(--bg-hover);
+}
+
+.dictate-drop:hover {
+	color: var(--danger);
+}
+
+.dictate-row[data-state="transcribing"] .dictate-act {
+	opacity: 0.45;
+	pointer-events: none;
+}
+
 /* Session-actions "⋯" button, same shell as the paperclip. */
 .composer-session-menu {
 	font-size: 15px;
@@ -3220,6 +3404,13 @@ iframe.diagram-embed-html {
 
 .nc-card > .composer-attachments {
 	padding: 10px 16px 0;
+}
+
+/* The card's box carries its own padding, so the listening row states its own:
+   the words start where the placeholder does, not against the card's edge. */
+.nc-card > .dictate-row {
+	height: 34px;
+	padding: 8px 16px 0;
 }
 
 .nc-spacer {
@@ -4642,6 +4833,27 @@ iframe.diagram-embed-html {
 .dialog-editor {
 	min-height: 140px;
 	resize: vertical;
+}
+
+/* A dialog field is the input plus the mic that can fill it: the answer to a
+   question the agent is blocked on is often the longest thing anyone types. */
+.dialog-field {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.dialog-field > .dialog-input {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.dialog-field:has(.dialog-editor) {
+	align-items: flex-end;
+}
+
+.dialog-field .dictate-mic[data-state="denied"] {
+	color: var(--warn);
 }
 
 .form-row {
@@ -6920,3 +7132,301 @@ mark.msg-search-mark-current {
 }
 .sx-pane-body .dialog-btn-danger:hover { background: color-mix(in srgb, var(--danger) 18%, transparent); }
 .sx-pane-body .dialog-btn-primary:hover { background: color-mix(in srgb, var(--accent) 86%, white); color: #0b0f1a; }
+
+/* ask_user's question card (renderer/src/dialogs.ts: renderAskCard)
+   ---------------------------------------------------------------
+   A question is read before it is answered, so the card keeps what the flat
+   select channel throws away: who is asking and where you are in the call
+   (head), every option's one-line description, a RECOMMENDED chip, and an
+   automatic "Other" row that swaps for a typing field. The footer is the
+   prototype's tinted band: key hints on the left, Skip / Answer on the right. */
+.dialog-box-ask {
+	width: min(560px, 92vw);
+	padding: 18px 18px 0;
+	border-radius: 16px;
+}
+
+.ask-head {
+	display: flex;
+	align-items: center;
+	gap: 11px;
+	margin-bottom: 2px;
+}
+
+.ask-glyph {
+	width: 34px;
+	height: 34px;
+	border-radius: 10px;
+	display: grid;
+	place-items: center;
+	flex: 0 0 auto;
+	background: color-mix(in srgb, var(--accent) 14%, transparent);
+	color: var(--accent);
+	border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.dialog-box-ask .dialog-titles {
+	min-width: 0;
+	flex: 1 1 auto;
+}
+
+.dialog-box-ask .dialog-title {
+	font-size: 13.5px;
+	font-weight: 600;
+	color: var(--text);
+	letter-spacing: 0.01em;
+}
+
+.ask-prog {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-top: 3px;
+	font-size: 12px;
+	color: var(--text-dim);
+	min-width: 0;
+}
+
+.ask-who {
+	color: color-mix(in srgb, var(--accent) 82%, var(--text));
+	font-weight: 550;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.ask-sep {
+	color: var(--text-faint);
+}
+
+.ask-what {
+	white-space: nowrap;
+}
+
+.ask-dots {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	flex: 0 0 auto;
+}
+
+.ask-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--border-strong);
+}
+
+.ask-dot-done {
+	background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.ask-dot-on {
+	background: var(--accent);
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.ask-body {
+	padding-top: 12px;
+}
+
+.ask-q {
+	font-size: 15px;
+	line-height: 1.45;
+	color: var(--text);
+	margin: 0 0 12px;
+}
+
+.ask-opts {
+	display: flex;
+	flex-direction: column;
+	gap: 7px;
+}
+
+.ask-opt {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	width: 100%;
+	text-align: left;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: transparent;
+	color: var(--text);
+	font-family: inherit;
+	cursor: pointer;
+	transition: border-color 120ms ease, background 120ms ease;
+}
+
+.ask-opt:hover {
+	border-color: var(--border-strong);
+}
+
+/* The highlight is a pointer, the tick is the answer: moving the highlight
+   must never look like answering (the same rule the read-then-confirm
+   dialogs follow). */
+.ask-opt-active {
+	border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+	background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.ask-opt-on {
+	border-color: color-mix(in srgb, var(--accent) 62%, var(--border));
+	background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+
+.ask-opt-other {
+	border-style: dashed;
+	color: var(--text-dim);
+}
+
+.ask-opt-other:hover {
+	color: var(--text);
+}
+
+.ask-tick {
+	width: 15px;
+	height: 15px;
+	margin-top: 1px;
+	flex: 0 0 auto;
+	border: 1.5px solid var(--border-strong);
+	border-radius: 50%;
+	position: relative;
+}
+
+.ask-tick-box {
+	border-radius: 4px;
+}
+
+.ask-opt-other .ask-tick::after {
+	content: "+";
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	font-size: 11px;
+	line-height: 1;
+	color: var(--text-dim);
+}
+
+.ask-opt-on .ask-tick {
+	border-color: var(--accent);
+	background: var(--accent);
+}
+
+.ask-opt-on .ask-tick::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	display: block;
+	background: none;
+	/* The check is drawn, not typed: a glyph would need its own font metrics. */
+	border: solid var(--bg);
+	border-width: 0 0 1.6px 1.6px;
+	width: 7px;
+	height: 4px;
+	margin: 3px auto 0;
+	transform: rotate(-45deg);
+}
+
+.ask-main {
+	min-width: 0;
+	flex: 1 1 auto;
+}
+
+.ask-name {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 13.5px;
+	color: var(--text);
+	min-width: 0;
+}
+
+.ask-chip {
+	font-size: 9px;
+	font-weight: 600;
+	letter-spacing: 0.07em;
+	text-transform: uppercase;
+	padding: 2px 6px;
+	border-radius: 4px;
+	color: color-mix(in srgb, var(--accent) 88%, var(--text));
+	background: color-mix(in srgb, var(--accent) 12%, transparent);
+	border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+	white-space: nowrap;
+}
+
+.ask-desc {
+	font-size: 12.5px;
+	line-height: 1.4;
+	color: var(--text-dim);
+	margin-top: 3px;
+}
+
+/* The Other row becomes the field it opened: same slot, so the card never
+   grows a second place to type. */
+.ask-field {
+	margin: 0;
+	padding: 0 4px 0 10px;
+	border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border));
+	border-radius: 10px;
+	background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.ask-field .ask-input {
+	flex: 1 1 auto;
+	min-width: 0;
+	border: none;
+	background: transparent;
+	padding: 11px 0;
+	font-size: 13.5px;
+	outline: none;
+}
+
+.ask-field .ask-input:focus {
+	outline: none;
+}
+
+/* Words arriving from the recognizer, before they are a settled answer: legible
+   but visibly provisional, so they never read as something already typed. */
+.ask-field .ask-input-live {
+	color: color-mix(in srgb, var(--text) 72%, var(--accent));
+	font-style: italic;
+}
+
+.ask-foot {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 16px -18px 0;
+	padding: 10px 18px;
+	border-top: 1px solid var(--border);
+	background: var(--bg-input);
+	border-radius: 0 0 16px 16px;
+}
+
+.ask-hints {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	margin-right: auto;
+	font-size: 11.5px;
+	color: var(--text-faint);
+	min-width: 0;
+}
+
+.ask-hints kbd {
+	font-family: inherit;
+	font-size: 10.5px;
+	padding: 1px 4px;
+	border-radius: 4px;
+	border: 1px solid var(--border);
+	color: var(--text-dim);
+	background: var(--bg);
+}
+
+.ask-hint-sep {
+	color: var(--text-faint);
+	opacity: 0.6;
+}

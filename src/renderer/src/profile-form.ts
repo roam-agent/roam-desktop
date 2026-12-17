@@ -19,6 +19,7 @@
 
 import type { AuthPromptDTO, ProfileAuthStatusDTO, ProfileDTO, ProfileModelOptionDTO } from "../../shared/ipc-types.ts";
 import { attachModelPicker, closeModelPickers, createModelField, openModelRowMenu } from "./model-picker.ts";
+import { installFocusTrap } from "./dialogs.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
 	const node = document.createElement(tag);
@@ -513,6 +514,7 @@ export class ProfileForm {
 		const box = el("div", "dialog-box dialog-form");
 		box.append(el("div", "dialog-title", title));
 		overlay.append(box);
+		installFocusTrap(box, overlay);
 		this.root.append(overlay);
 		return { overlay, box, dismiss: () => overlay.remove() };
 	}
@@ -524,6 +526,7 @@ export class ProfileForm {
 		this.dismissAuthPrompt(prompt.requestId);
 		const overlay = el("div", "dialog-overlay");
 		const box = el("div", "dialog-box dialog-form auth-prompt-box");
+		installFocusTrap(box, overlay);
 		box.append(el("div", "dialog-title", "Provider sign-in"));
 		box.append(el("div", "dialog-message", prompt.message));
 

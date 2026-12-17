@@ -7,6 +7,8 @@
 // it must be tracked.
 
 import { build, context } from "esbuild";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { cp } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
@@ -80,5 +82,64 @@ if (watch) {
 	await Promise.all(targets.map((t) => build(t)));
 	// Runtime assets (app icon) resolved relative to dist/main.js.
 	await cp(resolve(root, "assets"), resolve(root, "dist/assets"), { recursive: true });
+	await buildDictationHelper();
 	console.log("[build] done");
+}
+
+// The dictation engine is a child process, so it ships as a file next to
+// dist/main.js rather than inside the bundle.
+//
+// macOS gets a compiled Swift binary: Speech.framework cannot be reached from
+// JavaScript, and compiling at build time means the app never asks the user for
+// Xcode. A machine without the toolchain still builds an app that runs — the
+// mic simply reports why it is unavailable, which is what an unavailable
+// control should do. Windows ships the PowerShell script as-is: System.Speech is
+// already on every machine and needs no build step.
+async function buildDictationHelper() {
+	const outDir = resolve(root, "dist/bin");
+	mkdirSync(outDir, { recursive: true });
+	await cp(
+		resolve(root, "native/dictation/win/roam-stt.ps1"),
+		resolve(outDir, "roam-stt.ps1"),
+	);
+
+	if (process.platform !== "darwin") return;
+	const src = resolve(root, "native/dictation/swift/main.swift");
+	const out = resolve(outDir, "roam-stt");
+	// Without an explicit target swiftc stamps the build machine's macOS version
+	// into LC_BUILD_VERSION, and dyld then refuses the helper on anything older —
+	// the renderer reads a helper that cannot start as "no engine" and hides the
+	// mic. Pin it to the oldest macOS the app itself supports (LSMinimumSystemVersion).
+	const arch = process.arch === "arm64" ? "arm64" : "x86_64";
+	const target = process.env.ROAM_STT_TARGET || `${arch}-apple-macosx11.0`;
+	try {
+		execFileSync(
+			"swiftc",
+			[
+				"-swift-version",
+				"5",
+				"-O",
+				"-target",
+				target,
+				"-o",
+				out,
+				src,
+				"-framework",
+				"Speech",
+				"-framework",
+				"AVFoundation",
+			],
+			{ stdio: ["ignore", "ignore", "inherit"] },
+		);
+		chmodSync(out, 0o755);
+		console.log("[build] compiled dist/bin/roam-stt");
+	} catch (err) {
+		// Keep an older binary if one is there; a missing one degrades to "the mic
+		// is not drawn", never to a broken click.
+		const reason = err instanceof Error ? err.message : String(err);
+		console.warn(`[build] speech helper not compiled (${reason.split("\n")[0]})`);
+		if (!existsSync(out)) {
+			console.warn("[build] dictation will be unavailable until swiftc is installed (xcode-select --install)");
+		}
+	}
 }

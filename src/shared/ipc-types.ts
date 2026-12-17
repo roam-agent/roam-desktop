@@ -527,6 +527,28 @@ export interface SessionStatusDTO {
 
 export type DialogKind = "select" | "confirm" | "input" | "editor" | "planReview";
 
+/** One row of a described question card (ask_user). */
+export interface AskOptionDTO {
+	/** The answer this row gives; a trailing "(Recommended)" is drawn as a chip. */
+	label: string;
+	/** One line under the label: what picking it means. */
+	description?: string;
+}
+
+/**
+ * A question with reading in it: keep the rows' descriptions and the call's
+ * progress instead of flattening the question to a list of labels.
+ */
+export interface AskQuestionDTO {
+	/** The tool's short header chip, e.g. "Import mode". */
+	header: string;
+	options: AskOptionDTO[];
+	/** 1-based position, and how many questions the call asks. */
+	index?: number;
+	total?: number;
+	multiSelect?: boolean;
+}
+
 export interface DialogRequestDTO {
 	tabId: string;
 	requestId: string;
@@ -534,6 +556,8 @@ export interface DialogRequestDTO {
 	title: string;
 	/** select options */
 	options?: string[];
+	/** select questions that carry reading (ask_user): drawn as the question card */
+	question?: AskQuestionDTO;
 	/** confirm message */
 	message?: string;
 	/** input placeholder / editor prefill */
@@ -561,6 +585,49 @@ export interface ListDirResultDTO {
 	entries: DirEntryDTO[];
 	/** True when the listing was capped (dirs first, then files, alphabetical). */
 	truncated: boolean;
+}
+
+/**
+ * Why the OS recognizer cannot be offered here. Every reason is a sentence the
+ * renderer can show; only `denied` has an action (open the privacy pane).
+ */
+export type DictationUnavailableReason =
+	| "unsupported-platform"
+	| "no-engine"
+	| "usage-description"
+	| "denied"
+	| "no-recognizer"
+	| "no-ondevice-model";
+
+export interface DictationStatusDTO {
+	available: boolean;
+	reason?: DictationUnavailableReason;
+	message?: string;
+	/** The locale the recognizer runs in, e.g. "en-US". */
+	locale?: string;
+	/** True when recognition happens on this machine (no audio leaves it). */
+	onDevice?: boolean;
+	/** The app-wide microphone: set while any box is dictating. */
+	busy?: { owner: string } | null;
+}
+
+/**
+ * One dictation session, pushed to every window. `owner` is the renderer's
+ * token for the box that started it (`<surface>:<seq>`); a box ignores events
+ * it did not start, so a stop in one composer cannot paint over another.
+ *
+ * `phase` only ever moves forward: `listening` (the mic is open, `text` is
+ * interim and dimmed) → `transcribing` (the mic is closed, the recognizer is
+ * settling the last words) → `idle` (nothing is running; `text` is the
+ * transcript to commit, empty when it was discarded or failed).
+ */
+export interface DictationEventDTO {
+	owner: string;
+	phase: "listening" | "transcribing" | "idle";
+	text: string;
+	/** 0..1 input level while listening, for the wave bars. */
+	level?: number;
+	error?: { code: string; message: string } | null;
 }
 
 /** App-wide theme preference, mirrored by the main-process settings store. */
@@ -821,6 +888,16 @@ export const IPC = {
 		mcpLogin: "mcp:login",
 		mcpLogout: "mcp:logout",
 		mcpCredentials: "mcp:credentials",
+		/** Whether the OS recognizer is usable here (probes the helper, no prompt). */
+		dictationStatus: "dictation:status",
+		/** Open the mic for one owner; resolves the status (a refusal carries the reason). */
+		dictationStart: "dictation:start",
+		/** Close the mic and keep the words: the transcript arrives as an `idle` event. */
+		dictationStop: "dictation:stop",
+		/** Close the mic and throw the words away. */
+		dictationCancel: "dictation:cancel",
+		/** System Settings › Privacy, on the pane that can fix a denial. */
+		dictationSettings: "dictation:openSettings",
 	},
 	push: {
 		sessionEvent: "session:event",
@@ -850,6 +927,8 @@ export const IPC = {
 		sessionsRows: "sessions:rows",
 		/** Search matches for one query: partial while the sweep runs, then final. */
 		sessionsSearch: "sessions:search",
+		/** One dictation session's live state (listening → transcribing → idle). */
+		dictationEvent: "dictation:event",
 	},
 } as const;
 
@@ -1145,6 +1224,26 @@ export interface PiApi {
 	mcpLogout(name: string, target: McpTargetDTO): Promise<boolean>;
 	/** Stored OAuth records for the target's agent dir (no token material). */
 	mcpCredentials(target: McpTargetDTO): Promise<McpCredentialDTO[]>;
+	/**
+	 * Can this machine dictate? Probes the helper without prompting for
+	 * permission (the prompt belongs to the first real listen, which is a
+	 * deliberate click). Cached briefly main-side.
+	 */
+	dictationStatus(): Promise<DictationStatusDTO>;
+	/**
+	 * Open the microphone for `owner`. Rejects nothing: a refusal comes back as a
+	 * status with `available: false` and a `reason`, because "you cannot dictate"
+	 * is a state to paint, not an exception to catch. `text` then streams through
+	 * `onDictationEvent`.
+	 */
+	dictationStart(owner: string, locale?: string): Promise<DictationStatusDTO>;
+	/** Stop listening and keep the words; the transcript lands in an `idle` event. */
+	dictationStop(owner: string): Promise<void>;
+	/** Stop listening and discard the words: the draft is left exactly as it was. */
+	dictationCancel(owner: string): Promise<void>;
+	/** Open System Settings on the Privacy pane that can undo a denial. */
+	openDictationSettings(which: "microphone" | "speech"): Promise<void>;
+	onDictationEvent(cb: (event: DictationEventDTO) => void): () => void;
 	onMenuAction(cb: (action: MenuActionDTO) => void): () => void;
 	onAuthPrompt(cb: (prompt: AuthPromptDTO) => void): () => void;
 	/** The SDK resolved a prompt out-of-band (e.g. OAuth callback beat manual code). */

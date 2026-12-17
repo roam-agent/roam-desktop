@@ -16,6 +16,7 @@ import { IPC, type CommandDTO, type CompactionPatch, type DirEntryDTO, type List
 import { LoginBridge } from "./auth-bridge.ts";
 import { openInNewTab } from "./browser-link.ts";
 import { DialogBridge } from "./dialogs.ts";
+import { attachDictation, openDictationSettings } from "./dictation.ts";
 import { EXTRA_BIN_DIRS, listAvailableEditors, openInEditor } from "./editor.ts";
 import { buildApplicationMenu, setFileTreeMenuEnabled } from "./menu.ts";
 import { McpStore } from "./mcp.ts";
@@ -215,6 +216,8 @@ const packageStore = new PackageStore(
 // MCP server maintenance (Settings → MCP pane). The store is stateless apart
 // from its write queue: reads always re-resolve the target's two config files.
 const mcpStore = new McpStore((profile) => profileStore.resolveAgentDir(profile ?? null).agentDir);
+/** One recognizer for the whole app: there is one microphone. */
+const dictation = attachDictation();
 // A successful package install/remove/update only affects sessions created
 // afterwards (extensions load/bind at session creation), so the main window
 // (which owns the tabs) is notified and offers to restart its open sessions.
@@ -940,6 +943,14 @@ function registerIpc(): void {
 	ipcMain.handle(IPC.invoke.mcpLogin, (_e, name: string, target: McpTargetDTO) => mcpStore.login(name, target));
 	ipcMain.handle(IPC.invoke.mcpLogout, (_e, name: string, target: McpTargetDTO) => mcpStore.logout(name, target));
 	ipcMain.handle(IPC.invoke.mcpCredentials, (_e, target: McpTargetDTO) => mcpStore.credentials(target));
+
+	// Dictation (composer mic + any dialog field). The OS owns the recognizer, so
+	// every call here is a probe or a spawn; the words come back as pushed events.
+	ipcMain.handle(IPC.invoke.dictationStatus, () => dictation.status());
+	ipcMain.handle(IPC.invoke.dictationStart, (_e, owner: string, locale?: string) => dictation.start(owner, locale));
+	ipcMain.handle(IPC.invoke.dictationStop, (_e, owner: string) => dictation.stop(owner));
+	ipcMain.handle(IPC.invoke.dictationCancel, (_e, owner: string) => dictation.cancel(owner));
+	ipcMain.handle(IPC.invoke.dictationSettings, (_e, which: "microphone" | "speech") => openDictationSettings(which));
 }
 
 // Dev runner (scripts/dev.mjs) signals renderer/preload rebuilds via SIGUSR1.
@@ -1006,6 +1017,9 @@ app.on("before-quit", (e) => {
 	}
 	quitting = true;
 	e.preventDefault();
+	// The recognizer is a child process holding the microphone: kill it before the
+	// app goes away, or the OS keeps a listening indicator alive after quit.
+	dictation.dispose();
 	void (async () => {
 		try {
 			await Promise.race([sessionHost.disposeAll(), new Promise((resolve) => setTimeout(resolve, 5000))]);

@@ -28,6 +28,7 @@ const SPRITE = `		<svg class="sprite" aria-hidden="true" focusable="false">
 				<symbol id="i-bot" viewBox="0 0 24 24"><rect x="4.2" y="8.2" width="15.6" height="11" rx="3.2"/><path d="M12 4.8v3.4"/><circle cx="9.3" cy="13.2" r="1"/><circle cx="14.7" cy="13.2" r="1"/><path d="M9.6 16.4h4.8"/></symbol>
 				<symbol id="i-code" viewBox="0 0 24 24"><path d="M9 7l-5 5 5 5"/><path d="M15 7l5 5-5 5"/></symbol>
 		<symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v6M15 3v6"/><path d="M6 9h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6z"/><path d="M12 18v3"/></symbol>
+		<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2.8" width="6" height="11.4" rx="3"/><path d="M6.4 11.6a5.6 5.6 0 0 0 11.2 0"/><path d="M12 17.2v3.6M9 20.8h6"/></symbol>
 		<symbol id="i-message" viewBox="0 0 24 24"><path d="M20.8 11.4a8.6 8.6 0 0 1-12.6 7.5L3.6 20.4l1.5-4.5a8.6 8.6 0 1 1 15.7-4.5Z"/></symbol>
 		<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.7 19 6.3v5.3c0 4.2-2.9 7.5-7 8.9-4.1-1.4-7-4.7-7-8.9V6.3z"/><path d="M9.3 12.1 11.3 14l3.5-3.6"/></symbol>
 				<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5l-4-4"/></symbol>

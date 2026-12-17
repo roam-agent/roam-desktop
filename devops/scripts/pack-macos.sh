@@ -127,6 +127,10 @@ cat > "$APP_PATH/Contents/Info.plist" <<EOF
 	<true/>
 	<key>LSMinimumSystemVersion</key>
 	<string>11.0</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>$APP_NAME listens only while you hold the mic in the composer, and stops the moment you do not.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>$APP_NAME turns what the microphone hears into words in the box you are typing in.</string>
 </dict>
 </plist>
 EOF
