@@ -8,6 +8,10 @@ name: Publish Release
 on:
   push:
     branches: [main]
+  # Manual re-cut on demand. A failed run cannot be retried with `gh run rerun`
+  # once the script itself changed (a rerun replays the commit's old script), so
+  # the repair path is a dispatch on current main.
+  workflow_dispatch:
 
 # gh release create, the server-side tag it creates, and the version-bump push
 # back to main all need write access to contents.
@@ -23,11 +27,11 @@ concurrency:
 
 jobs:
   publish:
-    # The script's post-publish commit is titled "Release v<version>". Skip it so
-    # a push can never chain into another publish (pushes made with GITHUB_TOKEN
+    # The script's version commit is titled "Release v<version>". Skip it so a
+    # push can never chain into another publish (pushes made with GITHUB_TOKEN
     # don't trigger workflows anyway — this guards manual pushes of a release
     # commit, and any future switch to a PAT or app token).
-    if: ${{ github.event.head_commit != null && !startsWith(github.event.head_commit.message, 'Release v') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.head_commit != null && !startsWith(github.event.head_commit.message, 'Release v')) }}
     # macOS rather than ubuntu: pack-macos.sh needs hdiutil/codesign with the
     # local Electron distribution, and pack-windows.sh cross-packs the MSI
     # through msitools' wixl (the official WiX toolset doesn't run here).
@@ -79,8 +83,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      # Bump mode: npm version patch → pack → gh release create v<version> with
-      # both artifacts → commit "Release v<version>" → push.
+      # Bump mode: npm version patch (stepping past versions already published) →
+      # pack → commit "Release v<version>" and push it (rebase-and-retry if main
+      # moved) → gh release create v<version> with both artifacts.
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

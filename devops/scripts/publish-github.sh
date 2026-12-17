@@ -1,7 +1,7 @@
 #!/bin/bash
 # Publishes roam-desktop installation packs (macOS DMG + Windows MSI) as a
-# GitHub release, bumping the package version first and committing the bump
-# after a successful publish.
+# GitHub release, bumping the package version first and pushing the version
+# commit before the release exists (see the invariant below).
 #
 # Usage:
 #   devops/scripts/publish-github.sh                # bump patch (0.1.0 → 0.1.1) + publish
@@ -18,15 +18,21 @@
 #   1. Guard: clean tree (or a version-only pre-bump with keep), gh
 #      authenticated, no file: deps (dependencies must carry registry specs).
 #   2. npm version <bump> --no-git-tag-version (working tree only; skipped
-#      for keep).
+#      for keep), stepping past any version that already has a tag or release
+#      upstream — that is what makes a stopped publish self-healing.
 #   3. pack-macos.sh + pack-windows.sh → release/Roam-<version>.dmg and
 #      release/Roam-<version>-win-x64.msi.
-#   4. Push HEAD if the remote lacks it (gh tags the target server-side, so
-#      the commit must exist there), then gh release create v<version> with
-#      both artifacts + auto-generated notes.
-#   5. Commit the package.json/package-lock.json version change and push (when
-#      there is one); the v<version> tag (created by gh in step 4) sits on the
-#      pre-bump commit.
+#   4. Commit the package.json/package-lock.json version change as
+#      "Release v<version>" and push it — rebasing onto a newer main and
+#      retrying if another push landed mid-run — so the version commit can
+#      never be stranded behind a release.
+#   5. gh release create v<version> with both artifacts + auto-generated notes;
+#      the tag sits on the version commit pushed in step 4.
+#
+# Invariant: the version commit reaches main BEFORE the release exists. The old
+# order (release first) could publish a release whose version never landed on
+# main when the post-publish push was rejected, and every later run then bumped
+# to that same taken version and died on `gh release create`.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -43,7 +49,9 @@ for arg in "$@"; do
 		--dry-run) DRY_RUN=1 ;;
 		keep | patch | minor | major | premajor | preminor | prepatch | prerelease) BUMP="$arg" ;;
 		-h | --help)
-			sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+			# The usage block and flow notes are the script's leading comment header;
+			# stop at the first non-comment line so the help text cannot drift.
+			awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
 			exit 0
 			;;
 		*)
@@ -90,6 +98,14 @@ is_version_only_bump() {
 	' >/dev/null 2>&1
 }
 
+# Succeeds when v$1 is already published upstream. The tag alone is enough to
+# make `gh release create` fail, and a release can exist while the local
+# checkout has no tag for it, so both are checked.
+version_taken() {
+	git ls-remote --exit-code --tags origin "refs/tags/v$1" >/dev/null 2>&1 ||
+		gh release view "v$1" >/dev/null 2>&1
+}
+
 # --- guards (both modes) ----------------------------------------------------
 FILE_DEPS="$(node -p "const d=require('$ROOT/package.json').dependencies||{};Object.entries(d).filter(([,s])=>String(s).startsWith('file:')).map(([n])=>n).join(' ')")"
 if [ -n "$FILE_DEPS" ]; then
@@ -125,6 +141,19 @@ elif [ "$BUMP" = "keep" ]; then
 else
 	echo "[publish] bumping version ($BUMP)…"
 	VERSION="$(npm version "$BUMP" --no-git-tag-version | tr -d '\r\n=' | sed 's/^v//')"
+	SKIPPED=""
+	for _ in $(seq 1 20); do
+		version_taken "$VERSION" || break
+		SKIPPED="$SKIPPED v$VERSION"
+		VERSION="$(npm version patch --no-git-tag-version | tr -d '\r\n=' | sed 's/^v//')"
+	done
+	if [ -n "$SKIPPED" ]; then
+		echo "[publish] already published upstream:$SKIPPED — publishing v$VERSION instead"
+	fi
+	if version_taken "$VERSION"; then
+		echo "[publish] refusing to publish: v$VERSION is taken upstream too; is another publish still running?" >&2
+		exit 1
+	fi
 	echo "[publish] publishing v$VERSION"
 fi
 
@@ -148,30 +177,65 @@ if [ "$DRY_RUN" -eq 1 ]; then
 	exit 0
 fi
 
-# --- release ----------------------------------------------------------------
-# gh creates the v<version> tag server-side at --target, so that commit must
-# already exist on the remote — push first when local history is ahead of it
-# (a stale origin ref just makes this push fail loudly on non-fast-forward).
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
-if [ "$BRANCH" = "HEAD" ] || ! git merge-base --is-ancestor HEAD "origin/$BRANCH" 2>/dev/null; then
-	echo "[publish] HEAD is not on origin/$BRANCH yet; pushing before creating the release…"
-	git push origin HEAD
+if [ "$BRANCH" = "HEAD" ]; then
+	echo "[publish] refusing to publish from a detached HEAD: there is no branch to push the version commit to" >&2
+	exit 1
 fi
 
-echo "[publish] creating GitHub release v${VERSION}…"
-gh release create "v$VERSION" "$DMG" "$MSI" \
-	--title "$APP_NAME $VERSION" \
-	--generate-notes \
-	--target "$(git rev-parse HEAD)"
+# Pushes, rebasing onto a newer main and retrying when another push landed
+# between checkout and here. The bump is already committed, so the rebase runs
+# with a clean tree; a rebase that brings in somebody else's version stops here
+# rather than shipping a release whose name disagrees with package.json.
+push_with_retry() {
+	local attempt=1 max=4 now
+	while :; do
+		git push origin "HEAD:refs/heads/$BRANCH" && return 0
+		if [ "$attempt" -ge "$max" ]; then
+			echo "[publish] push to origin/$BRANCH failed after $attempt attempts" >&2
+			return 1
+		fi
+		echo "[publish] push rejected; rebasing onto origin/$BRANCH and retrying ($attempt/$max)…" >&2
+		git fetch --quiet origin "$BRANCH"
+		if ! git rebase "origin/$BRANCH"; then
+			git rebase --abort 2>/dev/null || true
+			echo "[publish] rebase onto origin/$BRANCH failed; resolve it, then re-run" >&2
+			return 1
+		fi
+		now="$(node -p "require('$ROOT/package.json').version")"
+		if [ "$now" != "$VERSION" ]; then
+			echo "[publish] another publish took v$now during the rebase; re-run to publish the next version" >&2
+			return 1
+		fi
+		attempt=$((attempt + 1))
+	done
+}
 
-# --- post-publish commit ----------------------------------------------------
+# --- version commit ---------------------------------------------------------
+# Committed and pushed BEFORE the release exists: gh tags --target server-side,
+# so the version commit has to be on the remote anyway, and pushing it first is
+# what keeps a release from existing without its version on main.
 git add package.json package-lock.json
 if git diff --cached --quiet; then
 	echo "[publish] version files already committed at $VERSION; nothing to commit"
 else
 	echo "[publish] committing version bump…"
 	git commit -m "Release v$VERSION"
-	git push origin HEAD
+fi
+
+if ! push_with_retry; then
+	echo "[publish] nothing was published: the version commit did not reach origin/$BRANCH" >&2
+	exit 1
+fi
+
+# --- release ----------------------------------------------------------------
+echo "[publish] creating GitHub release v${VERSION}…"
+if ! gh release create "v$VERSION" "$DMG" "$MSI" \
+	--title "$APP_NAME $VERSION" \
+	--generate-notes \
+	--target "$(git rev-parse HEAD)"; then
+	echo "[publish] release creation failed, but the version commit is on main: re-run with 'keep' to publish v$VERSION, or let the next push cut the next patch" >&2
+	exit 1
 fi
 git fetch --tags --quiet
 
