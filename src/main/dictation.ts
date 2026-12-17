@@ -17,7 +17,7 @@
  */
 
 import { app, BrowserWindow, shell } from "electron";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,8 +51,145 @@ interface ActiveSession {
 	settled: boolean;
 }
 
-function localeArg(): string {
-	return process.env.ROAM_STT_LOCALE || app.getLocale() || "en-US";
+const MAC_DICTATION_PREFS = "com.apple.speech.recognition.AppleSpeechRecognition.prefs";
+
+/** `zh_CN` / `en_US` → `zh-CN` / `en-US`: Apple's prefs spell the region the other way round. */
+function bcp47(id: string): string {
+	return id.trim().replace(/_/g, "-");
+}
+
+function readMacPref(key: string): string | null {
+	if (process.platform !== "darwin") return null;
+	try {
+		// `defaults` rather than the plist file: cfprefsd may not have flushed it.
+		return execFileSync("/usr/bin/defaults", ["read", MAC_DICTATION_PREFS, key], { encoding: "utf8", timeout: 1500 }).trim();
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The languages macOS itself is set up to dictate in, preferred first.
+ *
+ * System Settings → Keyboard → Dictation → Languages writes
+ * `DictationIMPreferredLanguageIdentifiers`, and the language dictation is in
+ * right now is `DictationIMLocaleIdentifier`. It is the only place on the
+ * machine that answers "what language does this person speak into a mic", which
+ * is exactly the question the recognizer needs answered.
+ */
+export function macDictationLanguages(read: (key: string) => string | null = readMacPref): string[] {
+	// An array comes back as `(\n    zh_CN,\n    en_US\n)`, a scalar bare.
+	const parse = (raw: string | null): string[] => (raw ?? "").match(/[A-Za-z]{2,3}[-_][A-Za-z0-9]{2,8}/g) ?? [];
+	const langs: string[] = [];
+	for (const id of [...parse(read("DictationIMPreferredLanguageIdentifiers")), ...parse(read("DictationIMLocaleIdentifier"))]) {
+		const tag = bcp47(id);
+		if (!langs.includes(tag)) langs.push(tag);
+	}
+	return langs;
+}
+
+let systemLocaleCache: { at: number; locale: string } | null = null;
+
+/** The OS's first dictation language; a Settings change is picked up within a minute. */
+function systemDictationLocale(): string {
+	if (process.platform !== "darwin") return "";
+	if (!systemLocaleCache || Date.now() - systemLocaleCache.at > 60_000) {
+		systemLocaleCache = { at: Date.now(), locale: macDictationLanguages()[0] ?? "" };
+	}
+	return systemLocaleCache.locale;
+}
+
+/**
+ * SFSpeechRecognizer/System.Speech locale for this take — why Chinese dictation
+ * worked on Windows and not on macOS.
+ *
+ * Windows hands the job to the single recognizer the machine installed, so a
+ * Chinese language pack means Chinese speech whatever locale is asked for.
+ * macOS has ~60 recognizers and refuses none of them: `app.getLocale()` on a Mac
+ * set to "English (China)" answers `en-CN`, which is in no recognizer list at
+ * all, and the recognizer quietly listened in English — Chinese speech came back
+ * as English word salad. So the language is asked for where it is known, in
+ * order: an explicit override, the language picked in Settings, the dictation
+ * language the OS is set up for, then the app locale. The helper maps whatever
+ * this answers onto a recognizer it actually has (`resolveLocale` in
+ * native/dictation/swift/main.swift).
+ */
+function localeArg(picked?: string): string {
+	const override = (process.env.ROAM_STT_LOCALE ?? "").trim();
+	if (override) return bcp47(override);
+	const chosen = (picked ?? "").trim();
+	if (chosen && chosen !== "auto") return bcp47(chosen);
+	return bcp47(systemDictationLocale() || app.getLocale() || "en-US");
+}
+
+/**
+ * Cap on how many languages one take may be probed in. Each candidate costs a
+ * probe over the first seconds of speech, so a machine set up for five languages
+ * would make the first word late; four covers "the languages I actually speak"
+ * without ever being felt.
+ */
+const MAX_LOCALES = 4;
+
+/**
+ * Every language this take may be spoken in, most likely first.
+ *
+ * A recognizer handed the wrong language does not fail — it returns
+ * phonetically plausible nonsense ("Niihau was she drunk Gordon woman" for
+ * Mandarin), which is exactly how Chinese dictation "worked" on Windows (one
+ * installed pack, so no choice to get wrong) and produced English word salad on
+ * macOS (sixty recognizers, none of them refused). So the take is not guessed
+ * once: the helper is handed the languages this machine is set up for and
+ * probes the audio in each (`--locales`), then listens in the one that heard
+ * words. The order is only a hint about which is most likely, and the first
+ * entry is what `resolvedLocale()` reports.
+ */
+function localeCandidates(picked?: string): string[] {
+	const override = (process.env.ROAM_STT_LOCALE ?? "").trim();
+	if (override) return [bcp47(override)];
+	const chosen = (picked ?? "").trim();
+	// A pinned pick is an answer, not a hint: it is the only candidate.
+	if (chosen && chosen !== "auto") return [bcp47(chosen)];
+	const out: string[] = [];
+	const add = (raw: string): void => {
+		const tag = bcp47(raw);
+		if (!tag || out.includes(tag)) return;
+		out.push(tag);
+	};
+	// System Settings → Dictation → Languages is the person's own answer to
+	// "what do I speak into a mic"; the system languages cover the rest of how
+	// this Mac is used.
+	for (const id of macDictationLanguages()) add(id);
+	for (const id of preferredSystemLanguages()) add(id);
+	add(app.getLocale() || "en-US");
+	return out.slice(0, MAX_LOCALES);
+}
+
+/** What else this Mac is set to, newest Electron only. */
+function preferredSystemLanguages(): string[] {
+	const read = (app as unknown as { getPreferredSystemLanguages?: () => string[] }).getPreferredSystemLanguages;
+	if (typeof read !== "function") return [];
+	try {
+		return read.call(app) ?? [];
+	} catch {
+		return [];
+	}
+}
+
+/** Locales the OS recognizer knows, for the Settings picker: only the helper knows them. */
+function parseHelperLocales(out: string): string[] {
+	const ids: string[] = [];
+	for (const line of out.split("\n")) {
+		const text = line.replace(/^\uFEFF/, "").trim();
+		if (!text) continue;
+		try {
+			const event = JSON.parse(text) as { type?: string; locales?: unknown };
+			if (event.type !== "locales" || !Array.isArray(event.locales)) continue;
+			for (const id of event.locales) if (typeof id === "string" && id) ids.push(id);
+		} catch {
+			/* a stray line is not a locale list */
+		}
+	}
+	return ids;
 }
 
 function helperPath(): string | null {
@@ -81,15 +218,64 @@ export class Dictation {
 	 *  so the renderer hides the mic instead of offering a broken button. */
 	private aborted: DictationUnavailableReason | null = null;
 
-	constructor(private readonly push: (event: DictationEventDTO) => void) {}
+	constructor(
+		private readonly push: (event: DictationEventDTO) => void,
+		/** The dictation language picked in Settings, or `auto`. */
+		private readonly pickedLocale: () => string | undefined = () => undefined,
+	) {}
+
+	/** The locale this take will listen in: Settings' pick, else the OS's own. */
+	private locale(requested?: string): string {
+		return localeArg(requested?.trim() || this.pickedLocale());
+	}
+
+	/**
+	 * The languages the OS recognizer has, for the Settings picker. Only the
+	 * helper can answer this (Speech.framework's list, System.Speech's installed
+	 * packs), so it is spawned once per ask and cached by the caller.
+	 */
+	async locales(): Promise<string[]> {
+		const bin = helperPath();
+		if (!bin || (process.platform !== "darwin" && process.platform !== "win32")) return [];
+		const { command, args } = helperCommand(bin, [process.platform === "win32" ? "-List" : "--list"]);
+		return new Promise((resolve) => {
+			const child = spawn(command, args, { stdio: ["ignore", "pipe", "ignore"] });
+			let out = "";
+			const timer = setTimeout(() => {
+				child.kill();
+				resolve([]);
+			}, 5000);
+			child.stdout?.on("data", (chunk: Buffer) => (out += chunk.toString("utf8")));
+			child.on("error", () => {
+				clearTimeout(timer);
+				resolve([]);
+			});
+			child.on("exit", () => {
+				clearTimeout(timer);
+				resolve(parseHelperLocales(out));
+			});
+		});
+	}
+
+	/** The locale a take would listen in right now — what Settings shows. */
+	resolvedLocale(): string {
+		return this.locale();
+	}
+
+	/** A new dictation language invalidates what the last probe learned about the old one. */
+	refreshProbe(): void {
+		this.probe = null;
+		systemLocaleCache = null;
+	}
 
 	// -- capability ---------------------------------------------------------
 
 	async status(): Promise<DictationStatusDTO> {
+		const candidates = localeCandidates(this.pickedLocale());
 		if (FAKE_WORDS.length) {
 			return FAKE_FAIL
 				? { available: false, reason: FAKE_FAIL as DictationUnavailableReason, message: "simulated failure" }
-				: { available: true, locale: localeArg(), onDevice: true, busy: this.busy() };
+				: { available: true, locale: this.locale(), locales: candidates, onDevice: true, busy: this.busy() };
 		}
 		if (process.platform !== "darwin" && process.platform !== "win32") {
 			return { available: false, reason: "unsupported-platform", message: "the OS has no speech recognizer here" };
@@ -102,7 +288,7 @@ export class Dictation {
 		if (this.probe && Date.now() - this.probe.at < 5000) return { ...this.probe.status, busy: this.busy() };
 
 		const result = await this.runProbe(bin);
-		this.probe = { at: Date.now(), status: result };
+		this.probe = { at: Date.now(), status: { ...result, locales: candidates } };
 		if (!result.available && result.reason === "usage-description") this.aborted = "usage-description";
 		return { ...result, busy: this.busy() };
 	}
@@ -112,7 +298,7 @@ export class Dictation {
 			const { command, args } = helperCommand(bin, [
 				process.platform === "win32" ? "-Probe" : "--probe",
 				process.platform === "win32" ? "-Locale" : "--locale",
-				localeArg(),
+				this.locale(),
 			]);
 			const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
 			let out = "";
@@ -149,7 +335,7 @@ export class Dictation {
 						finish({
 							available: false,
 							reason: "no-recognizer",
-							message: `no speech model for ${probe.locale ?? localeArg()}`,
+							message: `no speech model for ${probe.locale ?? this.locale()}`,
 						});
 						return;
 					}
@@ -217,9 +403,10 @@ export class Dictation {
 			this.session = null;
 			return { available: false, reason: "no-engine" };
 		}
+		const candidates = localeCandidates(locale?.trim() || this.pickedLocale());
 		const { command, args } = helperCommand(bin, [
-			process.platform === "win32" ? "-Locale" : "--locale",
-			locale ?? localeArg(),
+			process.platform === "win32" ? "-Locales" : "--locales",
+			candidates.join(","),
 		]);
 		const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
 		session.child = child;
@@ -378,10 +565,10 @@ export class Dictation {
 }
 
 /** One service for the app: the mic is a single shared device. */
-export function attachDictation(): Dictation {
+export function attachDictation(pickedLocale?: () => string | undefined): Dictation {
 	return new Dictation((event) => {
 		for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IPC.push.dictationEvent, event);
-	});
+	}, pickedLocale);
 }
 
 /** Deep-link the one System Settings pane that can fix a denial. */

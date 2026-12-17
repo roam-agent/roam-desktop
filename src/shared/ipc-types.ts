@@ -603,8 +603,10 @@ export interface DictationStatusDTO {
 	available: boolean;
 	reason?: DictationUnavailableReason;
 	message?: string;
-	/** The locale the recognizer runs in, e.g. "en-US". */
+	/** The language a take would be probed in first, e.g. "en-US". */
 	locale?: string;
+	/** Every language a take is probed in, most likely first (see `localeCandidates`). */
+	locales?: string[];
 	/** True when recognition happens on this machine (no audio leaves it). */
 	onDevice?: boolean;
 	/** The app-wide microphone: set while any box is dictating. */
@@ -752,6 +754,8 @@ export interface AppSettingsDTO {
 	defaultPermissionMode: PermissionMode;
 	/** npm/git install-tool locations (Packages window → Package tools). */
 	packageTools: PackageToolsSettingsDTO;
+	/** Language dictation listens in: a locale id, or `auto` to follow the OS. */
+	dictationLocale: string;
 }
 
 /**
@@ -890,6 +894,10 @@ export const IPC = {
 		mcpCredentials: "mcp:credentials",
 		/** Whether the OS recognizer is usable here (probes the helper, no prompt). */
 		dictationStatus: "dictation:status",
+		/** The languages the OS recognizer has, for the Settings picker. */
+		dictationLocales: "dictation:locales",
+		/** Remember the language dictation listens in (`auto` = follow the OS). */
+		dictationSetLocale: "dictation:setLocale",
 		/** Open the mic for one owner; resolves the status (a refusal carries the reason). */
 		dictationStart: "dictation:start",
 		/** Close the mic and keep the words: the transcript arrives as an `idle` event. */
@@ -1230,6 +1238,19 @@ export interface PiApi {
 	 * deliberate click). Cached briefly main-side.
 	 */
 	dictationStatus(): Promise<DictationStatusDTO>;
+	/**
+	 * Locales the OS recognizer knows. Windows answers with its installed
+	 * recognizer cultures, macOS with Speech.framework's list — the app cannot
+	 * know either without asking.
+	 */
+	dictationLocales(): Promise<string[]>;
+	/**
+	 * Remember the language dictation listens in: a locale id, or `auto` to follow
+	 * the language the OS itself is set up to dictate in. Resolves the locale that
+	 * will actually be listened for (a locale the recognizer lacks is mapped to
+	 * the language's own).
+	 */
+	dictationSetLocale(locale: string): Promise<string>;
 	/**
 	 * Open the microphone for `owner`. Rejects nothing: a refusal comes back as a
 	 * status with `available: false` and a `reason`, because "you cannot dictate"

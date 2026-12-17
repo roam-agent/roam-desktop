@@ -6945,6 +6945,9 @@ mark.msg-search-mark-current {
 .sx-input:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 .sx-control-row { display: flex; align-items: center; gap: 6px; }
 .sx-control-row .sx-input { min-width: 260px; }
+/* A lone select in a settings row: bounded, so the label column keeps its width
+   instead of being squeezed by a control that wants to fill the row. */
+.sx-row > select.form-input { flex: 0 0 260px; width: 260px; min-width: 0; }
 .sx-btn-quiet { height: 28px; border-color: transparent; background: none; color: var(--text-faint); }
 .sx-btn-quiet:hover { background: var(--bg-hover); color: var(--text); }
 .sx-btn-quiet:disabled { opacity: 0.4; cursor: default; background: none; color: var(--text-faint); }

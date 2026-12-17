@@ -71,6 +71,13 @@ function asWindowBounds(value: unknown): WindowBounds | undefined {
 	return { x: x as number, y: y as number, width: width as number, height: height as number, maximized: maximized === true };
 }
 
+/** A trimmed non-empty string, or undefined: locale ids, editor commands. */
+function asNonEmptyString(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const text = value.trim();
+	return text === "" ? undefined : text;
+}
+
 /** Pinned-session ids: strings only, duplicates dropped, order preserved. */
 function asStringList(value: unknown): string[] | undefined {
 	if (!Array.isArray(value)) return undefined;
@@ -145,11 +152,17 @@ export class AppSettings {
 	 * card has no transcript yet, so it reads this instead.
 	 */
 	private _recentPrompts: string[] = [];
+	/**
+	 * Language dictation listens in: a locale id (`zh-CN`) or `auto`. `auto` asks
+	 * the OS — see `localeArg()` in dictation.ts for why that is not the app
+	 * locale any more.
+	 */
+	private _dictationLocale = "auto";
 
 	// Setters mark dirty; save() persists only the touched fields (per store)
 	// and clears the flags. load() writes the caches directly, so a fresh read
 	// is never re-persisted.
-	private dirty = { theme: false, editor: false, sidebarWidth: false, filetreeWidth: false, sidebarCollapsed: false, filetreeCollapsed: false, windowBounds: false, zoomFactor: false, defaultPermissionMode: false, packageTools: false, pinnedSessions: false, recentPrompts: false };
+	private dirty = { theme: false, editor: false, sidebarWidth: false, filetreeWidth: false, sidebarCollapsed: false, filetreeCollapsed: false, windowBounds: false, zoomFactor: false, defaultPermissionMode: false, packageTools: false, pinnedSessions: false, recentPrompts: false, dictationLocale: false };
 	private editorManager: SettingsManager | null = null;
 
 	get theme(): ThemeMode {
@@ -276,6 +289,17 @@ export class AppSettings {
 		this.recentPrompts = [...this._recentPrompts, prompt];
 	}
 
+	get dictationLocale(): string {
+		return this._dictationLocale;
+	}
+	set dictationLocale(value: string) {
+		const next = value.trim() || "auto";
+		if (next !== this._dictationLocale) {
+			this._dictationLocale = next;
+			this.dirty.dictationLocale = true;
+		}
+	}
+
 	get packageTools(): PackageToolsSettingsDTO {
 		return this._packageTools;
 	}
@@ -324,6 +348,7 @@ export class AppSettings {
 		this._packageTools = asPackageTools(block.packageTools) ?? this._packageTools;
 		this._pinnedSessions = asStringList(block.pinnedSessions) ?? this._pinnedSessions;
 		this._recentPrompts = (asStringList(block.recentPrompts) ?? this._recentPrompts).slice(-RECENT_PROMPTS_CAP);
+		this._dictationLocale = asNonEmptyString(block.dictationLocale) ?? this._dictationLocale;
 		// Raw persisted value — no $VISUAL/$EDITOR fallback: the picker is the
 		// only source, and openInEditor errors out when nothing is selected.
 		this._editor = this.editors().getExternalEditorSetting() ?? "";
@@ -344,6 +369,7 @@ export class AppSettings {
 		if (this.dirty.packageTools) patch.packageTools = this._packageTools;
 		if (this.dirty.pinnedSessions) patch.pinnedSessions = this._pinnedSessions;
 		if (this.dirty.recentPrompts) patch.recentPrompts = this._recentPrompts;
+		if (this.dirty.dictationLocale) patch.dictationLocale = this._dictationLocale;
 		if (Object.keys(patch).length > 0) {
 			// Sync + locked merge in the SDK store; a throw keeps the flags dirty
 			// so the next save retries.
@@ -359,6 +385,7 @@ export class AppSettings {
 			this.dirty.packageTools = false;
 			this.dirty.pinnedSessions = false;
 			this.dirty.recentPrompts = false;
+			this.dirty.dictationLocale = false;
 		}
 		if (this.dirty.editor) {
 			this.dirty.editor = false;

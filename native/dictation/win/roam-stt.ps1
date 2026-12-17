@@ -13,6 +13,13 @@
 
 param(
   [string]$Locale = "en-US",
+  # Every language the take may be spoken in, comma separated, most likely
+  # first. Windows' engine is one recognizer per installed language pack and
+  # only one engine can hold the microphone, so unlike the macOS helper this
+  # cannot listen in several at once — but it can pick the one the caller is
+  # most likely to be speaking instead of whichever Windows happens to list
+  # first. See SelectRecognizer.
+  [string]$Locales = "",
   [switch]$Probe,
   [switch]$List,
   [string]$File = ""
@@ -49,15 +56,36 @@ if ($List) {
   exit 0
 }
 
-# Windows picks the engine by installed language pack, and a machine in a locale
-# nobody installed simply has no recognizer — say that, because the fix is in
-# Windows settings, not in this app.
-$info = $recognizers | Where-Object { $_.Culture.Name -eq $Locale } | Select-Object -First 1
+# The languages asked for, in the order they are worth trying. `zh_CN` and
+# `zh-CN` are the same language spelled by two conventions, so both are tried.
+$wanted = @()
+if ($Locales) { $wanted = @($Locales -split "[,;\s]+" | Where-Object { $_ }) }
+if ($wanted.Count -eq 0) { $wanted = @($Locale) }
+$wanted = @($wanted | ForEach-Object { $_.Trim().Replace("_", "-") } | Where-Object { $_ })
+
+# A wrong language does not fail here — it returns word salad — so the moment
+# the language is known it is worth trying the caller's first choice before
+# trusting the list order. Windows picks the engine by installed language pack,
+# and a machine in a locale nobody installed simply has no recognizer: say that,
+# because the fix is in Windows settings, not in this app.
+function SelectRecognizer($list) {
+  foreach ($w in $wanted) {
+    $hit = $list | Where-Object { $_.Culture.Name -eq $w } | Select-Object -First 1
+    if ($hit) { return $hit }
+    # Same language, another region: still listens in that language.
+    $lang = ($w -split "-")[0]
+    $hit = $list | Where-Object { ($_.Culture.Name -split "-")[0] -eq $lang } | Select-Object -First 1
+    if ($hit) { return $hit }
+  }
+  return $null
+}
+
+$info = SelectRecognizer $recognizers
 if (-not $info) { $info = $recognizers | Select-Object -First 1 }
 if (-not $info) { Fail "no-recognizer" "no Windows speech recognizer is installed" }
 
 if ($Probe) {
-  Emit @{ type = "probe"; speech = "authorized"; mic = "unknown"; locale = $info.Culture.Name; supported = $true; onDevice = $true }
+  Emit @{ type = "probe"; speech = "authorized"; mic = "unknown"; locale = $info.Culture.Name; locales = $wanted; supported = $true; onDevice = $true }
   Emit @{ type = "end" }
   exit 0
 }
@@ -76,13 +104,14 @@ $script:done = $false
 # Dictation arrives per utterance, so the transcript is what has already been
 # accepted plus what the engine is currently hypothesising.
 $script:accepted = ""
+$script:localeName = $info.Culture.Name
 
 function Finish($code, $message) {
   if ($script:done) { return }
   $script:done = $true
   try { $rec.RecognizeAsyncCancel() } catch { }
   if ($code) { Emit @{ type = "error"; code = $code; message = $message } }
-  Emit @{ type = "final"; text = $script:lastText }
+  Emit @{ type = "final"; text = $script:lastText; locale = $script:localeName }
   Emit @{ type = "end" }
   exit 0
 }
@@ -111,8 +140,8 @@ if ($File) {
   # same protocol, one fixed input.
   try {
     $rec.SetInputToWaveFile($File)
-    Emit @{ type = "auth"; speech = "authorized"; mic = "unknown"; onDevice = $true; locale = $info.Culture.Name }
-    Emit @{ type = "ready"; locale = $info.Culture.Name; file = $File }
+    Emit @{ type = "auth"; speech = "authorized"; mic = "unknown"; onDevice = $true; locale = $info.Culture.Name; locales = $wanted }
+    Emit @{ type = "ready"; locale = $info.Culture.Name; locales = $wanted; file = $File }
     $res = $rec.Recognize()
     $script:lastText = if ($res) { $res.Text } else { "" }
     Finish $null $null
@@ -133,8 +162,8 @@ try {
   Fail "engine-failed" $_.Exception.Message
 }
 
-Emit @{ type = "auth"; speech = "authorized"; mic = "granted"; onDevice = $true; locale = $info.Culture.Name }
-Emit @{ type = "ready"; locale = $info.Culture.Name; onDevice = $true }
+Emit @{ type = "auth"; speech = "authorized"; mic = "granted"; onDevice = $true; locale = $info.Culture.Name; locales = $wanted }
+Emit @{ type = "ready"; locale = $info.Culture.Name; locales = $wanted; onDevice = $true }
 
 # stdin without blocking the recognition events: one async read at a time,
 # polled from the main loop. A blocking ReadLine here would freeze the engine.

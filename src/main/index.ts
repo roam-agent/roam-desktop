@@ -217,7 +217,7 @@ const packageStore = new PackageStore(
 // from its write queue: reads always re-resolve the target's two config files.
 const mcpStore = new McpStore((profile) => profileStore.resolveAgentDir(profile ?? null).agentDir);
 /** One recognizer for the whole app: there is one microphone. */
-const dictation = attachDictation();
+const dictation = attachDictation(() => settings.dictationLocale);
 // A successful package install/remove/update only affects sessions created
 // afterwards (extensions load/bind at session creation), so the main window
 // (which owns the tabs) is notified and offers to restart its open sessions.
@@ -638,6 +638,13 @@ function registerIpc(): void {
 		pinnedSessions: settings.pinnedSessions,
 		defaultPermissionMode: settings.defaultPermissionMode,
 		packageTools: settings.packageTools,
+		/**
+		 * `auto` follows the OS's own dictation language; a locale id pins one. The
+		 * picker lives in Settings → Dictation, because macOS answers every locale
+		 * it is asked for and quietly listens in English when it has no model — the
+		 * language has to be something the user can see and change.
+		 */
+		dictationLocale: settings.dictationLocale,
 	}));
 	ipcMain.handle(IPC.invoke.setPackageTools, async (_e, patch: Partial<PackageToolsSettingsDTO>) => {
 		if (typeof patch === "object" && patch !== null) {
@@ -947,6 +954,14 @@ function registerIpc(): void {
 	// Dictation (composer mic + any dialog field). The OS owns the recognizer, so
 	// every call here is a probe or a spawn; the words come back as pushed events.
 	ipcMain.handle(IPC.invoke.dictationStatus, () => dictation.status());
+	ipcMain.handle(IPC.invoke.dictationLocales, () => dictation.locales());
+	ipcMain.handle(IPC.invoke.dictationSetLocale, (_e, locale: string) => {
+		settings.dictationLocale = typeof locale === "string" ? locale : "auto";
+		settings.save();
+		// The probe remembered whether the *old* language had a speech model.
+		dictation.refreshProbe();
+		return dictation.resolvedLocale();
+	});
 	ipcMain.handle(IPC.invoke.dictationStart, (_e, owner: string, locale?: string) => dictation.start(owner, locale));
 	ipcMain.handle(IPC.invoke.dictationStop, (_e, owner: string) => dictation.stop(owner));
 	ipcMain.handle(IPC.invoke.dictationCancel, (_e, owner: string) => dictation.cancel(owner));

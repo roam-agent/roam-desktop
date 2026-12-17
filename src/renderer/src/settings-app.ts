@@ -518,6 +518,96 @@ function init(): void {
 	);
 
 	// ------------------------------------------------------------------
+	// Dictation
+	// ------------------------------------------------------------------
+
+	// Which language the recognizer listens in. This is a setting and not a guess
+	// because macOS has one recognizer per language and, asked for a locale it
+	// does not have (`en-CN`, the string a Mac set to "English (China)" reports),
+	// it does not fail — it listens in English, and Chinese speech comes back as
+	// English word salad. "Follow the system" is the language the OS itself is
+	// set up to dictate in (System Settings → Keyboard → Dictation), which is the
+	// machine's own answer to the question.
+	const listNames = (names: string[]): string =>
+		names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+	const dictationPane = el("div", "sx-pane-body");
+	const dictationCard = card("Language");
+	const localeSelect = el("select", "form-input") as HTMLSelectElement;
+	localeSelect.id = "dictation-locale";
+	localeSelect.setAttribute("aria-label", "Dictation language");
+	const dictationHint = hint("");
+
+	/** `zh-CN` → `Chinese (China)`, in the UI's own language. */
+	const localeName = (id: string): string => {
+		try {
+			const [languageTag = id, ...rest] = id.split("-");
+			const language = new Intl.DisplayNames(["en"], { type: "language" }).of(languageTag) ?? languageTag;
+			const region = [...rest].reverse().find((part) => /^(?:[A-Z]{2}|\d{3})$/.test(part));
+			const place = region ? (new Intl.DisplayNames(["en"], { type: "region" }).of(region) ?? "") : "";
+			return place ? `${language} (${place})` : language;
+		} catch {
+			return id;
+		}
+	};
+
+	const autoOption = document.createElement("option");
+	autoOption.value = "auto";
+	autoOption.textContent = "Follow the system";
+	localeSelect.append(autoOption);
+
+	/** The languages one take is tried in, in the order it is tried. */
+	let candidates: string[] = [];
+	const paintLocaleHint = (picked: string, resolved: string): void => {
+		const names = candidates.map(localeName);
+		if (!resolved) {
+			dictationHint.textContent = "This platform has no dictation engine installed.";
+		} else if (picked === "auto" && names.length > 1) {
+			// Auto is not "use one language" any more: a take is probed in each of
+			// these and the one that actually heard words keeps it, so the row says
+			// what will be tried rather than a single language it is not bound to.
+			dictationHint.textContent = `A take is tried in ${listNames(names)} — whichever one heard words keeps it.`;
+		} else if (picked === "auto") {
+			dictationHint.textContent = `Listening in ${localeName(resolved)}: this machine is set up for one dictation language.`;
+		} else {
+			dictationHint.textContent = `Pinned to ${localeName(resolved)}: a take is never tried in another language.`;
+		}
+	};
+
+	localeSelect.addEventListener("change", () => {
+		const picked = localeSelect.value;
+		// A pin is one language, not a list: re-read what it resolves to so the
+		// hint stops promising a comparison that will not happen.
+		void window.pi.dictationSetLocale(picked).then((resolved) => {
+			candidates = [resolved];
+			paintLocaleHint(picked, resolved);
+		});
+	});
+
+	dictationCard.append(
+		rowEl("Listen in", "Language the composer's microphone recognises.", localeSelect),
+	);
+	dictationPane.append(dictationCard, dictationHint);
+
+	void (async () => {
+		const [settings, status, locales] = await Promise.all([
+			window.pi.getSettings(),
+			window.pi.dictationStatus(),
+			window.pi.dictationLocales(),
+		]);
+		const known = localeSelect.options;
+		for (const id of [...locales].sort((a, b) => localeName(a).localeCompare(localeName(b)))) {
+			const option = document.createElement("option");
+			option.value = id;
+			option.textContent = localeName(id);
+			known.add(option);
+		}
+		localeSelect.value = settings.dictationLocale || "auto";
+		candidates = status.locales ?? [status.locale ?? ""].filter(Boolean);
+		paintLocaleHint(localeSelect.value, status.locale ?? "");
+	})();
+
+	// ------------------------------------------------------------------
 	// Shortcuts
 	// ------------------------------------------------------------------
 
@@ -764,6 +854,7 @@ function init(): void {
 		profilesPane,
 	);
 	addPane("Editors", "Where the editor chord sends the draft.", "Sessions", editorsPane);
+	addPane("Dictation", "The language the microphone recognises.", "Sessions", dictationPane);
 	addPane("Shortcuts", "Every chord the window listens for.", "Sessions", shortcutsPane);
 	addPane("MCP", "Model Context Protocol servers available to every session.", "Extensions", buildMcpPane());
 	const packagesPane = buildPackagesPane();
