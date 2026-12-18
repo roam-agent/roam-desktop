@@ -13,6 +13,7 @@
  * reusing the `.profile-menu` popup styling.
  */
 
+import { t } from "../../shared/i18n/index.ts";
 import type { ProfileModelOptionDTO } from "../../shared/ipc-types.ts";
 import { icon } from "./icons.ts";
 
@@ -199,8 +200,8 @@ export function attachModelPicker(state: PickerState): { refresh: () => void } {
 			empty.className = "model-picker-empty";
 			empty.textContent =
 				available.length === 0
-					? "No available models listed — type any model id."
-					: `No match for "${query}" — press Enter to keep it.`;
+					? t("model.noModels")
+					: t("model.noMatch", { query });
 			list.append(empty);
 			return;
 		}
@@ -213,7 +214,7 @@ export function attachModelPicker(state: PickerState): { refresh: () => void } {
 			name.textContent = optionLabel(option);
 			const meta = document.createElement("span");
 			meta.className = "model-picker-meta";
-			meta.textContent = `${option.provider} · ${formatTokens(option.contextWindow)} ctx`;
+			meta.textContent = t("model.ctx", { provider: option.provider, tokens: formatTokens(option.contextWindow) });
 			row.title = `${option.provider}/${option.id}`;
 			row.append(name, meta);
 			row.addEventListener("mousedown", (e) => {
@@ -243,7 +244,7 @@ export function attachModelPicker(state: PickerState): { refresh: () => void } {
 		popup.className = "model-picker-popup";
 		const head = document.createElement("div");
 		head.className = "model-picker-head";
-		head.textContent = "Available models";
+		head.textContent = t("model.available");
 		const list = document.createElement("div");
 		list.className = "model-picker-list";
 		popup.append(head, list);
@@ -263,7 +264,7 @@ export function attachModelPicker(state: PickerState): { refresh: () => void } {
 		if (options === null && !loading) {
 			loading = true;
 			const empty = list.querySelector(".model-picker-empty");
-			if (empty) empty.textContent = "Loading available models…";
+			if (empty) empty.textContent = t("model.loading");
 			try {
 				options = await state.load();
 			} catch {
@@ -326,7 +327,7 @@ export function createModelField(placeholder: string, value = ""): {
 	const toggle = document.createElement("button");
 	toggle.type = "button";
 	toggle.className = "model-field-toggle";
-	toggle.title = "Show available models";
+	toggle.title = t("model.showAvailable");
 	toggle.textContent = "▾";
 	wrap.append(input, toggle);
 	return { wrap, input, toggle };
@@ -342,14 +343,14 @@ export function openModelRowMenu(
 	event.stopPropagation();
 	openPopupMenu(event.clientX, event.clientY, [
 		{
-			label: "Set as default",
+			label: t("model.setDefault"),
 			checked: opts.isDefault,
 			disabled: opts.isDefault || !opts.onDefault,
-			title: opts.isDefault ? "Already the profile default" : "Make this the profile's default model",
+			title: opts.isDefault ? t("model.alreadyDefault") : t("model.makeDefault"),
 			onSelect: opts.onDefault,
 		},
 		...(opts.onRemove
-			? [{ label: "Remove model", disabled: opts.canRemove === false, onSelect: opts.onRemove }]
+			? [{ label: t("model.remove"), disabled: opts.canRemove === false, onSelect: opts.onRemove }]
 			: []),
 	]);
 }

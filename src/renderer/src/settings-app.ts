@@ -9,6 +9,10 @@
 
 import "../styles.css";
 import { icon } from "./icons.ts";
+import { bootLocale } from "./i18n-boot.ts";
+import { getLocale, onLocaleChange, t } from "../../shared/i18n/index.ts";
+import type { MessageKey } from "../../shared/i18n/en.ts";
+import { LOCALE_INFO, LOCALES, isLocale, type AppLanguage } from "../../shared/i18n/locales.ts";
 import { attachModelPicker, createModelField, openModelRowMenu } from "./model-picker.ts";
 import { buildMcpPane } from "./mcp-pane.ts";
 import { buildPackagesPane } from "./packages-pane.ts";
@@ -45,45 +49,60 @@ function button(cls: string, text?: string): HTMLButtonElement {
 }
 
 interface Pane {
-	title: string;
-	sub: string;
-	group: string;
+	/** Stable identity — never a translated string, since `dataset.pane`, the
+	 * `#hash` anchor main opens the window on and the menu's "Packages" request
+	 * all have to name the same pane in every language. */
+	id: string;
+	titleKey: MessageKey;
+	subKey: MessageKey;
+	groupKey: MessageKey;
 	el: HTMLElement;
 	badge?: string;
 	/** Page-level actions drawn at the head's right (the Packages pane's Add/Update). */
 	actions?: HTMLElement;
 }
 
-const THEME_MODES: { mode: ThemeMode; label: string; glyph: string }[] = [
-	{ mode: "dark", label: "Midnight", glyph: "moon" },
-	{ mode: "light", label: "Daylight", glyph: "sun" },
-	{ mode: "system", label: "System", glyph: "monitor" },
+// Language/direction and the `data-i18n` labels of the static shell, first.
+bootLocale();
+
+// Keys, not strings: a module-level label table would freeze the language this
+// module was first evaluated in.
+const THEME_MODES: { mode: ThemeMode; labelKey: MessageKey; glyph: string }[] = [
+	{ mode: "dark", labelKey: "set.theme.dark", glyph: "moon" },
+	{ mode: "light", labelKey: "set.theme.light", glyph: "sun" },
+	{ mode: "system", labelKey: "set.theme.system", glyph: "monitor" },
 ];
 
-const PERMISSION_MODES: { mode: PermissionMode; label: string; sub: string; glyph: string; rec?: boolean }[] = [
+const PERMISSION_MODES: {
+	mode: PermissionMode;
+	labelKey: MessageKey;
+	subKey: MessageKey;
+	glyph: string;
+	rec?: boolean;
+}[] = [
 	{
 		mode: "plan",
-		label: "Read only",
-		sub: "Files can be opened; writes and commands are refused.",
+		labelKey: "set.perm.plan",
+		subKey: "set.perm.planSub",
 		glyph: "shield",
 	},
 	{
 		mode: "auto",
-		label: "Ask before edits",
-		sub: "Every write and command waits for approval. The safe default.",
+		labelKey: "set.perm.auto",
+		subKey: "set.perm.autoSub",
 		glyph: "lock",
 		rec: true,
 	},
 	{
 		mode: "acceptEdits",
-		label: "Auto-edit files",
-		sub: "File edits run freely; commands and network calls still ask.",
+		labelKey: "set.perm.acceptEdits",
+		subKey: "set.perm.acceptEditsSub",
 		glyph: "pencil",
 	},
 	{
 		mode: "bypass",
-		label: "Bypass permissions",
-		sub: "Everything runs unattended. Only use in a sandbox you trust.",
+		labelKey: "set.perm.bypass",
+		subKey: "set.perm.bypassSub",
 		glyph: "bolt",
 	},
 ];
@@ -101,6 +120,24 @@ function kb(n: number): string {
 function toks(n: number): string {
 	return n >= 1000 ? `${(n / 1000).toFixed(n % 1000 === 0 ? 0 : 1)}k` : String(n);
 }
+
+/**
+ * State that outlives one build, so a language switch lands in the same place.
+ *
+ * The window is one synchronous build over async-loaded state, and a switch
+ * changes nearly every string in it (nav, heads, card titles, row labels, hints,
+ * option lists), so re-running that build is both simpler and more complete than
+ * a per-node relabel table. What must **not** be re-registered are the
+ * main-process subscriptions: `handlers` is installed once at boot and every
+ * rebuild re-points it at the nodes it just made.
+ */
+let currentPane = "";
+let searchText = "";
+const handlers = {
+	theme: (_mode: ThemeMode) => {},
+	pane: (_title: string) => {},
+	profiles: () => {},
+};
 
 function init(): void {
 	ensureSprite();
@@ -123,7 +160,8 @@ function init(): void {
 	const searchWrap = el("div", "sx-search-wrap");
 	const search = el("input", "sx-search") as HTMLInputElement;
 	search.type = "search";
-	search.placeholder = "Search settings";
+	search.placeholder = t("set.search");
+	search.value = searchText;
 	searchWrap.append(icon("search", "sm"), search);
 	sidebar.append(searchWrap);
 
@@ -133,7 +171,7 @@ function init(): void {
 	const foot = el("div", "sx-foot");
 	const footText = el("div", "sx-foot-text");
 	footText.append(
-		el("span", undefined, "Settings live in"),
+		el("span", undefined, t("set.settingsLiveIn")),
 		el("span", "sx-foot-path", "~/.pi/agent/settings.json"),
 	);
 	foot.append(el("span", "sx-foot-dot"), footText);
@@ -143,52 +181,53 @@ function init(): void {
 	content.append(paneHost);
 
 	const panes: Pane[] = [];
-	let current = "";
 
-	const paneIcon = (title: string): string =>
+	const paneIcon = (id: string): string =>
 		({
-			Appearance: "sun",
-			Permissions: "shield",
-			Compaction: "cube",
-			Profiles: "bot",
-			Editors: "code",
-			Shortcuts: "keyboard",
-			MCP: "plug",
-			Packages: "cube",
-			"About Roam": "info",
-		})[title] ?? "gear";
+			appearance: "sun",
+			permissions: "shield",
+			compaction: "cube",
+			profiles: "bot",
+			editors: "code",
+			shortcuts: "keyboard",
+			mcp: "plug",
+			packages: "cube",
+			about: "info",
+		})[id] ?? "gear";
 
 	const renderNav = (filter = ""): void => {
 		nav.replaceChildren();
 		const needle = filter.trim().toLowerCase();
 		let lastGroup = "";
 		for (const pane of panes) {
-			if (needle && !`${pane.title} ${pane.sub} ${pane.group}`.toLowerCase().includes(needle)) continue;
-			if (pane.group !== lastGroup) {
-				lastGroup = pane.group;
-				nav.append(el("div", "sx-group", pane.group));
+			const title = t(pane.titleKey);
+			const group = t(pane.groupKey);
+			if (needle && !`${title} ${t(pane.subKey)} ${group}`.toLowerCase().includes(needle)) continue;
+			if (pane.groupKey !== lastGroup) {
+				lastGroup = pane.groupKey;
+				nav.append(el("div", "sx-group", group));
 			}
 			const item = button("sx-item");
-			item.dataset.pane = pane.title;
-			item.append(icon(paneIcon(pane.title)), el("span", "sx-item-label", pane.title));
+			item.dataset.pane = pane.id;
+			item.append(icon(paneIcon(pane.id)), el("span", "sx-item-label", title));
 			if (pane.badge) item.append(el("span", "sx-item-badge", pane.badge));
-			item.addEventListener("click", () => select(pane.title));
-			item.classList.toggle("sx-item-on", pane.title === current);
+			item.addEventListener("click", () => select(pane.id));
+			item.classList.toggle("sx-item-on", pane.id === currentPane);
 			nav.append(item);
 		}
-		if (!nav.childElementCount) nav.append(el("div", "sx-nav-empty", "No setting matches"));
+		if (!nav.childElementCount) nav.append(el("div", "sx-nav-empty", t("set.noMatch")));
 	};
 
-	const select = (title: string): void => {
-		const pane = panes.find((p) => p.title === title);
+	const select = (id: string): void => {
+		const pane = panes.find((p) => p.id === id);
 		if (!pane) return;
-		current = title;
+		currentPane = id;
 		for (const item of [...nav.querySelectorAll<HTMLElement>(".sx-item")]) {
-			item.classList.toggle("sx-item-on", item.dataset.pane === title);
+			item.classList.toggle("sx-item-on", item.dataset.pane === id);
 		}
 		const head = el("div", "sx-head");
 		const headText = el("div", "sx-head-text");
-		headText.append(el("h2", "sx-title", pane.title), el("p", "sx-sub", pane.sub));
+		headText.append(el("h2", "sx-title", t(pane.titleKey)), el("p", "sx-sub", t(pane.subKey)));
 		head.append(headText);
 		if (pane.actions) head.append(pane.actions);
 		paneHost.replaceChildren(head, pane.el);
@@ -196,9 +235,10 @@ function init(): void {
 	};
 
 	const addPane = (
-		title: string,
-		sub: string,
-		group: string,
+		id: string,
+		titleKey: MessageKey,
+		subKey: MessageKey,
+		groupKey: MessageKey,
 		body: HTMLElement,
 		badge?: string,
 		actions?: HTMLElement,
@@ -209,7 +249,7 @@ function init(): void {
 			wrap.className = "sx-pane-body";
 			wrap.append(body);
 		}
-		panes.push({ title, sub, group, el: wrap, badge, actions });
+		panes.push({ id, titleKey, subKey, groupKey, el: wrap, badge, actions });
 	};
 
 	// ------------------------------------------------------------------
@@ -302,32 +342,103 @@ function init(): void {
 	// ------------------------------------------------------------------
 
 	const appearancePane = el("div", "sx-pane-body");
-	const themeCard = card("Theme");
+	const themeTitle = el("div", "sx-card-title", t("set.theme"));
+	const themeCard = el("div", "sx-card");
+	themeCard.append(themeTitle);
 	const themeSeg = segEl(
-		THEME_MODES.map((t) => ({ label: t.label, value: t.mode, glyph: t.glyph })),
+		THEME_MODES.map((m) => ({ label: t(m.labelKey), value: m.mode, glyph: m.glyph })),
 		(mode) => void window.pi.setTheme(mode),
 	);
-	themeCard.append(themeSeg.root, hint("System follows the macOS appearance. ⌘⇧L and the rail button cycle System → Daylight → Midnight."));
+	const themeHint = hint(t("set.theme.hint"));
+	themeCard.append(themeSeg.root, themeHint);
 	// The rail cycle writes this same setting (⌘⇧L is an app-menu accelerator, so
 	// it fires even while this window is focused): follow it, or the control
 	// shows a mode the app is not in.
-	window.pi.onThemeChanged((mode) => themeSeg.set(mode));
+	window.pi.onThemeChanged((mode) => handlers.theme(mode));
+	handlers.theme = (mode) => themeSeg.set(mode);
+
+	// ------------------------------------------------------------------
+	// Language
+	// ------------------------------------------------------------------
+	// One pane for both languages the app speaks: the interface's own, and the one
+	// the microphone listens in. They answer different questions — a Chinese
+	// interface on a machine that dictates in English is a real setup, and neither
+	// value is the other's default — so they are two cards in one place rather
+	// than two panes that each have to explain the difference.
+	const languagePane = el("div", "sx-pane-body");
+	// The stored value is a *preference* ("system" or one pinned tag), so the row
+	// says what is stored and the hint says what that resolves to right now — a
+	// picker showing only the resolved locale could not tell "follow the system"
+	// apart from a pin that happens to match the OS.
+	const languageTitle = el("div", "sx-card-title", t("set.language.interface"));
+	const languageCard = el("div", "sx-card");
+	const languageSelect = el("select", "form-input") as HTMLSelectElement;
+	languageSelect.id = "app-language";
+	languageSelect.setAttribute("aria-label", t("set.language.aria"));
+	const autoOption = document.createElement("option");
+	autoOption.value = "system";
+	for (const id of LOCALES) {
+		const option = document.createElement("option");
+		option.value = id;
+		// Both names, in that order: someone who cannot read the current language
+		// still recognises "Español · Spanish".
+		option.textContent =
+			LOCALE_INFO[id].native === LOCALE_INFO[id].english
+				? LOCALE_INFO[id].native
+				: `${LOCALE_INFO[id].native} · ${LOCALE_INFO[id].english}`;
+		languageSelect.append(option);
+	}
+	languageSelect.prepend(autoOption);
+
+	let languagePref: AppLanguage = "system";
+	const languageLabel = el("div", "sx-row-label", t("set.language.label"));
+	const languageSub = el("div", "sx-row-sub", t("set.language.sub"));
+	const languageHint = hint("");
+	const languageRow = el("div", "sx-row");
+	const languageMain = el("div", "sx-row-main");
+	languageMain.append(languageLabel, languageSub);
+	languageRow.append(languageMain, languageSelect);
+	languageCard.append(languageTitle, languageRow);
+
+	const paintLanguage = (): void => {
+		autoOption.textContent = t("set.language.system");
+		languageSelect.value = languagePref;
+		if (languagePref === "system") {
+			// The effective locale is the OS's answer, so the system row can name it.
+			const resolved = getLocale();
+			languageHint.textContent = t("set.language.systemHint", { language: LOCALE_INFO[resolved].native });
+		} else {
+			languageHint.textContent = t("set.language.pinnedHint", { language: LOCALE_INFO[languagePref].native });
+		}
+	};
+	paintLanguage();
+	languageSelect.addEventListener("change", () => {
+		const picked = languageSelect.value;
+		languagePref = picked === "system" || isLocale(picked) ? (picked as AppLanguage) : "system";
+		paintLanguage();
+		// The switch itself arrives back over `localeChanged`, which re-runs this
+		// whole window's `onLocaleChange` — including the hint below.
+		void window.pi.setLanguage(languagePref);
+	});
+	appearancePane.append(themeCard);
+	languagePane.append(languageCard, languageHint);
 
 	const sidebarValue = el("span", "sx-kv", "—");
 	const filetreeValue = el("span", "sx-kv", "—");
-	const panelCard = card("Panels");
-	panelCard.append(
-		rowEl("History panel", "Width and folded state are remembered; drag the divider to resize.", sidebarValue),
-		rowEl("File tree", "Width and folded state are remembered; drag the divider to resize.", filetreeValue),
-	);
-	appearancePane.append(themeCard, panelCard);
+	const panelTitle = el("div", "sx-card-title", t("set.panels"));
+	const panelCard = el("div", "sx-card");
+	panelCard.append(panelTitle);
+	const sidebarRow = rowEl(t("set.panels.history"), t("set.panels.rowSub"), sidebarValue);
+	const filetreeRow = rowEl(t("set.panels.files"), t("set.panels.rowSub"), filetreeValue);
+	panelCard.append(sidebarRow, filetreeRow);
+	appearancePane.append(panelCard);
 
 	// ------------------------------------------------------------------
 	// Permissions
 	// ------------------------------------------------------------------
 
 	const permissionsPane = el("div", "sx-pane-body");
-	const permissionCard = card("New sessions start in");
+	const permissionCard = card(t("set.perm"));
 	const permissionList = el("div", "sx-opt-list");
 	const permissionButtons = new Map<PermissionMode, HTMLButtonElement>();
 	let permissionMode: PermissionMode = "auto";
@@ -343,9 +454,9 @@ function init(): void {
 		const glyph = el("span", "sx-opt-glyph");
 		glyph.append(icon(option.glyph));
 		const main = el("span", "sx-opt-main");
-		const labelRow = el("span", "sx-opt-label", option.label);
-		if (option.rec) labelRow.append(el("span", "sx-tag", "recommended"));
-		main.append(labelRow, el("span", "sx-opt-sub", option.sub));
+		const labelRow = el("span", "sx-opt-label", t(option.labelKey));
+		if (option.rec) labelRow.append(el("span", "sx-tag", t("set.perm.recommended")));
+		main.append(labelRow, el("span", "sx-opt-sub", t(option.subKey)));
 		const check = el("span", "sx-opt-check");
 		check.append(icon("check", "sm"));
 		b.append(glyph, main, check);
@@ -358,10 +469,8 @@ function init(): void {
 		permissionButtons.set(option.mode, b);
 	}
 	permissionCard.append(permissionList);
-	permissionsPane.append(
-		permissionCard,
-		hint("Open tabs keep the mode they already run under; this only seeds new sessions."),
-	);
+	const permissionHint = hint(t("set.perm.hint"));
+	permissionsPane.append(permissionCard, permissionHint);
 
 	// ------------------------------------------------------------------
 	// Compaction
@@ -381,7 +490,7 @@ function init(): void {
 		void window.pi.setCompactionSettings({ enabled: next });
 	});
 	compactionCard.append(
-		rowEl("Auto-compaction", "Summarise older turns before the context window fills up.", compactionToggle.root),
+		rowEl(t("set.compaction.auto"), t("set.compaction.autoSub"), compactionToggle.root),
 	);
 
 	const thresholdValue = el("span", "sx-kv sx-range-val", `${compactionState.thresholdPercent}%`);
@@ -409,7 +518,7 @@ function init(): void {
 		true,
 	);
 	const capSeg = segEl(
-		CAPS.map((v) => ({ label: v === null ? "No cap" : kb(v), value: v })),
+		CAPS.map((v) => ({ label: v === null ? t("set.compaction.noCap") : kb(v), value: v })),
 		(value) => {
 			compactionState.windowCapTokens = value;
 			void window.pi.setCompactionSettings({ windowCapTokens: value });
@@ -417,11 +526,12 @@ function init(): void {
 		true,
 	);
 
-	const thresholdRow = rowEl("Trigger at", "Share of the model window that fills before a summary runs.", thresholdCtl);
-	const floorRow = rowEl("Keep at least", "The context never compacts below this many tokens.", floorSeg.root);
-	const capRow = rowEl("Window cap", "Ignore model windows larger than this when budgeting.", capSeg.root);
+	const thresholdRow = rowEl(t("set.compaction.trigger"), t("set.compaction.triggerSub"), thresholdCtl);
+	const floorRow = rowEl(t("set.compaction.floor"), t("set.compaction.floorSub"), floorSeg.root);
+	const capRow = rowEl(t("set.compaction.cap"), t("set.compaction.capSub"), capSeg.root);
 	compactionCard.append(thresholdRow, floorRow, capRow);
-	compactionPane.append(compactionCard, hint("Threshold, floor and cap are shared with the pipi CLI through ~/.pi/agent/settings.json."));
+	const compactionHint = hint(t("set.compaction.hint"));
+	compactionPane.append(compactionCard, compactionHint);
 
 	const paintCompaction = (): void => {
 		const off = !compactionState.enabled;
@@ -438,7 +548,7 @@ function init(): void {
 	// ------------------------------------------------------------------
 
 	const editorsPane = el("div", "sx-pane-body");
-	const editorsCard = card("External editor");
+	const editorsCard = card(t("set.editor"));
 	const editorList = el("div", "sx-opt-list");
 	const editorButtons = new Map<string, HTMLButtonElement>();
 	let editorCommand = "";
@@ -471,8 +581,8 @@ function init(): void {
 	// without any editor highlighted — the selection never moves.
 	let initialCommand = "";
 	const resetTarget = (): string => selectedEditor || initialCommand;
-	const resetCommand = button("sx-btn sx-btn-quiet", "Reset");
-	resetCommand.title = "Restore this editor's command";
+	const resetCommand = button("sx-btn sx-btn-quiet", t("set.editor.reset"));
+	resetCommand.title = t("set.editor.resetTip");
 	const paintReset = (): void => {
 		resetCommand.disabled = commandInput.value.trim() === resetTarget();
 	};
@@ -511,14 +621,11 @@ function init(): void {
 	};
 
 	editorsCard.append(editorList);
-	editorsCard.append(rowEl("Command", "Opened with ⌘⌥E; anything the shell can run works.", commandRow));
-	editorsPane.append(
-		editorsCard,
-		hint("Only editors that block until the file closes can be used — the draft is re-read on exit."),
-	);
+	editorsCard.append(rowEl(t("set.editor.command"), t("set.editor.commandSub"), commandRow));
+	editorsPane.append(editorsCard, hint(t("set.editor.hint")));
 
 	// ------------------------------------------------------------------
-	// Dictation
+	// Language › Dictation
 	// ------------------------------------------------------------------
 
 	// Which language the recognizer listens in. This is a setting and not a guess
@@ -529,13 +636,14 @@ function init(): void {
 	// set up to dictate in (System Settings → Keyboard → Dictation), which is the
 	// machine's own answer to the question.
 	const listNames = (names: string[]): string =>
-		names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+		names.length <= 1
+			? (names[0] ?? "")
+			: t("set.listAnd", { head: names.slice(0, -1).join(", "), last: names[names.length - 1] ?? "" });
 
-	const dictationPane = el("div", "sx-pane-body");
-	const dictationCard = card("Language");
+	const dictationCard = card(t("set.dictation"));
 	const localeSelect = el("select", "form-input") as HTMLSelectElement;
 	localeSelect.id = "dictation-locale";
-	localeSelect.setAttribute("aria-label", "Dictation language");
+	localeSelect.setAttribute("aria-label", t("set.dictation.aria"));
 	const dictationHint = hint("");
 
 	/** `zh-CN` → `Chinese (China)`, in the UI's own language. */
@@ -551,26 +659,26 @@ function init(): void {
 		}
 	};
 
-	const autoOption = document.createElement("option");
-	autoOption.value = "auto";
-	autoOption.textContent = "Follow the system";
-	localeSelect.append(autoOption);
+	const autoLocaleOption = document.createElement("option");
+	autoLocaleOption.value = "auto";
+	autoLocaleOption.textContent = t("set.dictation.auto");
+	localeSelect.append(autoLocaleOption);
 
 	/** The languages one take is tried in, in the order it is tried. */
 	let candidates: string[] = [];
 	const paintLocaleHint = (picked: string, resolved: string): void => {
 		const names = candidates.map(localeName);
 		if (!resolved) {
-			dictationHint.textContent = "This platform has no dictation engine installed.";
+			dictationHint.textContent = t("set.dictation.noEngine");
 		} else if (picked === "auto" && names.length > 1) {
 			// Auto is not "use one language" any more: a take is probed in each of
 			// these and the one that actually heard words keeps it, so the row says
 			// what will be tried rather than a single language it is not bound to.
-			dictationHint.textContent = `A take is tried in ${listNames(names)} — whichever one heard words keeps it.`;
+			dictationHint.textContent = t("set.dictation.probed", { names: listNames(names) });
 		} else if (picked === "auto") {
-			dictationHint.textContent = `Listening in ${localeName(resolved)}: this machine is set up for one dictation language.`;
+			dictationHint.textContent = t("set.dictation.one", { language: localeName(resolved) });
 		} else {
-			dictationHint.textContent = `Pinned to ${localeName(resolved)}: a take is never tried in another language.`;
+			dictationHint.textContent = t("set.dictation.pinned", { language: localeName(resolved) });
 		}
 	};
 
@@ -584,10 +692,8 @@ function init(): void {
 		});
 	});
 
-	dictationCard.append(
-		rowEl("Listen in", "Language the composer's microphone recognises.", localeSelect),
-	);
-	dictationPane.append(dictationCard, dictationHint);
+	dictationCard.append(rowEl(t("set.dictation.listenIn"), t("set.dictation.listenInSub"), localeSelect));
+	languagePane.append(dictationCard, dictationHint);
 
 	void (async () => {
 		const [settings, status, locales] = await Promise.all([
@@ -612,47 +718,47 @@ function init(): void {
 	// ------------------------------------------------------------------
 
 	const shortcutsPane = el("div", "sx-pane-body");
-	const shortcutGroups: { title: string; items: [string, string][] }[] = [
+	const shortcutGroups: { title: MessageKey; items: [string, MessageKey][] }[] = [
 		{
-			title: "General",
+			title: "set.keys.general",
 			items: [
-				["⌘K", "Command palette"],
-				["⌘,", "Settings"],
-				["⌘⇧P", "Packages (Extensions)"],
-				["⌘⇧L", "Toggle theme"],
+				["⌘K", "set.keys.palette"],
+				["⌘,", "set.keys.settings"],
+				["⌘⇧P", "set.keys.packages"],
+				["⌘⇧L", "set.keys.toggleTheme"],
 			],
 		},
 		{
-			title: "Sessions",
+			title: "set.keys.sessions",
 			items: [
-				["⌘N", "New session"],
-				["⌘W", "Close tab"],
-				["⌘⇧F", "Search messages"],
-				["⌘B", "Toggle history panel"],
+				["⌘N", "set.keys.newSession"],
+				["⌘W", "set.keys.closeTab"],
+				["⌘⇧F", "set.keys.searchMessages"],
+				["⌘B", "set.keys.toggleHistory"],
 			],
 		},
 		{
-			title: "Composer",
+			title: "set.keys.composer",
 			items: [
-				["⏎", "Send"],
-				["⇧⏎", "New line"],
-				["↑ / ↓", "Recall a prompt"],
-				["⌘⌥E", "Open draft in the editor"],
+				["⏎", "set.keys.send"],
+				["⇧⏎", "set.keys.newLine"],
+				["↑ / ↓", "set.keys.recall"],
+				["⌘⌥E", "set.keys.editDraft"],
 			],
 		},
 	];
 	for (const group of shortcutGroups) {
-		const box = card(group.title);
+		const box = card(t(group.title));
 		const grid = el("div", "sx-sc-grid");
 		for (const [keys, label] of group.items) {
 			const item = el("div", "sx-sc-item");
-			item.append(el("span", "sx-sc-label", label), el("kbd", "sx-kbd", formatKeyHints(keys)));
+			item.append(el("span", "sx-sc-label", t(label)), el("kbd", "sx-kbd", formatKeyHints(keys)));
 			grid.append(item);
 		}
 		box.append(grid);
 		shortcutsPane.append(box);
 	}
-	shortcutsPane.append(hint("Chords render per platform; the palette lists every command with its chord."));
+	shortcutsPane.append(hint(t("set.keys.hint")));
 
 	// ------------------------------------------------------------------
 	// About
@@ -668,10 +774,10 @@ function init(): void {
 	const nameLine = el("div", "sx-about-name", "Roam");
 	if (desktopVersion) nameLine.append(el("span", "sx-badge", desktopVersion));
 	const aboutLinks = el("div", "sx-about-links");
-	aboutLinks.append(pillButton("About window", () => void window.pi.openSubWindow("about")));
+	aboutLinks.append(pillButton(t("set.about.window"), () => void window.pi.openSubWindow("about")));
 	aboutBody.append(
 		nameLine,
-		el("div", "sx-about-tag", "An agent workspace for your code."),
+		el("div", "sx-about-tag", t("set.about.tagline")),
 		aboutLinks,
 	);
 	aboutCard.append(el("div", "sx-about-orb", "R"), aboutBody);
@@ -683,7 +789,7 @@ function init(): void {
 		return line;
 	};
 	if (sdkVersion) versions.append(kv("SDK", sdkVersion));
-	versions.append(kv("Settings", "~/.pi/agent/settings.json"));
+	versions.append(kv(t("set.about.settings"), "~/.pi/agent/settings.json"));
 	aboutPane.append(aboutCard, versions);
 
 	// ------------------------------------------------------------------
@@ -693,8 +799,8 @@ function init(): void {
 	const profilesPane = el("div", "sx-pane-body");
 	const profilesBar = el("div", "sx-pane-actions");
 	profilesBar.append(
-		el("div", "sx-pane-lead", "Each profile is a provider, a key and the models it may run."),
-		pillButton("New profile", () => profileForm.openCreate(), true),
+		el("div", "sx-pane-lead", t("set.profiles.lead")),
+		pillButton(t("set.profiles.new"), () => profileForm.openCreate(), true),
 	);
 	const profileList = el("div", "sx-profile-list");
 	profilesPane.append(profilesBar, profileList);
@@ -710,11 +816,11 @@ function init(): void {
 		row.dataset.model = model;
 		if (isDefault) row.classList.add("sx-mrow-default");
 		row.append(el("span", "sx-mrow-name", model));
-		if (isDefault) row.append(el("span", "sx-mrow-tag", "default"));
+		if (isDefault) row.append(el("span", "sx-mrow-tag", t("set.profiles.default")));
 		if (count > 1) {
 			const remove = button("sx-mrow-x");
-			remove.title = "Remove model";
-			remove.setAttribute("aria-label", `Remove ${model}`);
+			remove.title = t("set.profiles.removeModel");
+			remove.setAttribute("aria-label", t("set.profiles.removeModelAria", { model }));
 			remove.append(icon("x", "sm"));
 			remove.addEventListener("click", (event) => {
 				event.stopPropagation();
@@ -742,7 +848,7 @@ function init(): void {
 	/** Inline "add a model" field: opens the same suggestion popup as the form. */
 	const addModelRow = (name: string, provider: string, existing: string[]): HTMLElement => {
 		const row = el("div", "sx-mrow sx-mrow-add");
-		const field = createModelField("add a model id — pick or type any");
+		const field = createModelField(t("set.profiles.addModelPlaceholder"));
 		const commit = (id: string): void => {
 			const value = id.trim();
 			if (!value) return;
@@ -757,9 +863,9 @@ function init(): void {
 				field.input.value = id;
 			},
 		});
-		const add = button("sx-mrow-add-go", "Add");
+		const add = button("sx-mrow-add-go", t("set.profiles.add"));
 		add.disabled = existing.length >= 3;
-		add.title = existing.length >= 3 ? "A profile keeps up to three models" : "Add this model";
+		add.title = existing.length >= 3 ? t("set.profiles.capTip") : t("set.profiles.addTip");
 		add.addEventListener("click", () => commit(field.input.value));
 		field.input.addEventListener("keydown", (event) => {
 			if (event.key === "Enter") {
@@ -781,28 +887,34 @@ function init(): void {
 		const mainCol = el("div", "sx-profile-main");
 		const title = el("div", "sx-profile-title");
 		title.append(el("span", "sx-profile-name", name));
-		if (isDefault) title.append(el("span", "sx-badge", "default"));
+		if (isDefault) title.append(el("span", "sx-badge", t("set.profiles.default")));
 
 		const meta = el("div", "sx-profile-meta");
-		meta.append(el("span", undefined, profile.provider ?? "no provider"), el("span", "sx-meta-sep", "·"));
-		meta.append(el("span", profile.hasToken ? "sx-token-ok" : "sx-token-off", profile.hasToken ? "token saved" : "no token"));
+		meta.append(el("span", undefined, profile.provider ?? t("set.profiles.noProvider")), el("span", "sx-meta-sep", "·"));
+		meta.append(
+			el(
+				"span",
+				profile.hasToken ? "sx-token-ok" : "sx-token-off",
+				profile.hasToken ? t("set.profiles.tokenSaved") : t("set.profiles.noToken"),
+			),
+		);
 		if (profile.url) meta.append(el("span", "sx-meta-sep", "·"), el("span", undefined, profile.url));
 		mainCol.append(title, meta);
 
 		const actions = el("div", "sx-profile-actions");
 		if (!isDefault) {
-			actions.append(pillButton("Make default", () => void window.pi.setDefaultProfile(name).then(() => refreshProfiles())));
+			actions.append(pillButton(t("set.profiles.makeDefault"), () => void window.pi.setDefaultProfile(name).then(() => refreshProfiles())));
 		}
 		actions.append(
-			pillButton("Edit", () => profileForm.openEdit(name)),
-			pillButton("Delete", () => profileForm.openDelete(name)),
+			pillButton(t("set.profiles.edit"), () => profileForm.openEdit(name)),
+			pillButton(t("set.profiles.delete"), () => profileForm.openDelete(name)),
 		);
 		head.append(tile, mainCol, actions);
 		box.append(head);
 
 		const models = el("div", "sx-models");
 		const ids = profile.models ?? [];
-		if (ids.length === 0) models.append(el("div", "sx-models-empty", "No models configured yet"));
+		if (ids.length === 0) models.append(el("div", "sx-models-empty", t("set.profiles.noModels")));
 		const modelDefault = profile.model ?? ids[0];
 		for (const model of ids) models.append(modelRow(name, model, model === modelDefault, ids.length));
 		models.append(addModelRow(name, profile.provider ?? "", ids));
@@ -823,9 +935,9 @@ function init(): void {
 		if (names.length === 0) {
 			const empty = el("div", "sx-empty");
 			empty.append(
-				el("div", "sx-empty-title", "No profiles yet"),
-				el("div", "sx-empty-sub", "A profile is a provider, credentials and the models it may run."),
-				pillButton("Create the first profile", () => profileForm.openCreate(), true),
+				el("div", "sx-empty-title", t("set.profiles.emptyTitle")),
+				el("div", "sx-empty-sub", t("set.profiles.emptySub")),
+				pillButton(t("set.profiles.createFirst"), () => profileForm.openCreate(), true),
 			);
 			profileList.append(empty);
 		}
@@ -833,10 +945,10 @@ function init(): void {
 			const profile = profilesData.profiles[name];
 			if (profile) profileList.append(profileCard(name, profile, name === profilesData.default));
 		}
-		const pane = panes.find((p) => p.title === "Profiles");
+		const pane = panes.find((p) => p.id === "profiles");
 		if (pane) {
 			pane.badge = names.length ? String(names.length) : undefined;
-			renderNav(search.value);
+			renderNav(searchText);
 		}
 	};
 
@@ -844,42 +956,44 @@ function init(): void {
 	// assembly + boot
 	// ------------------------------------------------------------------
 
-	addPane("Appearance", "How the workspace looks.", "General", appearancePane);
-	addPane("Permissions", "What new sessions may do without asking.", "General", permissionsPane);
-	addPane("Compaction", "When the context window fills, older turns are summarised.", "General", compactionPane);
-	addPane(
-		"Profiles",
-		"Providers, keys and the models each one may run. New tabs resolve a profile from their folder.",
-		"Sessions",
-		profilesPane,
-	);
-	addPane("Editors", "Where the editor chord sends the draft.", "Sessions", editorsPane);
-	addPane("Dictation", "The language the microphone recognises.", "Sessions", dictationPane);
-	addPane("Shortcuts", "Every chord the window listens for.", "Sessions", shortcutsPane);
-	addPane("MCP", "Model Context Protocol servers available to every session.", "Extensions", buildMcpPane());
+	addPane("appearance", "set.pane.appearance", "set.paneSub.appearance", "set.group.general", appearancePane);
+	addPane("language", "set.pane.language", "set.paneSub.language", "set.group.general", languagePane);
+	addPane("permissions", "set.pane.permissions", "set.paneSub.permissions", "set.group.general", permissionsPane);
+	addPane("compaction", "set.pane.compaction", "set.paneSub.compaction", "set.group.general", compactionPane);
+	addPane("profiles", "set.pane.profiles", "set.paneSub.profiles", "set.group.sessions", profilesPane);
+	addPane("editors", "set.pane.editors", "set.paneSub.editors", "set.group.sessions", editorsPane);
+	addPane("shortcuts", "set.pane.shortcuts", "set.paneSub.shortcuts", "set.group.sessions", shortcutsPane);
+	addPane("mcp", "set.pane.mcp", "set.paneSub.mcp", "set.group.extensions", buildMcpPane());
 	const packagesPane = buildPackagesPane();
 	addPane(
-		"Packages",
-		"Installed pi packages (extensions, skills, themes) and the npm/git tools they shell out to.",
-		"Extensions",
+		"packages",
+		"set.pane.packages",
+		"set.paneSub.packages",
+		"set.group.extensions",
 		packagesPane.body,
 		undefined,
 		packagesPane.actions,
 	);
-	addPane("About Roam", "Version, SDK and where settings live.", "About", aboutPane);
+	addPane("about", "set.pane.about", "set.paneSub.about", "set.group.about", aboutPane);
 
-	renderNav();
-	const initial = window.location.hash.replace(/^#/, "").toLowerCase();
-	select(panes.find((p) => p.title.toLowerCase() === initial)?.title ?? "Appearance");
+	renderNav(searchText);
+	// `currentPane` is a stable id, never a translated title: the `#hash` main opens
+	// the window on is that same id (`settings.html#packages`), and so is
+	// `openSettingsWindow("Packages")`'s follow-up request.
+	select(panes.find((p) => p.id === currentPane)?.id ?? "appearance");
 
 	// A second "Settings › Packages" request (menu item, rail button, palette)
 	// reuses the open window and asks it to switch panes instead of reloading.
-	window.pi.onSettingsPane((title) => {
-		const pane = panes.find((p) => p.title.toLowerCase() === title.toLowerCase());
-		if (pane) select(pane.title);
-	});
+	// Matched on the id *and* on the visible title, so a caller that still names
+	// the pane the way a person would ("Packages") keeps working.
+	handlers.pane = (title) => {
+		const needle = title.toLowerCase();
+		const pane = panes.find((p) => p.id === needle || t(p.titleKey).toLowerCase() === needle);
+		if (pane) select(pane.id);
+	};
 
 	search.addEventListener("input", () => {
+		searchText = search.value;
 		renderNav(search.value);
 		const needle = search.value.trim();
 		const first = nav.querySelector<HTMLElement>(".sx-item");
@@ -890,7 +1004,7 @@ function init(): void {
 		event.preventDefault();
 		const items = [...nav.querySelectorAll<HTMLElement>(".sx-item")];
 		if (!items.length) return;
-		const index = items.findIndex((item) => item.dataset.pane === current);
+		const index = items.findIndex((item) => item.dataset.pane === currentPane);
 		const next = event.key === "ArrowDown" ? Math.min(items.length - 1, index + 1) : Math.max(0, index - 1);
 		const pane = items[next]?.dataset.pane;
 		if (pane) select(pane);
@@ -899,8 +1013,14 @@ function init(): void {
 	void (async () => {
 		const settings: AppSettingsDTO = await window.pi.getSettings();
 		themeSeg.set(settings.theme);
-		sidebarValue.textContent = `${settings.sidebarWidth}px${settings.sidebarCollapsed ? " · folded" : ""}`;
-		filetreeValue.textContent = `${settings.filetreeWidth}px${settings.filetreeCollapsed ? " · folded" : ""}`;
+		// The picker shows the *preference*, which only the store holds: the pushed
+		// `localeChanged` carries the resolved locale, so seeding from that (or from
+		// a "system" default) left a pinned language looking like "Follow the
+		// system" for the whole life of the window.
+		languagePref = settings.language;
+		paintLanguage();
+		sidebarValue.textContent = `${settings.sidebarWidth}px${settings.sidebarCollapsed ? " · " + t("set.panels.folded") : ""}`;
+		filetreeValue.textContent = `${settings.filetreeWidth}px${settings.filetreeCollapsed ? " · " + t("set.panels.folded") : ""}`;
 		permissionMode = settings.defaultPermissionMode;
 		paintPermissions();
 		editorCommand = settings.editor;
@@ -925,7 +1045,25 @@ function init(): void {
 		if (params.get("setup") === "profiles" && Object.keys(profilesData.profiles).length === 0) profileForm.openCreate();
 	})().catch((err) => console.warn("[settings] load failed", err));
 
-	window.pi.onProfilesChanged(() => void refreshProfiles());
+	window.pi.onProfilesChanged(() => handlers.profiles());
+	handlers.profiles = () => void refreshProfiles();
 }
 
-init();
+/**
+ * One build, then a rebuild per language switch.
+ *
+ * The language picker only writes the setting; the switch itself comes back over
+ * `localeChanged` → `bootLocale`'s `setLocale` → here. That indirection is the
+ * point: the menu bar, the chat behind this window and every other open tab all
+ * switch in the same instant, so no pane can be the one place that relabels
+ * itself.
+ */
+function boot(): void {
+	currentPane = window.location.hash.replace(/^#/, "").toLowerCase();
+	window.pi.onThemeChanged((mode) => handlers.theme(mode));
+	window.pi.onSettingsPane((title) => handlers.pane(title));
+	init();
+	onLocaleChange(() => init());
+}
+
+boot();

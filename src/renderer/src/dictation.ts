@@ -12,6 +12,7 @@
  * to, and every word it shows came from a recognizer that actually listened.
  */
 
+import { t } from "../../shared/i18n/index.ts";
 import type { DictationEventDTO, DictationStatusDTO } from "../../shared/ipc-types.ts";
 import { notify } from "./dialogs.ts";
 import { icon } from "./icons.ts";
@@ -20,7 +21,7 @@ export interface DictationTarget {
 	/** Put the settled transcript in the user's text, at the caret. */
 	commit(text: string): void;
 	/** The verb for the tooltip: "Dictate" or "Dictate the answer". */
-	label?: string;
+	label?: string | (() => string);
 	/** Draw the listening row (a full-width box) or leave it to the field. */
 	row?: boolean;
 	/**
@@ -93,12 +94,15 @@ export class DictationControl {
 	private text = "";
 	private startedAt = 0;
 	private ticker: number | null = null;
+	/** The two take buttons keep their labels so a language switch can redo them. */
+	private readonly keepButton: HTMLButtonElement;
+	private readonly dropButton: HTMLButtonElement;
 	/** A field that has no room for the row still needs to say it is listening. */
 	private readonly wantsRow: boolean;
 
 	constructor(private readonly target: DictationTarget) {
 		wire();
-		const label = target.label ?? "Dictate";
+		const label = this.labelText();
 
 		this.mic = document.createElement("button");
 		this.mic.type = "button";
@@ -142,8 +146,9 @@ export class DictationControl {
 		const keep = document.createElement("button");
 		keep.type = "button";
 		keep.className = "dictate-act";
-		keep.title = "Keep the words (⏎)";
-		keep.setAttribute("aria-label", "Keep the words");
+		keep.title = t("dict.keepTip");
+		keep.setAttribute("aria-label", t("dict.keep"));
+		this.keepButton = keep;
 		keep.append(icon("check"));
 		keep.addEventListener("click", (e) => {
 			e.preventDefault();
@@ -153,8 +158,9 @@ export class DictationControl {
 		const drop = document.createElement("button");
 		drop.type = "button";
 		drop.className = "dictate-act dictate-drop";
-		drop.title = "Throw the recording away (esc)";
-		drop.setAttribute("aria-label", "Discard the recording");
+		drop.title = t("dict.discardTip");
+		drop.setAttribute("aria-label", t("dict.discard"));
+		this.dropButton = drop;
 		drop.append(icon("x"));
 		drop.addEventListener("click", (e) => {
 			e.preventDefault();
@@ -187,6 +193,25 @@ export class DictationControl {
 		return this.phase;
 	}
 
+	/**
+	 * The verb this box's mic offers — a function when the owner's wording is a
+	 * translation, so a live language switch reads the current language rather
+	 * than the one the control was built in.
+	 */
+	private labelText(): string {
+		const label = this.target.label;
+		return (typeof label === "function" ? label() : label) ?? t("dict.dictate");
+	}
+
+	/** Re-label the mic and the two take buttons after a live language switch. */
+	relabel(): void {
+		this.keepButton.title = t("dict.keepTip");
+		this.keepButton.setAttribute("aria-label", t("dict.keep"));
+		this.dropButton.title = t("dict.discardTip");
+		this.dropButton.setAttribute("aria-label", t("dict.discard"));
+		this.setPhase(this.phase);
+	}
+
 	async refresh(): Promise<DictationStatusDTO> {
 		const status = await dictationStatus();
 		this.applyStatus(status);
@@ -208,8 +233,8 @@ export class DictationControl {
 			this.mic.hidden = false;
 			this.mic.dataset.state = build ? "blocked" : "denied";
 			this.mic.title = build
-				? `${status.message ?? "This build does not declare speech recognition"} — rebuild to dictate`
-				: `${status.message ?? "Microphone access is off"} — click to open System Settings`;
+				? t("dict.buildTip", { message: status.message ?? t("dict.noUsage") })
+				: t("dict.deniedTip", { message: status.message ?? t("dict.denied") });
 			this.phase = build ? "blocked" : "denied";
 			return;
 		}
@@ -341,7 +366,7 @@ export class DictationControl {
 		// every other state names the action the button offers.
 		if (phase !== "denied" && phase !== "blocked") {
 			this.mic.title =
-				phase === "listening" ? "Stop dictating (⏎ keeps the words)" : `${this.target.label ?? "Dictate"} (⌘⇧D)`;
+				phase === "listening" ? t("dict.stopTip") : `${this.labelText()} (⌘⇧D)`;
 		}
 		this.row.dataset.state = phase;
 		this.row.hidden = !this.wantsRow || phase === "idle" || phase === "denied" || phase === "blocked";

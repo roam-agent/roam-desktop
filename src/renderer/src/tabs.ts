@@ -6,6 +6,7 @@
  * of what you are about to send rather than as chrome on the tab.
  */
 
+import { t } from "../../shared/i18n/index.ts";
 import { icon } from "./icons.ts";
 import { store, tabIsRunning, type TabState } from "./store.ts";
 
@@ -33,7 +34,7 @@ export class TabsBar {
 		// it keeps the one entry point (⌘N does the same thing). Sprite glyph, not
 		// a text "+": a character renders at a different weight in every tab row.
 		const add = el("button", "tab-add");
-		add.title = "New chat (⌘N)";
+		add.title = t("tabs.newChat");
 		const addIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 		addIcon.setAttribute("class", "ic ic-sm");
 		const addUse = document.createElementNS("http://www.w3.org/2000/svg", "use");
@@ -48,7 +49,7 @@ export class TabsBar {
 		const node = el("div", "tab");
 		node.dataset.tabId = tab.tabId;
 		if (tab.tabId === store.activeTabId) node.classList.add("tab-active");
-		node.title = tab.kind === "cowork" ? `Cowork — no project folder\n${tab.model || ""}` : `${tab.cwd}\n${tab.model || ""}`;
+		node.title = tab.kind === "cowork" ? `${t("tabs.coworkTitle")}\n${tab.model || ""}` : `${tab.cwd}\n${tab.model || ""}`;
 
 		// Status dot: pulsing green while the tab runs (streaming or compacting),
 		// plain otherwise. One dot carries the state the old spinner did without
@@ -63,14 +64,14 @@ export class TabsBar {
 		if (tab.kind === "cowork") {
 			const kind = el("span", "tab-kind");
 			kind.append(icon("sparkle", "sm"));
-			kind.title = "Cowork tab — works in its own scratch workspace";
+			kind.title = t("tabs.coworkKindTip");
 			node.append(kind);
 		}
 
 		const label = el("span", "tab-label", store.tabLabel(tab));
 		// Rename on double-click: the same dialog the ⋯ menu opens, without
 		// making the user find the menu first.
-		label.title = "Double-click to rename";
+		label.title = t("tabs.renameTip");
 		label.addEventListener("dblclick", (e) => {
 			e.stopPropagation();
 			window.dispatchEvent(new CustomEvent("pi:rename-tab", { detail: { tabId: tab.tabId } }));
@@ -79,7 +80,7 @@ export class TabsBar {
 
 		const close = el("button", "tab-close");
 		close.append(icon("x", "sm"));
-		close.title = "Close tab (⌘W)";
+		close.title = t("tabs.closeTip");
 		close.addEventListener("click", (e) => {
 			e.stopPropagation();
 			window.dispatchEvent(new CustomEvent("pi:close-tab", { detail: { tabId: tab.tabId } }));

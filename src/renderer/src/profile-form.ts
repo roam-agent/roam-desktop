@@ -20,6 +20,7 @@
 import type { AuthPromptDTO, ProfileAuthStatusDTO, ProfileDTO, ProfileModelOptionDTO } from "../../shared/ipc-types.ts";
 import { attachModelPicker, closeModelPickers, createModelField, openModelRowMenu } from "./model-picker.ts";
 import { installFocusTrap } from "./dialogs.ts";
+import { t } from "../../shared/i18n/index.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
 	const node = document.createElement(tag);
@@ -54,7 +55,7 @@ const MASKED_TOKEN = "••••••••••••";
 function normalizeModels(values: string[], errorRow: HTMLElement): string[] | null {
 	const models = [...new Set(values.map((model) => model.trim()).filter(Boolean))];
 	if (models.length > 3) {
-		errorRow.textContent = "A profile can have at most 3 models.";
+		errorRow.textContent = t("set.pf.maxModels");
 		return null;
 	}
 	return models;
@@ -97,7 +98,7 @@ export class ProfileForm {
 
 	/** Create flow: name + fields; resolves when closed. */
 	openCreate(): void {
-		this.openForm({ title: "New Profile", existing: undefined });
+		this.openForm({ title: t("set.pf.newTitle"), existing: undefined });
 	}
 
 	openEdit(name: string): void {
@@ -105,25 +106,25 @@ export class ProfileForm {
 			.then(([data, status]) => {
 				const profile = data.profiles[name];
 				if (!profile) {
-					this.alert(`Profile '${name}' no longer exists.`);
+					this.alert(t("set.pf.missing", { name }));
 					return;
 				}
-				this.openForm({ title: `Edit Profile: ${name}`, existing: { name, profile }, authStatus: status });
+				this.openForm({ title: t("set.pf.editTitle", { name }), existing: { name, profile }, authStatus: status });
 			})
 			.catch((err) => this.alert(errText(err)));
 	}
 
 	openDelete(name: string): void {
-		const overlay = this.shell(`Delete Profile: ${name}?`);
+		const overlay = this.shell(t("set.pf.deleteTitle", { name }));
 		const box = overlay.box;
-		box.append(el("div", "dialog-message", `This removes the profile and its materialized agent dir at ~/.pi/pi-hub/profiles/${name}. Sessions are shared and stay intact.`));
+		box.append(el("div", "dialog-message", t("set.pf.deleteBody", { name })));
 		const buttons = el("div", "dialog-buttons");
-		const del = el("button", "dialog-btn dialog-btn-danger", "Delete");
+		const del = el("button", "dialog-btn dialog-btn-danger", t("common.delete"));
 		del.addEventListener("click", () => {
 			overlay.dismiss();
 			void window.pi.removeProfile(name).catch((err) => this.alert(errText(err)));
 		});
-		const cancel = el("button", "dialog-btn", "Cancel");
+		const cancel = el("button", "dialog-btn", t("common.cancel"));
 		cancel.addEventListener("click", () => overlay.dismiss());
 		buttons.append(del, cancel);
 		box.append(buttons);
@@ -142,26 +143,26 @@ export class ProfileForm {
 		};
 
 		// ---- Identity ----
-		box.append(el("div", "settings-section-title", "Identity"));
+		box.append(el("div", "settings-section-title", t("set.pf.identity")));
 
 		const nameRow = el("label", "form-row");
-		nameRow.append(el("span", "form-label", "Name"));
+		nameRow.append(el("span", "form-label", t("set.pf.name")));
 		const nameInput = el("input", "form-input") as HTMLInputElement;
-		nameInput.placeholder = "my-profile";
+		nameInput.placeholder = t("set.pf.namePlaceholder");
 		if (opts.existing) {
 			nameInput.value = opts.existing.name;
 			// Profiles are keyed by name in profiles.json; renaming lives in the
 			// SDK (renameProfile) and is not exposed here.
 			nameInput.disabled = true;
-			nameInput.title = "Names cannot be changed from this form";
+			nameInput.title = t("set.pf.nameLocked");
 		}
 		nameRow.append(nameInput);
 		box.append(nameRow);
 
 		const providerRow = el("label", "form-row");
-		providerRow.append(el("span", "form-label", "Provider"));
+		providerRow.append(el("span", "form-label", t("set.pf.provider")));
 		const providerInput = el("select", "form-input") as HTMLSelectElement;
-		providerInput.append(new Option("(inherit default)", ""));
+		providerInput.append(new Option(t("set.pf.inherit"), ""));
 		for (const p of PROVIDERS) providerInput.append(new Option(p, p));
 		const existingProvider = opts.existing?.profile.provider;
 		// A stored provider outside PROVIDERS (custom models.json provider, or an
@@ -169,14 +170,14 @@ export class ProfileForm {
 		// matches no option falls back to the first entry, so the field would look
 		// empty and saving would silently drop the provider.
 		if (existingProvider && ![...providerInput.options].some((o) => o.value === existingProvider)) {
-			providerInput.append(new Option(`${existingProvider} (custom)`, existingProvider));
+			providerInput.append(new Option(t("set.pf.customProvider", { provider: existingProvider }), existingProvider));
 		}
 		providerInput.value = existingProvider ?? "";
 		providerRow.append(providerInput);
 		box.append(providerRow);
 
 		// ---- Models ----
-		box.append(el("div", "settings-section-title", "Models"));
+		box.append(el("div", "settings-section-title", t("set.pf.models")));
 
 		const modelList = el("div", "model-list");
 		interface ModelRow {
@@ -188,11 +189,11 @@ export class ProfileForm {
 		const modelRows: ModelRow[] = [];
 		const pickers: { refresh: () => void }[] = [];
 
-		const addModel = el("button", "dialog-btn model-add-btn", "+ Add model") as HTMLButtonElement;
+		const addModel = el("button", "dialog-btn model-add-btn", t("set.pf.addModel")) as HTMLButtonElement;
 		addModel.type = "button";
 		const syncAddButton = (): void => {
 			addModel.disabled = modelRows.length >= 3;
-			addModel.title = addModel.disabled ? "A profile can have at most 3 models." : "Add another model row";
+			addModel.title = addModel.disabled ? t("set.pf.maxModels") : t("set.pf.addModelRow");
 		};
 
 		/** The profile's available models — the SDK listing behind
@@ -213,17 +214,17 @@ export class ProfileForm {
 			const first = modelRows.find((entry) => entry.input.value.trim());
 			for (const entry of modelRows) {
 				entry.badge.hidden = entry !== first;
-				entry.badge.title = "Default model";
+				entry.badge.title = t("set.pf.modelDefaultTip");
 			}
 		};
 
 		const addModelRow = (value = ""): void => {
 			const row = el("div", "model-row");
-			const field = createModelField("model id — pick or type any", value);
-			const badge = el("span", "model-default-badge", "default");
+			const field = createModelField(t("set.pf.modelPlaceholder"), value);
+			const badge = el("span", "model-default-badge", t("set.pf.modelDefaultBadge"));
 			const remove = el("button", "model-row-remove", "\u00d7") as HTMLButtonElement;
 			remove.type = "button";
-			remove.title = "Remove this model";
+			remove.title = t("set.pf.modelRemoveTip");
 			row.append(field.wrap, badge, remove);
 			modelList.append(row);
 			const entry: ModelRow = { row, input: field.input, badge, remove };
@@ -280,7 +281,7 @@ export class ProfileForm {
 		if (modelRows.length === 0) addModelRow();
 
 		const modelFoot = el("div", "model-section-foot");
-		modelFoot.append(addModel, el("span", "form-hint", "First row is the default \u00b7 right-click a model to set it"));
+		modelFoot.append(addModel, el("span", "form-hint", t("set.pf.modelFoot")));
 		const modelSection = el("div", "model-section");
 		modelSection.append(modelList, modelFoot);
 		box.append(modelSection);
@@ -291,15 +292,15 @@ export class ProfileForm {
 		});
 
 		// ---- Credentials: API key / base URL  or  provider sign-in ----
-		box.append(el("div", "settings-section-title", "Credentials"));
+		box.append(el("div", "settings-section-title", t("set.pf.credentials")));
 
 		const credentials = el("div", "form-credentials");
 		const manualCol = el("div", "form-credentials-col");
-		manualCol.append(el("div", "form-credentials-label", "API key"));
+		manualCol.append(el("div", "form-credentials-label", t("set.pf.apiKey")));
 
 		const tokenInput = el("input", "form-input") as HTMLInputElement;
 		tokenInput.type = "password";
-		tokenInput.placeholder = opts.existing?.profile.hasToken ? "(stored — type to replace, 'clear' to remove)" : "API key (optional)";
+		tokenInput.placeholder = opts.existing?.profile.hasToken ? t("set.pf.tokenStoredPlaceholder") : t("set.pf.tokenPlaceholder");
 		if (opts.existing?.profile.hasToken) {
 			// The secret never crosses IPC, so the field shows a masked sentinel
 			// (kept on save) instead of looking empty; focusing selects it so
@@ -308,23 +309,23 @@ export class ProfileForm {
 			tokenInput.addEventListener("focus", () => {
 				if (tokenInput.value === MASKED_TOKEN) tokenInput.select();
 			});
-			manualCol.append(el("div", "form-login-hint", "API key stored — type to replace, 'clear' to remove."));
+			manualCol.append(el("div", "form-login-hint", t("set.pf.tokenStoredHint")));
 		}
 		manualCol.append(tokenInput);
 
 		const urlInput = el("input", "form-input") as HTMLInputElement;
-		urlInput.placeholder = "https://… (base URL override, optional)";
+		urlInput.placeholder = t("set.pf.urlPlaceholder");
 		urlInput.value = opts.existing?.profile.url ?? "";
 		manualCol.append(urlInput);
 
-		const orBadge = el("div", "form-or", "or");
+		const orBadge = el("div", "form-or", t("set.pf.or"));
 
 		const loginCol = el("div", "form-credentials-col");
-		loginCol.append(el("div", "form-credentials-label", "Provider sign-in"));
+		loginCol.append(el("div", "form-credentials-label", t("set.pf.providerSignIn")));
 
 		const loginRow = el("div", "form-login-row");
-		const loginBtn = el("button", "dialog-btn dialog-btn-login", "Sign in with provider") as HTMLButtonElement;
-		const loginCancel = el("button", "dialog-btn form-login-cancel", "Cancel") as HTMLButtonElement;
+		const loginBtn = el("button", "dialog-btn dialog-btn-login", t("set.pf.signIn")) as HTMLButtonElement;
+		const loginCancel = el("button", "dialog-btn form-login-cancel", t("common.cancel")) as HTMLButtonElement;
 		loginCancel.hidden = true;
 		loginRow.append(loginBtn, loginCancel);
 		loginCol.append(loginRow);
@@ -339,8 +340,8 @@ export class ProfileForm {
 		box.append(errorRow);
 
 		const buttons = el("div", "dialog-buttons");
-		const save = el("button", "dialog-btn dialog-btn-primary", state.savedName ? "Save" : "Create") as HTMLButtonElement;
-		const cancel = el("button", "dialog-btn", "Cancel");
+		const save = el("button", "dialog-btn dialog-btn-primary", state.savedName ? t("common.save") : t("common.create")) as HTMLButtonElement;
+		const cancel = el("button", "dialog-btn", t("common.cancel"));
 		buttons.append(save, cancel);
 		box.append(buttons);
 
@@ -354,7 +355,7 @@ export class ProfileForm {
 				tokenInput.value = "";
 				urlInput.value = "";
 				const provider = providerInput.value || "provider";
-				setHint(`Signed in via ${provider} — API key and Base URL are ignored.`, "ok");
+				setHint(t("set.pf.signedIn", { provider }), "ok");
 			}
 		};
 
@@ -413,7 +414,7 @@ export class ProfileForm {
 		const runLogin = async (): Promise<void> => {
 			errorRow.textContent = "";
 			if (!providerInput.value) {
-				errorRow.textContent = "Select a provider first.";
+				errorRow.textContent = t("set.pf.selectProviderFirst");
 				return;
 			}
 			// Sign-in never persists the profile: the provider comes straight
@@ -422,14 +423,14 @@ export class ProfileForm {
 			// closes unsaved). Save later adopts the credential auth.json holds.
 			const target = state.savedName ?? nameInput.value.trim();
 			if (!target) {
-				errorRow.textContent = "Name is required.";
+				errorRow.textContent = t("set.pf.nameRequired");
 				return;
 			}
 			loginTargetName = target;
 			if (!state.savedName) draftTargets.add(target);
 
 			setRunning(true);
-			setHint("Waiting for the sign-in flow…");
+			setHint(t("set.pf.waiting"));
 			try {
 				unsubscribe?.();
 				unsubscribe = subscribeAuth(target, {
@@ -442,7 +443,7 @@ export class ProfileForm {
 				if (!state.savedName) {
 					// auth.json now belongs to this name — lock it.
 					nameInput.disabled = true;
-					nameInput.title = "Signed-in profile name cannot change until saved";
+					nameInput.title = t("set.pf.nameSignedIn");
 				}
 				applyLoggedIn();
 			} catch (err) {
@@ -464,7 +465,7 @@ export class ProfileForm {
 		save.addEventListener("click", () => {
 			errorRow.textContent = "";
 			if (!nameInput.value.trim()) {
-				errorRow.textContent = "Name is required.";
+				errorRow.textContent = t("set.pf.nameRequired");
 				return;
 			}
 			const profile = buildProfile();
@@ -527,7 +528,7 @@ export class ProfileForm {
 		const overlay = el("div", "dialog-overlay");
 		const box = el("div", "dialog-box dialog-form auth-prompt-box");
 		installFocusTrap(box, overlay);
-		box.append(el("div", "dialog-title", "Provider sign-in"));
+		box.append(el("div", "dialog-title", t("set.pf.providerSignIn")));
 		box.append(el("div", "dialog-message", prompt.message));
 
 		const respond = (value: string | null): void => {
@@ -545,7 +546,7 @@ export class ProfileForm {
 			}
 			// A select has no free-text input, so give it an explicit cancel.
 			const buttons = el("div", "dialog-buttons");
-			const cancel = el("button", "dialog-btn", "Cancel");
+			const cancel = el("button", "dialog-btn", t("common.cancel"));
 			cancel.addEventListener("click", () => respond(null));
 			buttons.append(cancel);
 			box.append(buttons);
@@ -564,9 +565,9 @@ export class ProfileForm {
 			});
 			box.append(input);
 			const buttons = el("div", "dialog-buttons");
-			const ok = el("button", "dialog-btn dialog-btn-primary", "Submit");
+			const ok = el("button", "dialog-btn dialog-btn-primary", t("set.pf.submit"));
 			ok.addEventListener("click", submit);
-			const cancel = el("button", "dialog-btn", "Cancel");
+			const cancel = el("button", "dialog-btn", t("common.cancel"));
 			cancel.addEventListener("click", () => respond(null));
 			buttons.append(ok, cancel);
 			box.append(buttons);
@@ -588,7 +589,7 @@ export class ProfileForm {
 		const { overlay, box, dismiss } = this.shell("roam-desktop");
 		box.append(el("div", "dialog-message", message));
 		const buttons = el("div", "dialog-buttons");
-		const ok = el("button", "dialog-btn dialog-btn-primary", "OK");
+		const ok = el("button", "dialog-btn dialog-btn-primary", t("dialog.ok"));
 		ok.addEventListener("click", () => dismiss());
 		buttons.append(ok);
 		box.append(buttons);

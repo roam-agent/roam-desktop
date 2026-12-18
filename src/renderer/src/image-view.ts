@@ -7,6 +7,7 @@
 // inline copy is a downscaled preview, the click is how you get the real one).
 
 import type { ImageCardDTO } from "../../shared/ipc-types.ts";
+import { t } from "../../shared/i18n/index.ts";
 
 /** Approximate decoded size of a base64 payload (padding ignored). */
 function approxBytes(base64: string): number {
@@ -24,7 +25,7 @@ export function renderImageEmbed(image: ImageCardDTO): HTMLElement {
 	const img = document.createElement("img");
 	img.className = "image-embed-img";
 	img.src = `data:${image.mimeType};base64,${image.data}`;
-	img.alt = image.title ?? "image preview";
+	img.alt = image.title ?? t("image.preview");
 	if (image.path) {
 		// The inline figure is capped at 480px; the file itself is the way to see
 		// it full size, so the thumbnail is the link.
@@ -45,7 +46,7 @@ export function renderImageEmbed(image: ImageCardDTO): HTMLElement {
 	cap.className = "image-embed-cap";
 	const title = document.createElement("span");
 	title.className = "image-embed-title";
-	title.textContent = image.title ?? image.path?.split("/").pop() ?? image.url ?? "Image";
+	title.textContent = image.title ?? image.path?.split("/").pop() ?? image.url ?? t("image.fallback");
 	cap.append(title);
 	const meta = document.createElement("span");
 	meta.className = "image-embed-meta";

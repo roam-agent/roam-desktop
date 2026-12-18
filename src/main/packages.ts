@@ -9,6 +9,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import type { PackageDTO, PackageLogEntryDTO, PackageProgressDTO } from "../shared/ipc-types.ts";
+import { t } from "../shared/i18n/index.ts";
 
 const sdk = await import("@roam-agent/roam-sdk");
 
@@ -328,7 +329,7 @@ export class PackageStore {
 	/** Record the op's failure in the log, then throw what the renderer shows. */
 	private failOp(err: unknown, slot: OpSlot): never {
 		if (slot.cancelled) {
-			this.record({ type: "notice", message: "Cancelled — the operation was stopped." });
+			this.record({ type: "notice", message: t("packages.cancelled") });
 			throw new Error(PACKAGE_CANCELLED);
 		}
 		const error = rewordSpawnError(err);

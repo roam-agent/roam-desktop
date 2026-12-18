@@ -11,7 +11,9 @@
  * live-tab-guarded in main.ts).
  */
 
+import { onLocaleChange, t } from "../../shared/i18n/index.ts";
 import type { SessionListItemDTO } from "../../shared/ipc-types.ts";
+import { isRtl } from "./i18n-boot.ts";
 import { icon } from "./icons.ts";
 import { openPopover, popHead, popRow, popSep } from "./menu-pop.ts";
 import { store, tabIsRunning } from "./store.ts";
@@ -27,12 +29,12 @@ function relativeTime(iso: string): string {
 	const then = new Date(iso).getTime();
 	const delta = Date.now() - then;
 	const minutes = Math.floor(delta / 60000);
-	if (minutes < 1) return "just now";
-	if (minutes < 60) return `${minutes}m ago`;
+	if (minutes < 1) return t("sidebar.justNow");
+	if (minutes < 60) return t("sidebar.minutesAgo", { count: minutes });
 	const hours = Math.floor(minutes / 60);
-	if (hours < 24) return `${hours}h ago`;
+	if (hours < 24) return t("sidebar.hoursAgo", { count: hours });
 	const days = Math.floor(hours / 24);
-	if (days < 30) return `${days}d ago`;
+	if (days < 30) return t("sidebar.daysAgo", { count: days });
 	return new Date(iso).toLocaleDateString();
 }
 
@@ -50,6 +52,8 @@ export class Sidebar {
 	private searchWrap: HTMLElement;
 	private searchInput: HTMLInputElement;
 	private searchClear: HTMLButtonElement;
+	/** Built with the header (see `createHeader`), relabelled on a locale switch. */
+	private brandSub!: HTMLElement;
 	private resizer: HTMLElement;
 	private header: HTMLElement;
 	private rail: HTMLElement;
@@ -101,9 +105,9 @@ export class Sidebar {
 		// that way even if the type ever flips back).
 		this.searchInput = el("input", "sidebar-search") as HTMLInputElement;
 		this.searchInput.type = "text";
-		this.searchInput.placeholder = "Search sessions…";
+		this.searchInput.placeholder = t("sidebar.searchPlaceholder");
 		this.searchInput.classList.add("sidebar-search-input");
-		this.searchInput.title = "Search history (⌘⇧F)";
+		this.searchInput.title = t("sidebar.searchTitle");
 		this.searchInput.addEventListener("input", () => {
 			this.query = this.searchInput.value;
 			this.syncClearButton();
@@ -130,10 +134,13 @@ export class Sidebar {
 			}
 		});
 		this.searchClear = el("button", "sidebar-search-clear", "✕") as HTMLButtonElement;
-		this.searchClear.title = "Clear search";
+		this.searchClear.title = t("sidebar.clearSearch");
 		this.searchClear.addEventListener("click", () => this.clearSearch());
 		this.searchWrap = el("div", "sidebar-search-wrap");
 		this.searchWrap.append(icon("search", "sm"), this.searchInput, this.searchClear);
+		// Chrome, not content: the search box and the header are built once, so a
+		// language switch has to revisit them explicitly (see `relabelChrome`).
+		onLocaleChange(() => this.relabelChrome());
 		this.syncClearButton();
 		this.resizer = this.createResizer();
 		// The chrome (header / search / resizer) is built once and only ever
@@ -145,20 +152,22 @@ export class Sidebar {
 		this.content = el("div", "sidebar-content");
 	}
 
-	private createHeader(): HTMLElement {		// The prototype's head: a wordmark block on the left (the app's name is
+	private createHeader(): HTMLElement {
+		// The prototype's head: a wordmark block on the left (the app's name is
 		// the panel's title — "History" said nothing the rows did not), then the
 		// two things you can do to the panel itself.
 		const header = el("div", "sidebar-header");
 		const brand = el("div", "sidebar-brand");
 		const brandRow = el("div", "sidebar-brand-row");
 		brandRow.append(el("span", "sidebar-wordmark", "Roam"), el("span", "sidebar-alpha", "ALPHA"));
-		brand.append(brandRow, el("div", "sidebar-brand-sub", "Agent workspace"));
+		this.brandSub = el("div", "sidebar-brand-sub", t("sidebar.brandSub"));
+		brand.append(brandRow, this.brandSub);
 		header.append(brand);
 		// Command palette: the prototype's ⌘K pill. Icon + chord, no label —
 		// the chord is the discoverability step and the title spells it out.
 		const paletteBtn = el("button", "sidebar-palette");
-		paletteBtn.title = "Command palette (⌘K)";
-		paletteBtn.setAttribute("aria-label", "Command palette");
+		paletteBtn.title = t("sidebar.paletteTip");
+		paletteBtn.setAttribute("aria-label", t("sidebar.paletteAria"));
 		paletteBtn.append(icon("command", "sm"), el("span", "sidebar-palette-kbd", "⌘K"));
 		paletteBtn.addEventListener("click", () => this.onPalette?.());
 		header.append(paletteBtn);
@@ -167,8 +176,8 @@ export class Sidebar {
 		// than a per-tab one. Reload (⌘R) and collapse (⌘B) are keyboard-only:
 		// a quiet head is the point, and both are one keystroke away.
 		const loadBtn = el("button", "sidebar-load");
-		loadBtn.title = "Load session from a .roam file (import)";
-		loadBtn.setAttribute("aria-label", "Import a session (.roam file)");
+		loadBtn.title = t("sidebar.loadTip");
+		loadBtn.setAttribute("aria-label", t("sidebar.loadAria"));
 		// Icon-only: the head holds three controls, and the label was the widest
 		// thing in it — the tooltip says what the glyph means.
 		loadBtn.append(icon("import", "sm"));
@@ -176,8 +185,8 @@ export class Sidebar {
 		// Hide is a real control, not a keyboard secret: the panel head is the
 		// only place the eye lands when you want the transcript to be wider.
 		const hideBtn = el("button", "panel-hide");
-		hideBtn.title = "Hide history (⌘B)";
-		hideBtn.setAttribute("aria-label", "Hide history");
+		hideBtn.title = t("sidebar.hideTip");
+		hideBtn.setAttribute("aria-label", t("sidebar.hideAria"));
 		hideBtn.append(icon("panel"));
 		hideBtn.addEventListener("click", () => this.toggle());
 		header.append(loadBtn, hideBtn);
@@ -186,8 +195,8 @@ export class Sidebar {
 
 	private createRail(): HTMLElement {
 		const expand = el("button", "sidebar-expand");
-		expand.title = "Show history (⌘B)";
-		expand.setAttribute("aria-label", "Show history");
+		expand.title = t("sidebar.showTip");
+		expand.setAttribute("aria-label", t("sidebar.showAria"));
 		expand.append(icon("panel", "flip"));
 		expand.addEventListener("click", () => this.toggle());
 		return expand;
@@ -197,15 +206,18 @@ export class Sidebar {
 	 *  via the --sidebar-w var and persists the width on release. */
 	private createResizer(): HTMLElement {
 		const handle = el("div", "sidebar-resizer");
-		handle.title = "Drag to resize · double-click for the default width";
+		handle.title = t("sidebar.resizeTip");
 		handle.addEventListener("pointerdown", (e) => {
 			e.preventDefault();
 			const startX = e.clientX;
 			const startWidth = this.root.getBoundingClientRect().width;
 			handle.setPointerCapture(e.pointerId);
 			handle.classList.add("sidebar-resizer-active");
+			// The handle sits on the panel's inline end, so dragging *away from* the
+			// rail grows it — which is +x in LTR and -x in a mirrored document.
+			const sign = isRtl() ? -1 : 1;
 			const move = (ev: PointerEvent): void => {
-				document.documentElement.style.setProperty("--sidebar-w", `${clampSidebarWidth(startWidth + ev.clientX - startX)}px`);
+				document.documentElement.style.setProperty("--sidebar-w", `${clampSidebarWidth(startWidth + sign * (ev.clientX - startX))}px`);
 			};
 			const up = (): void => {
 				handle.removeEventListener("pointermove", move);
@@ -419,7 +431,7 @@ export class Sidebar {
 		if (store.history.length === 0) {
 			this.rows = [];
 			this.activeRow = -1;
-			this.content.replaceChildren(el("div", "sidebar-empty", this.query.trim() ? "No matches" : "No sessions yet"));
+			this.content.replaceChildren(el("div", "sidebar-empty", this.query.trim() ? t("sidebar.noMatches") : t("sidebar.empty")));
 			return;
 		}
 		const list = el("div", "sidebar-list");
@@ -436,7 +448,7 @@ export class Sidebar {
 		const pinnedItems = this.pinnedOrder(store.history);
 		const rest = store.history.filter((item) => !this.pinned.has(item.id));
 		if (pinnedItems.length > 0) {
-			list.append(el("div", "sidebar-group", "Pinned"));
+			list.append(el("div", "sidebar-group", t("sidebar.pinned")));
 			for (const item of pinnedItems) addRow(item, true);
 		}
 		let bucket = "";
@@ -467,7 +479,7 @@ export class Sidebar {
 			// Work in flight outranks the kind: the dot is the same signal the tab
 			// strip carries, and a working session must not look idle.
 			const dot = el("span", "sidebar-dot sidebar-dot-working");
-			dot.title = "Working…";
+			dot.title = t("sidebar.workingTip");
 			glyph.append(dot);
 		} else if (item.kind === "cowork") {
 			// A cowork session gets the kind's own mark: it has no folder to be
@@ -477,11 +489,11 @@ export class Sidebar {
 			// lit as the active tab, so the mark loses nothing here.
 			const mark = icon("sparkle", "sm");
 			mark.classList.add("sidebar-item-cowork");
-			mark.setAttribute("aria-label", "Cowork session");
+			mark.setAttribute("aria-label", t("sidebar.coworkAria"));
 			glyph.append(mark);
 		} else if (liveTabId) {
 			const dot = el("span", "sidebar-dot");
-			dot.title = "Open in a tab";
+			dot.title = t("sidebar.openTip");
 			glyph.append(dot);
 		} else {
 			glyph.append(icon("message", "sm"));
@@ -489,18 +501,18 @@ export class Sidebar {
 		row.append(glyph);
 
 		const body = el("div", "sidebar-item-body");
-		const title = item.name || item.firstMessage || "(empty session)";
+		const title = item.name || item.firstMessage || t("sidebar.emptySession");
 		body.append(el("div", "sidebar-item-title", title.replace(/\s+/g, " ").trim()));
 		const meta = el(
 			"div",
 			"sidebar-item-meta",
-			`${relativeTime(item.modified)} · ${item.messageCount} msg`,
+			t("sidebar.meta", { time: relativeTime(item.modified), count: item.messageCount }),
 		);
 		// A pinned row says so at rest — the group header only explains the list
 		// while every pinned row still reads as an ordinary session.
 		if (this.pinned.has(item.id)) {
 			const pin = el("span", "sidebar-item-pin");
-			pin.title = "Pinned to the top";
+			pin.title = t("sidebar.pinnedTip");
 			pin.append(icon("pin", "sm"));
 			meta.prepend(pin, " ");
 		}
@@ -522,8 +534,8 @@ export class Sidebar {
 		const tools = el("div", "sidebar-item-tools");
 		const menuBtn = el("button", "sidebar-tool") as HTMLButtonElement;
 		menuBtn.type = "button";
-		menuBtn.title = "Session actions";
-		menuBtn.setAttribute("aria-label", "Session actions");
+		menuBtn.title = t("sidebar.actionsTip");
+		menuBtn.setAttribute("aria-label", t("sidebar.actionsTip"));
 		menuBtn.append(icon("dots", "sm"));
 		menuBtn.addEventListener("click", (e) => {
 			e.stopPropagation();
@@ -531,8 +543,8 @@ export class Sidebar {
 		});
 		const del = el("button", "sidebar-tool sidebar-tool-danger") as HTMLButtonElement;
 		del.type = "button";
-		del.title = "Delete session";
-		del.setAttribute("aria-label", "Delete session");
+		del.title = t("sidebar.deleteTip");
+		del.setAttribute("aria-label", t("sidebar.deleteTip"));
 		del.append(icon("trash", "sm"));
 		del.addEventListener("click", (e) => {
 			e.stopPropagation();
@@ -544,6 +556,32 @@ export class Sidebar {
 		row.title = item.kind === "cowork" ? new Date(item.modified).toLocaleString() : `${item.cwd}\n${new Date(item.modified).toLocaleString()}`;
 		row.addEventListener("click", () => this.onResume(item));
 		return row;
+	}
+
+	/**
+	 * Re-apply the panel's static chrome after a language switch. The header,
+	 * the search box and the resize handle are built once at construction, so
+	 * `applyI18n(document)` cannot reach them: they carry no `data-i18n`
+	 * (they are not markup), and each holds a different attribute (a
+	 * placeholder, two titles, an aria-label). The list itself re-renders.
+	 */
+	private relabelChrome(): void {
+		this.searchInput.placeholder = t("sidebar.searchPlaceholder");
+		this.searchInput.title = t("sidebar.searchTitle");
+		this.searchClear.title = t("sidebar.clearSearch");
+		this.brandSub.textContent = t("sidebar.brandSub");
+		this.resizer.title = t("sidebar.resizeTip");
+		const tip = (selector: string, text: string): void => {
+			const node = this.root.querySelector<HTMLElement>(selector);
+			if (!node) return;
+			node.title = text;
+			node.setAttribute("aria-label", text.split("  ")[0] ?? text);
+		};
+		tip(".sidebar-palette", t("sidebar.paletteTip"));
+		tip(".sidebar-load", t("sidebar.loadAria"));
+		tip(".panel-hide", t("sidebar.hideAria"));
+		tip(".sidebar-expand", t("sidebar.showAria"));
+		this.render();
 	}
 
 	/** Pinned ids in the order they were pinned; unknown ids are ignored. */
@@ -571,21 +609,21 @@ export class Sidebar {
 	private openRowMenu(item: SessionListItemDTO, anchor: HTMLElement): void {
 		const live = Boolean(store.liveSessions.get(item.id));
 		const isPinned = this.pinned.has(item.id);
-		const why = live ? undefined : "Open the session first";
+		const why = live ? undefined : t("sidebar.openFirst");
 		const menu = openPopover({ anchor, side: "down", width: 236, align: "right" });
 		menu.append(
-			popHead("Session"),
-			popRow({ iconName: "message", label: "Open", run: () => this.onResume(item) }),
-			popRow({ iconName: "pencil", label: "Rename…", disabled: !live, title: why, run: () => this.onRename?.(item) }),
+			popHead(t("sidebar.menuHead")),
+			popRow({ iconName: "message", label: t("sidebar.open"), run: () => this.onResume(item) }),
+			popRow({ iconName: "pencil", label: t("sidebar.rename"), disabled: !live, title: why, run: () => this.onRename?.(item) }),
 			popRow({
 				iconName: "pin",
-				label: isPinned ? "Unpin from top" : "Pin to top",
+				label: isPinned ? t("sidebar.unpin") : t("sidebar.pin"),
 				checked: isPinned,
 				run: () => this.onTogglePin?.(item),
 			}),
-			popRow({ iconName: "export", label: "Export as .roam", disabled: !live, title: why, run: () => this.onExport?.(item) }),
+			popRow({ iconName: "export", label: t("sidebar.exportRow"), disabled: !live, title: why, run: () => this.onExport?.(item) }),
 			popSep(),
-			popRow({ iconName: "trash", label: "Delete session…", danger: true, run: () => this.onDelete?.(item) }),
+			popRow({ iconName: "trash", label: t("sidebar.deleteRow"), danger: true, run: () => this.onDelete?.(item) }),
 		);
 	}
 }
@@ -595,7 +633,7 @@ function groupFor(timestamp: number): string {
 	const now = new Date();
 	const then = new Date(timestamp);
 	const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-	if (then.getTime() >= startOfToday) return "Today";
-	if (then.getTime() >= startOfToday - 86_400_000) return "Yesterday";
-	return "Earlier";
+	if (then.getTime() >= startOfToday) return t("sidebar.today");
+	if (then.getTime() >= startOfToday - 86_400_000) return t("sidebar.yesterday");
+	return t("sidebar.earlier");
 }

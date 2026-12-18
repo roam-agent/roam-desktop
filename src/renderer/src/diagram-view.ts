@@ -14,6 +14,7 @@
 // A small caption (title + Open-HTML link) sits underneath either body.
 
 import type { DiagramCardDTO } from "../../shared/ipc-types.js";
+import { t } from "../../shared/i18n/index.ts";
 
 /** Iframe height bounds: starts compact, fits the content once it loads. */
 const HTML_FRAME_DEFAULT_HEIGHT = 320;
@@ -67,7 +68,7 @@ export function renderDiagramEmbed(diagram: DiagramCardDTO): HTMLElement {
 		const cap = el("figcaption", "diagram-embed-cap");
 		if (diagram.title) cap.append(el("span", "diagram-embed-title", `⛁ ${diagram.title}`));
 		if (diagram.htmlPath) {
-			const open = el("button", "diagram-open", "Open HTML ↗") as HTMLButtonElement;
+			const open = el("button", "diagram-open", t("diagram.openHtml")) as HTMLButtonElement;
 			open.type = "button";
 			open.title = diagram.htmlPath;
 			open.addEventListener("click", async () => {

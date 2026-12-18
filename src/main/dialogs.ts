@@ -10,6 +10,7 @@ import type { WebContents } from "electron";
 import type { AskQuestionAnswer, PlanReviewDialogChoice, PlusUIDialogHandlers } from "@roam-agent/roam-sdk";
 import { IPC, type DialogKind, type DialogRequestDTO } from "../shared/ipc-types.ts";
 import { selectFitsPicker } from "../shared/panels.ts";
+import { t } from "../shared/i18n/index.ts";
 
 interface PendingDialog {
 	tabId: string;
@@ -104,7 +105,7 @@ export class DialogBridge {
 					return this.serialize(tabId, () => inline(tabId, plan)) as Promise<PlanReviewDialogChoice | undefined>;
 				}
 				return this.enqueue<PlanReviewDialogChoice | undefined>(tabId, "planReview", {
-					title: "Plan ready for review",
+					title: t("panel.plan.title"),
 					plan,
 				});
 			},

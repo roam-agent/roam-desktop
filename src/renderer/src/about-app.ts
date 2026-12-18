@@ -8,7 +8,10 @@
  */
 import "../styles.css";
 import { ensureSprite } from "./sprite.ts";
+import { bootLocale } from "./i18n-boot.ts";
+import { onLocaleChange, t } from "../../shared/i18n/index.ts";
 
+bootLocale();
 ensureSprite();
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
@@ -32,8 +35,15 @@ const main = el("div", "ab-main");
 main.append(el("div", "ab-orb", "R"), el("h1", "ab-h1", "Roam"));
 
 const ver = el("div", "ab-ver");
-ver.append(document.createTextNode(desktop || "—"), el("span", "ab-tag", "stable"));
-main.append(ver, el("p", "ab-tagline", "An agent workspace for your code: sessions, tools and context in one window."));
+const tag = el("span", "ab-tag", t("about.stable"));
+ver.append(document.createTextNode(desktop || "—"), tag);
+const tagline = el("p", "ab-tagline", t("about.tagline"));
+main.append(ver, tagline);
+// This page has no live re-render of its own, so a language switch re-labels the two painted strings.
+onLocaleChange(() => {
+	tag.textContent = t("about.stable");
+	tagline.textContent = t("about.tagline");
+});
 
 const kv = el("div", "ab-kv");
 const row = (label: string, value: string, className = "ab-mono"): void => {

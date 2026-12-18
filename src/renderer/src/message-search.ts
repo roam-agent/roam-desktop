@@ -24,6 +24,7 @@
  * this never assumes a child ordering.
  */
 
+import { onLocaleChange, t } from "../../shared/i18n/index.ts";
 import type { ChatMessageDTO, ContentBlockDTO } from "../../shared/ipc-types.ts";
 import { notify } from "./dialogs.ts";
 import { store, type ChatItem, type TabState } from "./store.ts";
@@ -196,26 +197,35 @@ export class MessageSearch {
 		this.input = el("input", "search-bar-input") as HTMLInputElement;
 		this.input.type = "text";
 		this.input.spellcheck = false;
-		this.input.placeholder = "Search messages in this session…";
-		this.input.title = "Enter / ↓ next match (Shift+Enter / ↑ previous) · Esc close";
+		this.input.placeholder = t("search.placeholder");
+		this.input.title = t("search.keysTip");
 		this.counter = el("span", "search-bar-count");
 
 		this.prevBtn = el("button", "search-bar-btn search-bar-prev") as HTMLButtonElement;
 		this.prevBtn.type = "button";
-		this.prevBtn.title = "Previous match (Shift+Enter · ↑)";
+		this.prevBtn.title = t("search.prevTip");
 		this.prevBtn.append(chevronSvg("up"));
 		this.nextBtn = el("button", "search-bar-btn search-bar-next") as HTMLButtonElement;
 		this.nextBtn.type = "button";
-		this.nextBtn.title = "Next match (Enter · ↓ · F3)";
+		this.nextBtn.title = t("search.nextTip");
 		this.nextBtn.append(chevronSvg("down"));
 
 		const closeBtn = el("button", "search-bar-btn search-bar-close") as HTMLButtonElement;
 		closeBtn.type = "button";
-		closeBtn.title = "Close search (Esc)";
+		closeBtn.title = t("search.closeTip");
 		closeBtn.textContent = "✕";
 
 		this.bar.append(icon, this.input, this.counter, this.prevBtn, this.nextBtn, closeBtn);
 		host.append(this.bar);
+		// The bar's controls are built once; a language switch re-labels them in
+		// place (the match counter is numbers and needs nothing).
+		onLocaleChange(() => {
+			this.input.placeholder = t("search.placeholder");
+			this.input.title = t("search.keysTip");
+			this.prevBtn.title = t("search.prevTip");
+			this.nextBtn.title = t("search.nextTip");
+			closeBtn.title = t("search.closeTip");
+		});
 
 		this.input.addEventListener("input", () => {
 			this.query = this.input.value;
@@ -282,7 +292,7 @@ export class MessageSearch {
 
 	open(): void {
 		if (!store.active) {
-			notify("Open a chat tab first — search runs over the current session's transcript.", "info");
+			notify(t("search.needTab"), "info");
 			return;
 		}
 		this.visible = true;

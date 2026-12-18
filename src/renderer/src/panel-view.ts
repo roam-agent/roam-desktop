@@ -29,6 +29,7 @@ import type {
 } from "../../shared/panels.ts";
 import { enhanceCodeBlocks, renderMarkdownToHtml } from "./markdown.ts";
 import { store } from "./store.ts";
+import { t, tn } from "../../shared/i18n/index.ts";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
 	const node = document.createElement(tag);
@@ -80,7 +81,7 @@ function renderField(tabId: string, panel: PanelFormCardDTO, field: PanelFieldDT
 	const label = el("span", "panel-field-label", field.label);
 	head.append(label);
 	if (field.locked) {
-		const lock = el("span", "panel-lock", field.lockReason ? `🔒 ${field.lockReason}` : "🔒 locked");
+		const lock = el("span", "panel-lock", field.lockReason ? t("panel.lockedReason", { reason: field.lockReason }) : t("panel.locked"));
 		head.append(lock);
 	}
 	row.append(head);
@@ -149,7 +150,7 @@ function renderForm(
 	reset.disabled = !dirty || item.busy === true;
 	reset.addEventListener("click", () => store.resetPanel(tabId, panel.panelId));
 
-	const save = button("panel-btn panel-save", item.busy ? "Saving…" : "Save");
+	const save = button("panel-btn panel-save", item.busy ? t("panel.saving") : t("panel.save"));
 	save.disabled = !dirty || item.busy === true;
 	save.addEventListener("click", () => void send(tabId, panel.panelId, { values: collect(panel) }));
 
@@ -226,12 +227,12 @@ function renderList(tabId: string, panel: PanelListCardDTO, item: { busy?: boole
 	// still answers with a card, just with nothing to pick from. A card whose
 	// content IS the body (a plan under review) has no rows section at all.
 	if (!panel.rows.length && (!panel.body || panel.empty)) {
-		rows.append(el("div", "panel-empty", panel.empty ?? "Nothing to list yet."));
+		rows.append(el("div", "panel-empty", panel.empty ?? t("panel.empty")));
 	}
 	if (rows.childElementCount) card.append(rows);
 
 	const footer = el("div", "panel-footer");
-	if (panel.rows.length) footer.append(el("span", "panel-count", `${panel.rows.length} ${panel.rows.length === 1 ? "item" : "items"}`));
+	if (panel.rows.length) footer.append(el("span", "panel-count", tn("panel.itemCount", panel.rows.length)));
 	// An answered picker is a record, not a control: its buttons go away.
 	if (panel.picked === undefined && !panel.answered && panel.actions?.length) {
 		footer.append(renderFooterActions(tabId, panel, panel.actions, busy));

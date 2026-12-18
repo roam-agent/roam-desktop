@@ -1,6 +1,6 @@
 {
   "name": "roam-desktop",
-  "version": "1.1.21",
+  "version": "1.2.0",
   "description": "Desktop app for roam: multi-tab AI agent sessions with profile management, built on Electron and @roam-agent/roam-sdk.",
   "type": "module",
   "main": "dist/main.js",
@@ -44,6 +44,7 @@
     "test:filetree": "node scripts/test-filetree.mjs",
     "test:theme-mode": "node scripts/test-theme-mode.mjs",
     "test:windows": "node scripts/test-window-state.mjs",
+    "test:language-pane": "node scripts/test-language-pane.mjs",
     "test:profile-setup": "node scripts/test-profile-setup.mjs",
     "test:panel": "node scripts/test-panel-card.mjs",
     "test:keys": "node scripts/test-key-hints.mjs",
@@ -67,7 +68,11 @@
     "test:package-sync": "node scripts/test-package-sync.mjs",
     "test:todo": "node scripts/test-todo-strip.mjs",
     "test:palette": "node scripts/test-palette.mjs",
-    "test:startup-completion": "node scripts/test-startup-completion.mjs"
+    "test:startup-completion": "node scripts/test-startup-completion.mjs",
+    "shot:i18n": "node scripts/shot-i18n.mjs",
+    "test:i18n": "node scripts/test-i18n.mjs",
+    "test:i18n-layout": "node scripts/test-i18n-layout.mjs",
+    "test:locale-live": "node scripts/test-locale-live.mjs"
   },
   "dependencies": {
     "@roam-agent/roam-sdk": "^1.0.19",

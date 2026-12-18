@@ -13,6 +13,7 @@
  * icons sit at 19px over a gradient brand, and text glyphs drift per platform.
  */
 
+import { onLocaleChange, t } from "../../shared/i18n/index.ts";
 import type { ThemeMode } from "../../shared/ipc-types.ts";
 
 export type RailKind = "files" | "packages" | "theme" | "settings" | "about";
@@ -29,17 +30,32 @@ interface RailItem {
 	kind: RailKind;
 	/** Sprite symbol id, without the leading `#`. */
 	icon: string;
-	tip: string;
+}
+
+/**
+ * The hint a button carries right now. A *function*, never a table: the label is
+ * read at the moment it is painted, so a locale switch reaches the rail through
+ * the same rebuild as every other control instead of needing its own patch.
+ */
+function tipFor(kind: RailKind): string {
+	switch (kind) {
+		case "files":
+			return t("rail.files");
+		case "packages":
+			return t("rail.packages");
+		case "settings":
+			return t("rail.settings");
+		case "about":
+			return t("rail.about");
+		case "theme":
+			return themeTip("system");
+	}
 }
 
 /** Above the spacer, top to bottom. */
-const FILES_TIP = "Toggle context panel  ⌘⌥B";
-/** Shown while a cowork tab is in front (see `setFilesEnabled`). */
-const FILES_OFF_TIP = "Files — project tabs only";
-
 const TOP_ITEMS: RailItem[] = [
-	{ kind: "files", icon: "i-folder", tip: FILES_TIP },
-	{ kind: "packages", icon: "i-cube", tip: "Packages" },
+	{ kind: "files", icon: "i-folder" },
+	{ kind: "packages", icon: "i-cube" },
 ];
 
 /**
@@ -48,23 +64,26 @@ const TOP_ITEMS: RailItem[] = [
  * macOS while `desktopTheme` held an explicit light/dark). Monitor = System.
  */
 const THEME_ICONS: Record<ThemeMode, string> = { system: "i-monitor", light: "i-sun", dark: "i-moon" };
-const THEME_TIPS: Record<ThemeMode, string> = {
-	system: "Theme: System (follows macOS)  ⌘⇧L",
-	light: "Theme: Daylight  ⌘⇧L",
-	dark: "Theme: Midnight  ⌘⇧L",
-};
+function themeTip(mode: ThemeMode): string {
+	if (mode === "light") return t("rail.themeLight");
+	if (mode === "dark") return t("rail.themeDark");
+	return t("rail.themeSystem");
+}
 
 /** Below the spacer, top to bottom. */
 const BOTTOM_ITEMS: RailItem[] = [
-	{ kind: "theme", icon: THEME_ICONS.system, tip: THEME_TIPS.system },
-	{ kind: "settings", icon: "i-gear", tip: "Settings  ⌘," },
-	{ kind: "about", icon: "i-info", tip: "About Roam" },
+	{ kind: "theme", icon: THEME_ICONS.system },
+	{ kind: "settings", icon: "i-gear" },
+	{ kind: "about", icon: "i-info" },
 ];
 
 export class Rail {
 	private readonly buttons = new Map<RailKind, HTMLButtonElement>();
 	private themeUse: SVGUseElement | null = null;
 	private themeBtn: HTMLButtonElement | null = null;
+	private mode: ThemeMode = "system";
+	private filesEnabled = true;
+	private filesActive = false;
 
 	constructor(
 		private readonly root: HTMLElement,
@@ -73,7 +92,7 @@ export class Rail {
 		const brand = document.createElement("div");
 		brand.className = "brand";
 		brand.textContent = "R";
-		brand.title = "Roam workspace";
+		brand.title = t("rail.brand");
 		this.root.append(brand);
 
 		for (const item of TOP_ITEMS) this.root.append(this.button(item, handlers[item.kind]));
@@ -83,10 +102,28 @@ export class Rail {
 		this.root.append(spacer);
 
 		for (const item of BOTTOM_ITEMS) this.root.append(this.button(item, handlers[item.kind]));
+
+		// The rail is pure chrome with no state of its own beyond what it is told,
+		// so a language switch is: recompute every hint from the state we hold.
+		onLocaleChange(() => {
+			brand.title = t("rail.brand");
+			for (const item of TOP_ITEMS.concat(BOTTOM_ITEMS)) this.hint(item.kind);
+			this.setFilesEnabled(this.filesEnabled);
+			this.setFilesActive(this.filesActive);
+			this.setThemeMode(this.mode);
+		});
+	}
+
+	/** Re-apply one button's hint from its kind and the current state. */
+	private hint(kind: RailKind): void {
+		const btn = this.buttons.get(kind);
+		if (!btn || kind === "files" || kind === "theme") return;
+		this.label(btn, tipFor(kind));
 	}
 
 	/** Files reads as active while the context panel (file tree) is open. */
 	setFilesActive(active: boolean): void {
+		this.filesActive = active;
 		this.buttons.get("files")?.classList.toggle("active", active);
 	}
 
@@ -98,11 +135,12 @@ export class Rail {
 	 * shortcut, while naming the tabs that do have files explains the state.
 	 */
 	setFilesEnabled(enabled: boolean): void {
+		this.filesEnabled = enabled;
 		const btn = this.buttons.get("files");
 		if (!btn) return;
 		btn.disabled = !enabled;
 		btn.classList.toggle("rail-btn-off", !enabled);
-		this.label(btn, enabled ? FILES_TIP : FILES_OFF_TIP);
+		this.label(btn, enabled ? t("rail.files") : t("rail.filesOff"));
 	}
 
 	/** The rail is icon-only: `title` feeds the hover bubble, `aria-label` the
@@ -114,8 +152,9 @@ export class Rail {
 
 	/** Glyph + hint for the persisted mode (System / Daylight / Midnight). */
 	setThemeMode(mode: ThemeMode): void {
+		this.mode = mode;
 		this.themeUse?.setAttribute("href", `#${THEME_ICONS[mode]}`);
-		if (this.themeBtn) this.label(this.themeBtn, THEME_TIPS[mode]);
+		if (this.themeBtn) this.label(this.themeBtn, themeTip(mode));
 	}
 
 	private button(item: RailItem, run: () => void): HTMLButtonElement {
@@ -126,7 +165,7 @@ export class Rail {
 		// the chord glyphs per platform, so the rail gets the same hint notation
 		// as every other control. `aria-label` mirrors it because Chromium does not
 		// re-read a changed `title` for the accessibility name.
-		this.label(btn, item.tip);
+		this.label(btn, item.kind === "theme" ? themeTip("system") : tipFor(item.kind));
 		const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 		svg.setAttribute("class", "ic ic-lg");
 		const use = document.createElementNS("http://www.w3.org/2000/svg", "use");

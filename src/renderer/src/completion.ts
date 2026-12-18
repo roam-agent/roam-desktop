@@ -6,6 +6,7 @@
  * happens when a file or folder is attached.
  */
 
+import { t } from "../../shared/i18n/index.ts";
 import type { CommandDTO, DirEntryDTO, ListDirResultDTO } from "../../shared/ipc-types.ts";
 
 const MAX_AT_TOKEN = 256;
@@ -328,7 +329,7 @@ export class Completion {
 				// (No attach affordance while completing a path argument.)
 				const attach = document.createElement("button");
 				attach.className = "at-row-attach";
-				attach.title = `Attach folder "${entry.name}"`;
+				attach.title = t("comp.attachFolder", { name: entry.name });
 				attach.append(paperclipSvg());
 				attach.addEventListener("click", (e) => {
 					e.stopPropagation();
@@ -340,8 +341,8 @@ export class Completion {
 			return row;
 		});
 		if (at.loading && at.entries.length === 0) rows.push(this.atEmptyRow("…"));
-		else if (at.entries.length === 0) rows.push(this.atEmptyRow("No matches"));
-		else if (at.truncated) rows.push(this.atEmptyRow("More items — keep typing to narrow"));
+		else if (at.entries.length === 0) rows.push(this.atEmptyRow(t("comp.noMatches")));
+		else if (at.truncated) rows.push(this.atEmptyRow(t("comp.moreItems")));
 		this.atMenu.replaceChildren(...rows);
 		this.atMenu.hidden = false;
 		this.atMenu.querySelector(".at-row-active")?.scrollIntoView({ block: "nearest" });
@@ -518,7 +519,7 @@ export class Completion {
 		if (rows.length === 0) {
 			const empty = document.createElement("div");
 			empty.className = "at-empty";
-			empty.textContent = "No matching commands";
+			empty.textContent = t("comp.noCommands");
 			rows.push(empty);
 		}
 		this.slashMenu.replaceChildren(...rows);

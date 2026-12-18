@@ -16,6 +16,8 @@
  * window chrome (title, subtitle, nav) and mounts the body in `.sx-pane`.
  */
 import type { PackageDTO, PackageLogEntryDTO, PackageToolsSettingsDTO } from "../../shared/ipc-types.ts";
+import { getLocale, t, tn } from "../../shared/i18n/index.ts";
+import type { MessageKey } from "../../shared/i18n/en.ts";
 import { installFocusTrap } from "./dialogs.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
@@ -53,29 +55,30 @@ function isGitLike(s: string): boolean {
  */
 function classifySource(source: string): { cls: SourceClass; error?: string } {
 	const s = source.trim();
-	if (!s) return { cls: "local", error: "Source is required." };
-	if (/\s/.test(s)) return { cls: "local", error: "Source must not contain whitespace." };
+	if (!s) return { cls: "local", error: t("pkg.src.required") };
+	if (/\s/.test(s)) return { cls: "local", error: t("pkg.src.whitespace") };
 	if (s.startsWith("npm:")) {
 		const spec = s.slice(4);
-		if (!spec) return { cls: "npm", error: "'npm:' needs a package name after it (e.g. npm:lodash)." };
-		if (!NPM_SPEC_RE.test(spec)) return { cls: "npm", error: `Invalid npm package spec '${spec}' — use name or @scope/name, optionally @version.` };
+		if (!spec) return { cls: "npm", error: t("pkg.src.npmPrefixEmpty") };
+		if (!NPM_SPEC_RE.test(spec)) return { cls: "npm", error: t("pkg.src.npmInvalid", { spec }) };
 		return { cls: "npm" };
 	}
 	if (isLocalPathLike(s)) return { cls: "local" };
 	if (isGitLike(s)) return { cls: "git" };
 	if (NPM_SPEC_RE.test(s)) return { cls: "npm" };
-	if (NPM_LOOSE_RE.test(s))
-		return { cls: "npm", error: `Invalid npm package name '${s}' — npm names are lowercase; use name, @scope/name, optionally @version.` };
+	if (NPM_LOOSE_RE.test(s)) return { cls: "npm", error: t("pkg.src.npmLowercase", { source: s }) };
 	return {
 		cls: "local",
-		error: "Unrecognized source — use an npm name (@scope/name@version), a git URL (https://…, git@host:path, or owner/repo), or a local path (./…).",
+		error: t("pkg.src.unrecognized"),
 	};
 }
 
+/** Remediation hints, by *key*: the table is module scope, so it must not hold
+ *  a phrase — that would freeze the boot language. */
 const TOOL_HINTS = {
-	npm: "npm isn't available on this machine — npm packages can't be installed. Install Node.js (https://nodejs.org or `brew install node`), or set a manual npm path in the Package tools section, then retry.",
-	git: "git isn't available on this machine — git packages can't be installed. Install git (`xcode-select --install` or https://git-scm.com), or set a manual git path in the Package tools section, then retry.",
-} as const;
+	npm: "pkg.tools.npmHint",
+	git: "pkg.tools.gitHint",
+} as const satisfies Record<"npm" | "git", MessageKey>;
 
 export interface PackagesPane {
 	/** The pane body; settings-app.ts mounts it inside `.sx-pane`. */
@@ -91,20 +94,20 @@ export function buildPackagesPane(): PackagesPane {
 	// actions ride along on the same row, so "Add package" reads as an action
 	// on the document rather than as a second title line.
 	const pkgToolbar = el("div", "pkg-toolbar");
-	const pkgAddBtn = el("button", "dialog-btn dialog-btn-primary", "Add package") as HTMLButtonElement;
-	const pkgUpdateAllBtn = el("button", "dialog-btn", "Update all") as HTMLButtonElement;
+	const pkgAddBtn = el("button", "dialog-btn dialog-btn-primary", t("pkg.btn.add")) as HTMLButtonElement;
+	const pkgUpdateAllBtn = el("button", "dialog-btn", t("pkg.btn.updateAll")) as HTMLButtonElement;
 	pkgToolbar.append(pkgAddBtn, pkgUpdateAllBtn);
 	const pkgStatus = el("div", "pkg-status");
 	pkgStatus.style.display = "none"; // shown by the status renderer while an op runs
 	const pkgStatusText = el("span", "pkg-status-text");
 	// Sits right after the running op's message so the cancel affordance is
 	// where the eye already is; hidden whenever no op runs.
-	const pkgCancelBtn = el("button", "dialog-btn pkg-status-cancel", "Cancel") as HTMLButtonElement;
-	pkgCancelBtn.title = "Cancel the running operation";
+	const pkgCancelBtn = el("button", "dialog-btn pkg-status-cancel", t("pkg.btn.cancel")) as HTMLButtonElement;
+	pkgCancelBtn.title = t("pkg.cancel.tip");
 	pkgCancelBtn.style.display = "none";
 	pkgStatus.append(pkgStatusText, pkgCancelBtn);
 	const pkgListBox = el("div", "pkg-list");
-	pane.append(el("div", "settings-section-title", "Installed"), pkgStatus, pkgListBox);
+	pane.append(el("div", "settings-section-title", t("pkg.section.installed")), pkgStatus, pkgListBox);
 
 	// Activity log: one timestamped line per SDK progress event and per
 	// host-level notice. The record lives main-side, so a window closed
@@ -113,27 +116,21 @@ export function buildPackagesPane(): PackagesPane {
 	const pkgLogBox = el("div", "pkg-log");
 	const pkgLogHead = el("div", "pkg-log-head");
 	const pkgLogCount = el("span", "pkg-log-count");
-	const pkgLogCopyBtn = el("button", "dialog-btn pkg-log-copy", "Copy") as HTMLButtonElement;
-	pkgLogCopyBtn.title = "Copy the whole log";
-	pkgLogHead.append(el("span", "pkg-log-title", "Activity log"), pkgLogCount, pkgLogCopyBtn);
+	const pkgLogCopyBtn = el("button", "dialog-btn pkg-log-copy", t("pkg.log.copy")) as HTMLButtonElement;
+	pkgLogCopyBtn.title = t("pkg.log.copyTip");
+	pkgLogHead.append(el("span", "pkg-log-title", t("pkg.log.title")), pkgLogCount, pkgLogCopyBtn);
 	const pkgLogLines = el("div", "pkg-log-lines");
 	pkgLogLines.setAttribute("role", "log");
 	pkgLogLines.setAttribute("aria-live", "polite");
-	pkgLogLines.setAttribute("aria-label", "Package activity log");
-	const pkgLogEmpty = el("div", "pkg-log-empty", "Nothing yet — installs, updates and their npm/git output land here.");
+	pkgLogLines.setAttribute("aria-label", t("pkg.log.aria"));
+	const pkgLogEmpty = el("div", "pkg-log-empty", t("pkg.log.empty"));
 	pkgLogBox.append(pkgLogHead, pkgLogLines, pkgLogEmpty);
 	pane.append(pkgLogBox);
 
 	// Package tools section: where npm/git live (auto-detect on PATH or a manual
 	// binary path) with a live resolved/missing pill per tool.
-	pane.append(el("div", "settings-section-title", "Package tools"));
-	pane.append(
-		el(
-			"div",
-			"settings-hint",
-			"Installing npm or git packages shells out to these tools. Auto-detect finds them on PATH; Manual lets you point at a specific binary (its directory is used to run installs).",
-		),
-	);
+	pane.append(el("div", "settings-section-title", t("pkg.section.tools")));
+	pane.append(el("div", "settings-hint", t("pkg.tools.hint")));
 	const pkgToolRows = el("div", "pkg-tools");
 	const toolStatusEls: Record<"npm" | "git", HTMLSpanElement> = {
 		npm: el("span", "pkg-tool-pill") as HTMLSpanElement,
@@ -150,7 +147,7 @@ export function buildPackagesPane(): PackagesPane {
 	const syncCancelBtn = (): void => {
 		pkgCancelBtn.style.display = pkgBusy && pkgStatusText.textContent ? "" : "none";
 		pkgCancelBtn.disabled = pkgCancelling;
-		pkgCancelBtn.textContent = pkgCancelling ? "Cancelling…" : "Cancel";
+		pkgCancelBtn.textContent = pkgCancelling ? t("pkg.cancel.cancelling") : t("pkg.btn.cancel");
 	};
 
 	const setPkgStatus = (message: string, kind: "info" | "error" = "info"): void => {
@@ -179,7 +176,12 @@ export function buildPackagesPane(): PackagesPane {
 		// list above it would push the notice off-centre).
 		pkgLogLines.hidden = pkgLogShown === 0;
 		pkgLogCopyBtn.disabled = pkgLogShown === 0;
-		pkgLogCount.textContent = pkgLogShown === 0 ? "" : pkgLogShown >= LOG_DOM_LIMIT ? `${LOG_DOM_LIMIT}+ lines` : `${pkgLogShown} ${pkgLogShown === 1 ? "line" : "lines"}`;
+		pkgLogCount.textContent =
+			pkgLogShown === 0
+				? ""
+				: pkgLogShown >= LOG_DOM_LIMIT
+					? `${LOG_DOM_LIMIT}+`
+					: tn("pkg.log.lines", pkgLogShown);
 	};
 
 	/**
@@ -208,7 +210,7 @@ export function buildPackagesPane(): PackagesPane {
 		line.dataset.id = String(entry.id);
 		if (entry.action) line.dataset.action = entry.action;
 		const time = el("span", "pkg-log-time", formatLogTime(entry.time));
-		time.title = new Date(entry.time).toLocaleString();
+		time.title = new Date(entry.time).toLocaleString(getLocale());
 		line.append(time, el("span", "pkg-log-msg", entry.message));
 		if (!placeLogLine(line, entry.id)) return; // already painted
 		pkgLogShown = pkgLogLines.childElementCount;
@@ -251,9 +253,9 @@ export function buildPackagesPane(): PackagesPane {
 		const text = logPlainText();
 		if (!text) return;
 		const done = (ok: boolean): void => {
-			pkgLogCopyBtn.textContent = ok ? "Copied" : "Copy failed";
+			pkgLogCopyBtn.textContent = ok ? t("pkg.log.copied") : t("pkg.log.copyFailed");
 			window.setTimeout(() => {
-				pkgLogCopyBtn.textContent = "Copy";
+				pkgLogCopyBtn.textContent = t("pkg.log.copy");
 			}, 1200);
 		};
 		const clipboard = navigator.clipboard;
@@ -295,11 +297,11 @@ export function buildPackagesPane(): PackagesPane {
 			// Empty state carries its own CTA instead of relying on the toolbar.
 			const empty = el("div", "pkg-empty");
 			empty.append(el("div", "pkg-empty-glyph", "📦"));
-			empty.append(el("div", "pkg-empty-title", "No packages installed"));
-			empty.append(el("div", "pkg-empty-sub", "Add an npm package, a git repo, or a local path — anything `pipi install` accepts."));
-			const cta = el("button", "dialog-btn dialog-btn-primary", "Add package") as HTMLButtonElement;
+			empty.append(el("div", "pkg-empty-title", t("pkg.empty.title")));
+			empty.append(el("div", "pkg-empty-sub", t("pkg.empty.sub")));
+			const cta = el("button", "dialog-btn dialog-btn-primary", t("pkg.btn.add")) as HTMLButtonElement;
 			cta.disabled = pkgBusy; // the running op owns the window
-			cta.title = pkgBusy ? LOCKED_HINT : "";
+			cta.title = pkgBusy ? t("pkg.tip.locked") : "";
 			cta.addEventListener("click", openAddPackageDialog);
 			empty.append(cta);
 			pkgListBox.append(empty);
@@ -313,8 +315,8 @@ export function buildPackagesPane(): PackagesPane {
 			head.append(el("span", "pkg-row-source", pkg.source));
 			const cls = classifySource(pkg.source).cls;
 			head.append(el("span", "pkg-badge pkg-badge-type", cls));
-			head.append(el("span", "pkg-badge", pkg.scope === "user" ? "user" : "project"));
-			if (pkg.filtered) head.append(el("span", "pkg-badge pkg-badge-filtered", "filtered"));
+			head.append(el("span", "pkg-badge", pkg.scope === "user" ? t("pkg.badge.user") : t("pkg.badge.project")));
+			if (pkg.filtered) head.append(el("span", "pkg-badge pkg-badge-filtered", t("pkg.badge.filtered")));
 			main.append(head);
 
 			if (pkg.installedPath) main.append(el("div", "pkg-row-path", pkg.installedPath));
@@ -327,21 +329,22 @@ export function buildPackagesPane(): PackagesPane {
 			// One package operation at a time: while one runs, every other row's
 			// buttons are off (the store refuses a concurrent op as well).
 			const actions = el("div", "pkg-row-actions");
-			const updateBtn = el("button", "dialog-btn", "Update") as HTMLButtonElement;
-			updateBtn.title = pkgBusy ? LOCKED_HINT : toolMissing ? TOOL_HINTS[cls as "npm" | "git"] : "Upgrade this package";
+			const toolHint = cls === "npm" || cls === "git" ? t(TOOL_HINTS[cls]) : "";
+			const updateBtn = el("button", "dialog-btn", t("pkg.btn.update")) as HTMLButtonElement;
+			updateBtn.title = pkgBusy ? t("pkg.tip.locked") : toolMissing ? toolHint : t("pkg.tip.update");
 			updateBtn.disabled = pkgBusy || toolMissing;
-			updateBtn.addEventListener("click", () => runPkgOp(`Updating ${pkg.source}`, () => window.pi.updatePackages(pkg.source)));
-			const removeBtn = el("button", "dialog-btn dialog-btn-danger", "Remove") as HTMLButtonElement;
+			updateBtn.addEventListener("click", () =>
+				runPkgOp(t("pkg.status.updating", { source: pkg.source }), () => window.pi.updatePackages(pkg.source)),
+			);
+			const removeBtn = el("button", "dialog-btn dialog-btn-danger", t("pkg.btn.remove")) as HTMLButtonElement;
 			removeBtn.disabled = pkgBusy || toolMissing;
-			removeBtn.title = pkgBusy ? LOCKED_HINT : toolMissing ? TOOL_HINTS[cls as "npm" | "git"] : "Remove this package";
+			removeBtn.title = pkgBusy ? t("pkg.tip.locked") : toolMissing ? toolHint : t("pkg.tip.remove");
 			removeBtn.addEventListener("click", () => openRemovePackageDialog(pkg.source));
 			actions.append(updateBtn, removeBtn);
 			row.append(actions);
 			pkgListBox.append(row);
 		}
 	};
-
-	const LOCKED_HINT = "Wait for the running operation to finish";
 
 	/**
 	 * Busy chrome: while an op runs, everything that could start another one is
@@ -351,7 +354,7 @@ export function buildPackagesPane(): PackagesPane {
 	 */
 	const setBusyChrome = (): void => {
 		pkgAddBtn.disabled = pkgBusy;
-		pkgAddBtn.title = pkgBusy ? LOCKED_HINT : "";
+		pkgAddBtn.title = pkgBusy ? t("pkg.tip.locked") : "";
 		pkgUpdateAllBtn.disabled = pkgBusy || pkgList === null || pkgList.length === 0;
 		if (pkgList !== null) renderPackages(pkgList); // rows + empty CTA follow pkgBusy
 		syncCancelBtn();
@@ -386,7 +389,7 @@ export function buildPackagesPane(): PackagesPane {
 				if (message === PACKAGE_CANCELLED) {
 					// A killed install can leave a half-written checkout behind, so
 					// re-read rather than trusting the stale list.
-					setPkgStatus("Cancelled.");
+					setPkgStatus(t("pkg.status.cancelled"));
 					refreshPackages();
 					return;
 				}
@@ -407,7 +410,7 @@ export function buildPackagesPane(): PackagesPane {
 			.catch((err) => {
 				console.warn("[packages] listPackages failed", err);
 				if (!pkgLoaded)
-					pkgListBox.replaceChildren(el("div", "pkg-empty-title", "Couldn't load packages. Check the main process logs."));
+					pkgListBox.replaceChildren(el("div", "pkg-empty-title", t("pkg.loadFailed")));
 			});
 	};
 
@@ -418,18 +421,18 @@ export function buildPackagesPane(): PackagesPane {
 			const status = toolStatusEls[tool];
 			const resolved = pkgTools?.[tool];
 			if (resolved) {
-				status.textContent = `Using ${resolved}`;
+				status.textContent = t("pkg.tools.using", { path: resolved });
 				status.className = "pkg-tool-pill pkg-tool-pill-ok";
 				status.title = resolved;
 			} else if (pkgTools === null) {
-				status.textContent = "Checking…";
+				status.textContent = t("pkg.tools.checking");
 				status.className = "pkg-tool-pill";
 				status.title = "";
 			} else {
 				// Full remediation hint lives in the tooltip (install command / set a manual path).
-				status.textContent = "Not found";
+				status.textContent = t("pkg.tools.notFound");
 				status.className = "pkg-tool-pill pkg-tool-pill-missing";
-				status.title = TOOL_HINTS[tool];
+				status.title = t(TOOL_HINTS[tool]);
 			}
 		}
 	};
@@ -442,8 +445,8 @@ export function buildPackagesPane(): PackagesPane {
 			row.append(el("span", "pkg-tool-name", tool));
 			const select = el("select", "form-input") as HTMLSelectElement;
 			for (const [value, label] of [
-				["auto", "Auto-detect (PATH)"],
-				["manual", "Manual path"],
+				["auto", t("pkg.tools.auto")],
+				["manual", t("pkg.tools.manual")],
 			] as const) {
 				const option = el("option", undefined, label) as HTMLOptionElement;
 				option.value = value;
@@ -514,12 +517,12 @@ export function buildPackagesPane(): PackagesPane {
 		const overlay = el("div", "dialog-overlay");
 		const box = el("div", "dialog-box dialog-form");
 		installFocusTrap(box, overlay);
-		box.append(el("div", "dialog-title", "Add package"));
-		box.append(el("div", "dialog-message", "An npm package, a git repo, or a local path — anything `pipi install` accepts."));
+		box.append(el("div", "dialog-title", t("pkg.add.title")));
+		box.append(el("div", "dialog-message", t("pkg.add.message")));
 		const row = el("label", "form-row");
-		row.append(el("span", "form-label", "Source"));
+		row.append(el("span", "form-label", t("pkg.add.label")));
 		const input = el("input", "form-input") as HTMLInputElement;
-		input.placeholder = "npm:@scope/pkg, github.com/user/repo, or ./local/path";
+		input.placeholder = t("pkg.add.placeholder");
 		row.append(input);
 		const errorRow = el("div", "form-error");
 		// Live warning below the input when the entered source needs a tool that
@@ -527,15 +530,15 @@ export function buildPackagesPane(): PackagesPane {
 		const warnRow = el("div", "form-error");
 		const syncWarn = (): void => {
 			const { cls } = classifySource(input.value.trim());
-			warnRow.textContent = cls !== "local" && pkgTools !== null && !pkgTools[cls] ? TOOL_HINTS[cls] : "";
+			warnRow.textContent = cls !== "local" && pkgTools !== null && !pkgTools[cls] ? t(TOOL_HINTS[cls]) : "";
 		};
 		input.addEventListener("input", () => {
 			errorRow.textContent = "";
 			syncWarn();
 		});
 		const buttons = el("div", "dialog-buttons");
-		const install = el("button", "dialog-btn dialog-btn-primary", "Install");
-		const cancel = el("button", "dialog-btn", "Cancel");
+		const install = el("button", "dialog-btn dialog-btn-primary", t("pkg.add.install"));
+		const cancel = el("button", "dialog-btn", t("common.cancel"));
 		const submit = (): void => {
 			const source = input.value.trim();
 			const { cls, error } = classifySource(source);
@@ -544,16 +547,16 @@ export function buildPackagesPane(): PackagesPane {
 				return;
 			}
 			if (pkgList?.some((pkg) => pkg.source === source)) {
-				errorRow.textContent = "'" + source + "' is already installed.";
+				errorRow.textContent = t("pkg.add.alreadyInstalled", { source });
 				return;
 			}
 			if (cls !== "local" && pkgTools !== null && !pkgTools[cls]) {
-				errorRow.textContent = TOOL_HINTS[cls];
+				errorRow.textContent = t(TOOL_HINTS[cls]);
 				syncWarn();
 				return;
 			}
 			overlay.remove();
-			runPkgOp(`Installing ${source}`, () => window.pi.installPackage(source));
+			runPkgOp(t("pkg.status.installing", { source }), () => window.pi.installPackage(source));
 		};
 		install.addEventListener("click", submit);
 		input.addEventListener("keydown", (e) => {
@@ -577,15 +580,15 @@ export function buildPackagesPane(): PackagesPane {
 		const overlay = el("div", "dialog-overlay");
 		const box = el("div", "dialog-box dialog-form");
 		installFocusTrap(box, overlay);
-		box.append(el("div", "dialog-title", "Remove package?"));
-		box.append(el("div", "dialog-message", `Remove ${source}? Its declaration and checkout under ~/.pi/agent are deleted.`));
+		box.append(el("div", "dialog-title", t("pkg.remove.title")));
+		box.append(el("div", "dialog-message", t("pkg.remove.message", { source })));
 		const buttons = el("div", "dialog-buttons");
-		const remove = el("button", "dialog-btn dialog-btn-danger", "Remove");
+		const remove = el("button", "dialog-btn dialog-btn-danger", t("common.remove"));
 		remove.addEventListener("click", () => {
 			overlay.remove();
-			runPkgOp(`Removing ${source}`, () => window.pi.removePackage(source));
+			runPkgOp(t("pkg.status.removing", { source }), () => window.pi.removePackage(source));
 		});
-		const cancel = el("button", "dialog-btn", "Cancel");
+		const cancel = el("button", "dialog-btn", t("common.cancel"));
 		cancel.addEventListener("click", () => overlay.remove());
 		buttons.append(remove, cancel);
 		box.append(buttons);
@@ -597,7 +600,9 @@ export function buildPackagesPane(): PackagesPane {
 	};
 
 	pkgAddBtn.addEventListener("click", openAddPackageDialog);
-	pkgUpdateAllBtn.addEventListener("click", () => runPkgOp("Updating all packages", () => window.pi.updatePackages()));
+	pkgUpdateAllBtn.addEventListener("click", () =>
+		runPkgOp(t("pkg.status.updatingAll"), () => window.pi.updatePackages()),
+	);
 	// Every line the main-process store records lands here: SDK progress events
 	// plus host notices (failures, cancellation, close refusals).
 	window.pi.onPackagesLog((entry) => {

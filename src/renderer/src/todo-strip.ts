@@ -9,6 +9,7 @@
  */
 
 import type { TaskDTO } from "../../shared/ipc-types.ts";
+import { onLocaleChange, t } from "../../shared/i18n/index.ts";
 import { icon } from "./icons.ts";
 import { store } from "./store.ts";
 
@@ -44,7 +45,12 @@ export class TodoStrip {
 		this.count = el("span", "ts-count");
 		this.chev = icon("chevron-down", "sm");
 		this.chev.classList.add("ts-chev");
-		this.strip.append(icon("list", "sm"), el("span", "ts-label", "Tasks"), this.now, this.count, this.chev);
+		const label = el("span", "ts-label", t("todo.title"));
+		this.strip.append(icon("list", "sm"), label, this.now, this.count, this.chev);
+		// Built once with the strip, so a language switch re-labels it in place.
+		onLocaleChange(() => {
+			label.textContent = t("todo.title");
+		});
 
 		this.expand = el("div", "todo-expand");
 		this.expand.hidden = true;
@@ -103,11 +109,11 @@ export class TodoStrip {
 		this.now.textContent = focus.activeForm ?? focus.subject;
 		this.now.title = this.now.textContent;
 		this.count.textContent = `${done}/${tasks.length}`;
-		this.strip.setAttribute("aria-label", `Tasks ${done} of ${tasks.length}: ${this.now.textContent}`);
+		this.strip.setAttribute("aria-label", t("todo.aria", { done, total: tasks.length, focus: this.now.textContent ?? "" }));
 
 		this.strip.replaceChildren(
 			icon("list", "sm"),
-			el("span", "ts-label", "Tasks"),
+			el("span", "ts-label", t("todo.title")),
 			this.now,
 			this.count,
 			this.chev,
@@ -126,7 +132,7 @@ export class TodoStrip {
 		// says something the subject does not.
 		const meta: string[] = [];
 		if (task.owner) meta.push(task.owner);
-		if (task.blockedBy.length > 0) meta.push(`blocked by ${task.blockedBy.map((id) => `#${id}`).join(", ")}`);
+		if (task.blockedBy.length > 0) meta.push(t("todo.blockedBy", { ids: task.blockedBy.map((id) => `#${id}`).join(", ") }));
 		if (meta.length > 0) line.append(el("span", "todo-meta", meta.join(" · ")));
 		return line;
 	}

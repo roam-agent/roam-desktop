@@ -11,6 +11,9 @@
  * spelled (pi expands them only when a server connects) and credentials carry
  * no secret material. Every mutation resolves to a fresh snapshot, so a row is
  * never left displaying a state the disk disagrees with.
+ *
+ * Every label is read through `t()` at build time: the pane is rebuilt from
+ * scratch when the language changes, so nothing in here has to relabel itself.
  */
 
 import type {
@@ -22,6 +25,8 @@ import type {
 	McpTargetDTO,
 	ProfilesDataDTO,
 } from "../../shared/ipc-types.ts";
+import { getLocale, t, tn } from "../../shared/i18n/index.ts";
+import type { MessageKey } from "../../shared/i18n/en.ts";
 import { notify, installFocusTrap } from "./dialogs.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
@@ -34,7 +39,17 @@ function el(tag: string, className?: string, text?: string): HTMLElement {
 const errText = (err: unknown): string => String((err as Error)?.message ?? err);
 
 /** Server-level exposure values pi accepts (the SDK's default is "codemode"). */
-const EXPOSURES = ["codemode", "deferred", "direct", "hidden"];
+const EXPOSURES = ["codemode", "deferred", "direct", "hidden"] as const;
+
+/** What each exposure means, keyed by the value the SDK stores: the `<option>`
+ *  carries the value and the label separately, so a translated label can never
+ *  reach `mcpPatch` as if it were a setting. */
+const EXPOSURE_LABELS: Record<(typeof EXPOSURES)[number], MessageKey> = {
+	codemode: "mcp.exposure.codemode",
+	deferred: "mcp.exposure.deferred",
+	direct: "mcp.exposure.direct",
+	hidden: "mcp.exposure.hidden",
+};
 
 export function buildMcpPane(): HTMLElement {
 	const pane = el("div", "settings-pane");
@@ -57,20 +72,20 @@ export function buildMcpPane(): HTMLElement {
 
 	const profileSelect = el("select", "form-input mcp-profile") as HTMLSelectElement;
 	const cwdInput = el("input", "form-input mcp-cwd") as HTMLInputElement;
-	cwdInput.placeholder = "Project directory (optional)";
+	cwdInput.placeholder = t("mcp.cwd.placeholder");
 	const localCheck = el("input") as HTMLInputElement;
 	localCheck.type = "checkbox";
 	const scopeLabel = el("label", "mcp-scope");
-	scopeLabel.append(localCheck, document.createTextNode(" write to project file"));
-	scopeLabel.title = "Unchecked: writes go to the agent dir's mcp.json";
+	scopeLabel.append(localCheck, el("span", undefined, t("mcp.scope.local")));
+	scopeLabel.title = t("mcp.scope.tipUnchecked");
 	const pathsEl = el("div", "settings-caption mcp-paths");
 	const noteEl = el("div", "settings-hint mcp-note");
 	const errorsEl = el("div", "form-error mcp-errors");
 	const listEl = el("div", "mcp-list");
 	const credsEl = el("div", "mcp-creds");
-	const checkBtn = el("button", "dialog-btn", "Check connections") as HTMLButtonElement;
-	const addBtn = el("button", "dialog-btn dialog-btn-primary", "Add server") as HTMLButtonElement;
-	const browseBtn = el("button", "dialog-btn", "Browse…") as HTMLButtonElement;
+	const checkBtn = el("button", "dialog-btn", t("mcp.btn.check")) as HTMLButtonElement;
+	const addBtn = el("button", "dialog-btn dialog-btn-primary", t("mcp.btn.addServer")) as HTMLButtonElement;
+	const browseBtn = el("button", "dialog-btn", t("mcp.btn.browse")) as HTMLButtonElement;
 	const reloadBtn = el("button", "dialog-btn", "⟳") as HTMLButtonElement;
 
 	/** What the pane is pointed at. A cwd is only sent when one was picked:
@@ -98,9 +113,11 @@ export function buildMcpPane(): HTMLElement {
 	/** Live pill from the last Check run — "not checked" until one has run. */
 	function statusPill(name: string): HTMLElement {
 		const status = state.statuses?.[name];
-		if (!status) return pill("not checked", "mcp-state-none");
+		if (!status) return pill(t("mcp.state.none"), "mcp-state-none");
 		const node = pill(
-			status.error ? `${status.state} · error` : `${status.state} · ${status.tools.length} tools`,
+			status.error
+				? t("mcp.state.error", { state: status.state })
+				: t("mcp.state.tools", { state: status.state, tools: tn("mcp.tools", status.tools.length) }),
 			`mcp-state-${status.state}`,
 		);
 		node.title = status.error ?? (status.tools.length ? status.tools.join("\n") : "");
@@ -112,7 +129,7 @@ export function buildMcpPane(): HTMLElement {
 			state.snapshot = await window.pi.mcpSnapshot(target());
 		} catch (err) {
 			state.snapshot = null;
-			notify(`MCP: ${errText(err)}`, "error");
+			notify(t("mcp.toast.failed", { error: errText(err) }), "error");
 		}
 		// A malformed mcp-auth.json must not hide the server list, so credentials
 		// are read on their own terms.
@@ -133,13 +150,13 @@ export function buildMcpPane(): HTMLElement {
 		try {
 			result = await window.pi.mcpCheck(target());
 		} catch (err) {
-			notify(`MCP check failed: ${errText(err)}`, "error");
+			notify(t("mcp.toast.checkFailed", { error: errText(err) }), "error");
 		}
 		state.checking = false;
 		if (!result) return;
 		state.statuses = Object.fromEntries(result.statuses.map((status) => [status.name, status]));
 		render();
-		for (const error of result.errors) notify(`MCP: ${error}`, "warning");
+		for (const error of result.errors) notify(t("mcp.toast.failed", { error }), "warning");
 	}
 
 	function isSnapshot(value: unknown): value is McpSnapshotDTO {
@@ -156,7 +173,7 @@ export function buildMcpPane(): HTMLElement {
 			if (isSnapshot(result)) state.snapshot = result;
 			else await refresh();
 		} catch (err) {
-			notify(`MCP: ${errText(err)}`, "error");
+			notify(t("mcp.toast.failed", { error: errText(err) }), "error");
 			// A failure can still have touched the file (a rejected write, an
 			// aborted sign-in) — repaint from disk, not from optimism.
 			await refresh();
@@ -173,27 +190,37 @@ export function buildMcpPane(): HTMLElement {
 		if (profileSelect.dataset.signature !== signature) {
 			profileSelect.dataset.signature = signature;
 			profileSelect.replaceChildren(
-				option("", "Base agent dir (~/.pi/agent)", state.profile === ""),
+				option("", t("mcp.option.baseDir"), state.profile === ""),
 				...names.map((name) =>
-					option(name, name === profiles?.default ? `Profile: ${name} · default` : `Profile: ${name}`, name === state.profile),
+					option(
+						name,
+						name === profiles?.default
+							? t("mcp.option.profileDefault", { name })
+							: t("mcp.option.profile", { name }),
+						name === state.profile,
+					),
 				),
 			);
 		}
 		if (cwdInput.value !== state.cwd) cwdInput.value = state.cwd;
 		localCheck.checked = state.local && Boolean(state.cwd);
 		localCheck.disabled = !state.cwd;
-		scopeLabel.title = state.cwd ? scopeLabel.title : "Pick a project directory first";
+		scopeLabel.title = state.cwd ? t("mcp.scope.tipUnchecked") : t("mcp.scope.tipPickFirst");
 		checkBtn.disabled = state.checking;
-		checkBtn.textContent = state.checking ? "Checking…" : "Check connections";
+		checkBtn.textContent = state.checking ? t("mcp.btn.checking") : t("mcp.btn.check");
 
 		const snap = state.snapshot;
 		pathsEl.replaceChildren();
 		if (snap) {
 			const writingProject = state.local && state.cwd;
 			pathsEl.append(
-				el("span", "mcp-path", `global: ${snap.paths.global}`),
+				el("span", "mcp-path", t("mcp.path.global", { path: snap.paths.global })),
 				openFileBtn(snap.paths.global),
-				el("span", "mcp-path", `project: ${snap.paths.project}${writingProject ? " (writes here)" : ""}`),
+				el(
+					"span",
+					"mcp-path",
+					t("mcp.path.project", { path: snap.paths.project }) + (writingProject ? t("mcp.path.writesHere") : ""),
+				),
 				openFileBtn(snap.paths.project),
 			);
 		}
@@ -205,15 +232,15 @@ export function buildMcpPane(): HTMLElement {
 
 		listEl.replaceChildren();
 		if (!snap) {
-			listEl.append(el("div", "settings-empty", "No MCP config to show."));
+			listEl.append(el("div", "settings-empty", t("mcp.empty.config")));
 		} else if (snap.servers.length === 0) {
-			listEl.append(el("div", "settings-empty", "No servers configured — \"Add server\" writes the first entry."));
+			listEl.append(el("div", "settings-empty", t("mcp.empty.servers")));
 		} else {
 			for (const server of snap.servers) listEl.append(row(server));
 		}
 
 		credsEl.replaceChildren();
-		if (state.credentials.length === 0) credsEl.append(el("div", "settings-empty", "No stored sign-ins."));
+		if (state.credentials.length === 0) credsEl.append(el("div", "settings-empty", t("mcp.empty.creds")));
 		for (const credential of state.credentials) {
 			const rowEl = el("div", "mcp-cred");
 			rowEl.append(
@@ -221,9 +248,11 @@ export function buildMcpPane(): HTMLElement {
 				pill(
 					credential.hasTokens
 						? credential.tokensExpireAt
-							? `tokens expire ${new Date(credential.tokensExpireAt).toLocaleString()}`
-							: "tokens stored"
-						: "client registered only",
+							? t("mcp.cred.expire", {
+									when: new Date(credential.tokensExpireAt).toLocaleString(getLocale()),
+								})
+							: t("mcp.cred.stored")
+						: t("mcp.cred.clientOnly"),
 				),
 			);
 			credsEl.append(rowEl);
@@ -233,8 +262,8 @@ export function buildMcpPane(): HTMLElement {
 	/** shell.openPath resolves to "" on success, an error string otherwise — a
 	 *  file that was never written counts as missing, which is what we show. */
 	function openFileBtn(path: string): HTMLButtonElement {
-		const btn = el("button", "dialog-btn mcp-mini-btn", "Open") as HTMLButtonElement;
-		btn.title = `Open ${path}`;
+		const btn = el("button", "dialog-btn mcp-mini-btn", t("mcp.btn.open")) as HTMLButtonElement;
+		btn.title = t("mcp.btn.openTip", { path });
 		btn.addEventListener("click", () => {
 			void window.pi.openPath(path).then((result) => {
 				if (result) notify(result, "error");
@@ -262,24 +291,28 @@ export function buildMcpPane(): HTMLElement {
 		const head = el("div", "mcp-row-head");
 		head.append(el("span", "mcp-name", server.name));
 		if (server.scope !== "global") head.append(pill(server.scope));
-		if (server.overridden) head.append(pill("overridden by project"));
-		if (server.kind === "override") head.append(pill("override only"));
+		if (server.overridden) head.append(pill(t("mcp.pill.overridden")));
+		if (server.kind === "override") head.append(pill(t("mcp.pill.overrideOnly")));
 		head.append(statusPill(server.name));
 
-		const transport = el("div", "mcp-transport", server.transport || "(no command or url)");
-		transport.title = `${server.source}\n${server.kind} · exposure ${server.exposure}`;
+		const transport = el("div", "mcp-transport", server.transport || t("mcp.transport.empty"));
+		transport.title = t("mcp.transport.tip", {
+			source: server.source,
+			kind: server.kind,
+			exposure: server.exposure,
+		});
 
 		const actions = el("div", "mcp-actions");
 		actions.append(
-			rowBtn(server.enabled ? "Disable" : "Enable", !editable || busy, () => {
+			rowBtn(server.enabled ? t("mcp.btn.disable") : t("mcp.btn.enable"), !editable || busy, () => {
 				void action(server.name, () => window.pi.mcpPatch(server.name, { enabled: !server.enabled }, "auto", target()));
 			}),
 		);
 
 		const exposure = el("select", "form-input mcp-exposure") as HTMLSelectElement;
-		for (const value of EXPOSURES) exposure.append(option(value, value, server.exposure === value));
+		for (const value of EXPOSURES) exposure.append(option(value, t(EXPOSURE_LABELS[value]), server.exposure === value));
 		exposure.disabled = !editable || busy;
-		exposure.title = "How the model sees this server's tools";
+		exposure.title = t("mcp.exposure.tip");
 		exposure.addEventListener("change", () => {
 			if (exposure.value === server.exposure) return;
 			void action(server.name, () => window.pi.mcpPatch(server.name, { exposure: exposure.value }, "auto", target()));
@@ -289,24 +322,28 @@ export function buildMcpPane(): HTMLElement {
 		if (server.oauth) {
 			actions.append(
 				rowBtn(
-					"Sign in",
+					t("mcp.btn.signIn"),
 					!editable || busy,
 					() =>
 						void action(server.name, async () => {
 							const tools = await window.pi.mcpLogin(server.name, target());
-							notify(`Signed in to ${server.name} — ${tools.length} tools`);
+							notify(t("mcp.toast.signedIn", { name: server.name, tools: tn("mcp.tools", tools.length) }));
 							return null;
 						}),
 					"",
-					"Opens your browser and waits for the OAuth callback (5-minute deadline)",
+					t("mcp.btn.signInTip"),
 				),
 				rowBtn(
-					"Sign out",
+					t("mcp.btn.signOut"),
 					!editable || busy,
 					() =>
 						void action(server.name, async () => {
 							const removed = await window.pi.mcpLogout(server.name, target());
-							notify(removed ? `Signed out of ${server.name}` : `${server.name} had no stored credentials`);
+							notify(
+								removed
+									? t("mcp.toast.signedOut", { name: server.name })
+									: t("mcp.toast.noCredentials", { name: server.name }),
+							);
 							return null;
 						}),
 					"dialog-btn-danger",
@@ -315,8 +352,14 @@ export function buildMcpPane(): HTMLElement {
 		}
 
 		actions.append(
-			rowBtn("Edit", !editable || busy, () => openForm(server), "", editable ? "" : "Registered by an extension — not editable in mcp.json"),
-			rowBtn("Remove", !editable || busy, () => openRemoveDialog(server), "dialog-btn-danger"),
+			rowBtn(
+				t("common.edit"),
+				!editable || busy,
+				() => openForm(server),
+				"",
+				editable ? "" : t("mcp.row.editTipExtension"),
+			),
+			rowBtn(t("common.remove"), !editable || busy, () => openRemoveDialog(server), "dialog-btn-danger"),
 		);
 
 		node.append(head, transport, actions);
@@ -327,23 +370,19 @@ export function buildMcpPane(): HTMLElement {
 		const overlay = el("div", "dialog-overlay");
 		const box = el("div", "dialog-box dialog-form");
 		installFocusTrap(box, overlay);
-		box.append(el("div", "dialog-title", "Remove MCP server?"));
+		box.append(el("div", "dialog-title", t("mcp.remove.title")));
 		const where =
-			state.local && state.cwd ? state.snapshot?.paths.project ?? "the project config" : state.snapshot?.paths.global ?? "the agent-dir config";
-		box.append(
-			el(
-				"div",
-				"dialog-message",
-				`Remove "${server.name}" from ${where}? The entry is deleted; stored OAuth credentials are kept (use "Sign out" for those).`,
-			),
-		);
+			state.local && state.cwd
+				? state.snapshot?.paths.project ?? t("mcp.remove.projectConfig")
+				: state.snapshot?.paths.global ?? t("mcp.remove.agentConfig");
+		box.append(el("div", "dialog-message", t("mcp.remove.message", { name: server.name, where })));
 		const buttons = el("div", "dialog-buttons");
-		const remove = el("button", "dialog-btn dialog-btn-danger", "Remove");
+		const remove = el("button", "dialog-btn dialog-btn-danger", t("common.remove"));
 		remove.addEventListener("click", () => {
 			overlay.remove();
 			void action(server.name, () => window.pi.mcpRemove(server.name, target()));
 		});
-		const cancel = el("button", "dialog-btn", "Cancel");
+		const cancel = el("button", "dialog-btn", t("common.cancel"));
 		cancel.addEventListener("click", () => overlay.remove());
 		buttons.append(remove, cancel);
 		box.append(buttons);
@@ -361,10 +400,16 @@ export function buildMcpPane(): HTMLElement {
 		const overlay = el("div", "dialog-overlay");
 		const box = el("div", "dialog-box dialog-form mcp-dialog");
 		installFocusTrap(box, overlay);
-		box.append(el("div", "dialog-title", editing ? `Edit MCP server "${server?.name}"` : "Add MCP server"));
+		box.append(
+			el(
+				"div",
+				"dialog-title",
+				editing ? t("mcp.form.editTitle", { name: server?.name ?? "" }) : t("mcp.form.addTitle"),
+			),
+		);
 
 		const nameInput = el("input", "form-input") as HTMLInputElement;
-		nameInput.placeholder = "name (letters, digits, _ or -)";
+		nameInput.placeholder = t("mcp.form.namePlaceholder");
 		nameInput.value = server?.name ?? "";
 		// The name is the entry's key: editing means editing that key.
 		nameInput.disabled = editing;
@@ -379,15 +424,14 @@ export function buildMcpPane(): HTMLElement {
 		);
 
 		const hint = el("div", "settings-caption");
-		hint.textContent =
-			`Writes to ${state.local && state.cwd ? "the project's .pi/mcp.json" : "the agent dir's mcp.json"}. ` +
-			"Values may be ${VAR} templates or !command substitutions — they are stored as written and only " +
-			"expand when the server connects.";
+		hint.textContent = t("mcp.form.hint", {
+			where: state.local && state.cwd ? t("mcp.form.hintProject") : t("mcp.form.hintAgentDir"),
+		});
 		const errorEl = el("div", "form-error");
 
 		const buttons = el("div", "dialog-buttons");
-		const submit = el("button", "dialog-btn dialog-btn-primary", editing ? "Save" : "Add") as HTMLButtonElement;
-		const cancel = el("button", "dialog-btn", "Cancel");
+		const submit = el("button", "dialog-btn dialog-btn-primary", editing ? t("common.save") : t("mcp.form.add")) as HTMLButtonElement;
+		const cancel = el("button", "dialog-btn", t("common.cancel"));
 		submit.disabled = true;
 
 		let valid = false;
@@ -400,13 +444,13 @@ export function buildMcpPane(): HTMLElement {
 				parsed = JSON.parse(text);
 			} catch (err) {
 				valid = false;
-				errorEl.textContent = `Invalid JSON: ${errText(err)}`;
+				errorEl.textContent = t("mcp.form.invalidJson", { error: errText(err) });
 				return;
 			}
 			if (!name) {
 				valid = false;
 				// Silent otherwise: the user would see a dead button and no reason.
-				errorEl.textContent = "A name is required.";
+				errorEl.textContent = t("mcp.form.nameRequired");
 				return;
 			}
 			// pi's own rules, main-side: the renderer never re-implements the schema.
@@ -442,14 +486,14 @@ export function buildMcpPane(): HTMLElement {
 			try {
 				parsed = JSON.parse(jsonInput.value);
 			} catch (err) {
-				errorEl.textContent = `Invalid JSON: ${errText(err)}`;
+				errorEl.textContent = t("mcp.form.invalidJson", { error: errText(err) });
 				return;
 			}
 			overlay.remove();
 			// addMcpServer replaces an entry of the same name, which is also "Save".
 			void action(name, async () => {
 				await window.pi.mcpAdd(name, parsed, target());
-				notify(editing ? `Saved "${name}"` : `Added "${name}"`);
+				notify(editing ? t("mcp.toast.saved", { name }) : t("mcp.toast.added", { name }));
 				return null;
 			});
 		};
@@ -500,24 +544,20 @@ export function buildMcpPane(): HTMLElement {
 	addBtn.addEventListener("click", () => openForm());
 	reloadBtn.addEventListener("click", () => void refresh());
 
-	pane.append(el("div", "settings-section-title", "MCP servers"));
+	pane.append(el("div", "settings-section-title", t("mcp.section.servers")));
 	const hint = el("div", "settings-hint");
-	hint.textContent =
-		"Servers come from two mcp.json files: the agent dir's (global) and an optional project's " +
-		".pi/mcp.json, whose entries replace same-named global ones. The list always shows the merged " +
-		"view; writes go to whichever file the scope checkbox selects. A session loads its servers when it " +
-		"starts, so reopen the tab after editing.";
+	hint.textContent = t("mcp.lead");
 	const toolbar = el("div", "settings-toolbar mcp-toolbar");
-	profileSelect.title = "Whose agent dir holds the global config";
-	browseBtn.title = "Pick a project whose .pi/mcp.json joins the view";
-	checkBtn.title = "Connect to every enabled server (starts stdio processes)";
-	reloadBtn.title = "Re-read the config files";
+	profileSelect.title = t("mcp.toolbar.profileTip");
+	browseBtn.title = t("mcp.toolbar.browseTip");
+	checkBtn.title = t("mcp.toolbar.checkTip");
+	reloadBtn.title = t("mcp.toolbar.reloadTip");
 	toolbar.append(profileSelect, cwdInput, browseBtn, scopeLabel, checkBtn, addBtn, reloadBtn);
 	pane.append(hint, toolbar, pathsEl, noteEl, errorsEl, listEl);
 
 	pane.append(
-		el("div", "settings-section-title", "Sign-in records"),
-		el("div", "settings-hint", "OAuth records in this agent dir's mcp-auth.json. Token material never leaves the main process."),
+		el("div", "settings-section-title", t("mcp.section.creds")),
+		el("div", "settings-hint", t("mcp.creds.hint")),
 		credsEl,
 	);
 

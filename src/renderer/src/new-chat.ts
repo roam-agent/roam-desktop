@@ -1,6 +1,6 @@
 /**
  * Blank launch state — the prototype's startup pane. A centered orb + wordmark,
- * one prompt card (textarea, tool row, primary "New chat"), and three context
+ * one prompt card (textarea, tool row, primary button), and three context
  * cards that say what the session will start with: folder, profile · model,
  * permission mode. All three are live pickers, so nothing has to be fixed up
  * after the session opens.
@@ -20,6 +20,7 @@
  * behaviour (⌘N picks a folder first) and lives in main.ts.
  */
 
+import { onLocaleChange, t } from "../../shared/i18n/index.ts";
 import type { TabKind } from "../../shared/ipc-types.ts";
 import { MAX_ATTACHMENTS } from "../../shared/attachments.ts";
 import { renderAttachChips } from "./attachment-chips.ts";
@@ -78,6 +79,11 @@ export class NewChatForm {
 	private dictate!: DictationControl;
 	private readonly sub: HTMLElement;
 	private readonly hint: HTMLElement;
+	/** The tool-row buttons and the three context captions: set once, re-labelled
+	 * in place on a live language switch. */
+	private readonly attachBtn: HTMLButtonElement;
+	private readonly editorBtn: HTMLButtonElement;
+	private readonly ctxLabels: HTMLElement[] = [];
 	private readonly profileValue: HTMLElement;
 	private readonly permissionValue: HTMLElement;
 	/** Pending attachments — the composer's chip row, above the box. */
@@ -120,7 +126,7 @@ export class NewChatForm {
 		this.sub = el(
 			"div",
 			"nc-sub",
-			"A tab is a conversation with a working directory. Pick a folder or accept the one below."
+			t("nc.folderSub")
 		);
 		head.append(orb, el("div", "nc-title", "Roam"), this.sub);
 
@@ -130,7 +136,7 @@ export class NewChatForm {
 		// this one is the pane's own.
 		this.kindSwitch = el("div", "nc-kind");
 		this.kindSwitch.setAttribute("role", "radiogroup");
-		this.kindSwitch.setAttribute("aria-label", "Tab kind");
+		this.kindSwitch.setAttribute("aria-label", t("nc.kind"));
 		for (const kind of ["project", "cowork"] as const) {
 			const opt = el("button", "nc-kind-opt") as HTMLButtonElement;
 			opt.type = "button";
@@ -138,7 +144,7 @@ export class NewChatForm {
 			opt.setAttribute("role", "radio");
 			opt.append(svg(kind === "cowork" ? "sparkle" : "folder", "sm"));
 			opt.append(el("span", "nc-kind-label", kind === "cowork" ? "Cowork" : "Project"));
-			if (kind === "cowork") opt.title = "Its own scratch workspace — no folder to pick";
+			if (kind === "cowork") opt.title = t("nc.coworkSub");
 			opt.addEventListener("click", () => this.setKind(kind));
 			this.kindSwitch.append(opt);
 		}
@@ -147,35 +153,33 @@ export class NewChatForm {
 		this.card = card;
 		this.textarea = document.createElement("textarea");
 		this.textarea.className = "nc-input";
-		this.textarea.placeholder = "What should we work on?";
+		this.textarea.placeholder = t("nc.question");
 		this.textarea.rows = 3;
-		this.textarea.setAttribute("aria-label", "First prompt");
+		this.textarea.setAttribute("aria-label", t("nc.promptAria"));
 
 		// Tool row: what a session-less card can still do — attach, and the primary
 		// action. Completion comes from typing "@"/"/" in the box (wired below):
 		// there are no insert-a-character buttons here.
 		const tools = el("div", "nc-tools");
-		const attach = this.tool("clip", "Attach a file", () => void this.attach());
+		const attach = this.tool("clip", t("nc.attach"), () => void this.attach());
+		this.attachBtn = attach;
 		// The composer's ✎ sits beside its paperclip, and this card is the blank pane's
 		// composer: a draft started here takes the same round trip through the external
 		// editor (⌘⌥E is routed to this pane by main.ts, so the button and the chord
 		// answer the same question — reachable before the chord is remembered).
-		const editor = this.tool(
-			"pencil",
-			"Open the draft in the external editor (⌘⌥E · pick it under Settings → Editors)",
-			() => void this.editExternally()
-		);
+		const editor = this.tool("pencil", t("comp.editor"), () => void this.editExternally());
+		this.editorBtn = editor;
 		// A first prompt is dictated as often as typed: the card is the blank pane,
 		// so the mic has to be here before any session exists. Same contract as the
 		// composer's — ⏎ stops and keeps the words, it never starts the chat.
 		this.dictate = new DictationControl({
-			label: "Dictate your first prompt",
+			label: () => t("nc.dictate"),
 			commit: (text) => this.commitDictation(text),
 		});
 		const primary = el("button", "nc-btn") as HTMLButtonElement;
 		this.primary = primary;
 		primary.type = "button";
-		primary.append("New chat", svg("arrow-up", "sm"));
+		primary.append(t("nc.title"), svg("arrow-up", "sm"));
 		primary.addEventListener("click", () => this.submit());
 		tools.append(attach, editor, this.dictate.mic, el("span", "nc-spacer"), primary);
 
@@ -217,8 +221,9 @@ export class NewChatForm {
 		const ctxRow = el("div", "nc-ctx");
 		ctxRow.append(folderCard, profileCard, permissionCard);
 
-		this.hint = el("div", "nc-hint", "Enter to start a chat · Shift+Enter for newline");
+		this.hint = el("div", "nc-hint", t("nc.hint"));
 		root.append(head, this.kindSwitch, card, this.hint, ctxRow);
+		onLocaleChange(() => this.relabel());
 		this.textarea.addEventListener("keydown", (event) => {
 			// Dictation first: while words are being heard ⏎ ends the recording and
 			// esc throws it away, so neither may fall through to "start the chat" or
@@ -277,7 +282,9 @@ export class NewChatForm {
 		const card = el("button", "nc-ctx-card") as HTMLButtonElement;
 		card.type = "button";
 		const main = el("div", "nc-ctx-main");
-		main.append(el("div", "nc-ctx-label", label), value);
+		const caption = el("div", "nc-ctx-label", label);
+		this.ctxLabels.push(caption);
+		main.append(caption, value);
 		const chevron = svg("chevron-down");
 		chevron.classList.add("nc-ctx-chevron");
 		card.append(svg(glyph), main, chevron);
@@ -369,21 +376,45 @@ export class NewChatForm {
 		// for a cowork tab at all (a hidden empty card still reads as a question).
 		this.folderCard.hidden = cowork;
 		this.sub.textContent = cowork
-			? "A cowork tab works in its own scratch folder — a fresh workspace, no project to pick."
-			: "A tab is a conversation with a working directory. Pick a folder or accept the one below.";
-		this.primary.replaceChildren(cowork ? "Start cowork" : "New chat", svg("arrow-up", "sm"));
+			? t("nc.coworkFolderSub")
+			: t("nc.folderSub");
+		this.primary.replaceChildren(cowork ? t("nc.startCowork") : t("nc.title"), svg("arrow-up", "sm"));
 		this.hint.textContent = cowork
-			? "Enter to start · Tab switches back to a project tab"
-			: "Enter to start a chat · Shift+Enter for newline · Tab for a cowork tab";
+			? t("nc.hintCowork")
+			: t("nc.hintProject");
 		this.folderValue.textContent = this.shortPath(this.cwd);
 		this.folderValue.title = this.cwd;
 		const profile = this.profile ?? ctx.profile;
 		const model = profile ? (this.profile ? this.model : ctx.model) : null;
-		this.profileValue.textContent = profile ? (model ? `${profile} · ${model}` : profile) : "No profile";
+		this.profileValue.textContent = profile
+			? model
+				? `${profile} · ${model}`
+				: profile
+			: t("nc.noProfile");
 		const mode = this.opts.permissions().find((p) => p.mode === this.permission);
 		this.permissionValue.textContent = mode?.label ?? this.permission;
 		this.permissionValue.title = mode?.hint ?? "";
 		this.renderAttachments();
+	}
+
+	/**
+	 * Re-label every string this card set once and redraw what `render()` owns.
+	 * The card carries its own draft, so a language switch must never rebuild it.
+	 */
+	relabel(): void {
+		this.textarea.placeholder = t("nc.question");
+		this.textarea.setAttribute("aria-label", t("nc.promptAria"));
+		this.kindSwitch.setAttribute("aria-label", t("nc.kind"));
+		const kindTip = this.kindSwitch.querySelector<HTMLElement>('[data-kind="cowork"]');
+		if (kindTip) kindTip.title = t("nc.coworkSub");
+		this.attachBtn.title = t("nc.attach");
+		this.editorBtn.title = t("comp.editor");
+		for (const [i, key] of (["nc.folder", "nc.profile", "nc.permissions"] as const).entries()) {
+			const caption = this.ctxLabels[i];
+			if (caption) caption.textContent = t(key);
+		}
+		this.dictate.relabel();
+		this.render();
 	}
 
 	/** Same chips as the composer's — thumbnail, name, ✕ to take it back out. */
@@ -408,7 +439,7 @@ export class NewChatForm {
 
 	/** `~/Documents/x/pi-plus-desktop` — the prototype's folder value. */
 	private shortPath(path: string): string {
-		if (!path) return "No folder";
+		if (!path) return t("nc.noFolder");
 		const home = this.home;
 		if (home && (path === home || path.startsWith(`${home}/`))) {
 			return `~${path.slice(home.length)}` || "~";
@@ -479,7 +510,7 @@ export class NewChatForm {
 		}
 		if (!path) {
 			if (file.size > 25 * 1024 * 1024) {
-				notify(`"${file.name}" is too large to attach (max 25 MB).`, "error");
+				notify(t("nc.tooLarge", { name: file.name }), "error");
 				return;
 			}
 			try {
@@ -491,7 +522,7 @@ export class NewChatForm {
 				});
 				path = await window.pi.saveAttachment(file.name, dataUrl);
 			} catch (e) {
-				notify(`Could not attach "${file.name}": ${(e as Error)?.message ?? e}`, "error");
+				notify(`${t("nc.attachFailed", { name: file.name })}: ${(e as Error)?.message ?? e}`, "error");
 				return;
 			}
 		}

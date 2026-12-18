@@ -9,6 +9,7 @@
  */
 import { isImagePath } from "../../shared/attachments.ts";
 import { thumbSrc } from "./image-thumb.ts";
+import { t } from "../../shared/i18n/index.ts";
 
 /** Last path segment, tolerant of a trailing slash and of "C:\" separators. */
 export function basename(path: string): string {
@@ -51,7 +52,7 @@ export function renderAttachChips(row: HTMLElement, paths: readonly string[], op
 				const remove = document.createElement("button");
 				remove.className = "attachment-chip-remove";
 				remove.textContent = "×";
-				remove.title = "Remove attachment";
+				remove.title = t("attach.remove");
 				remove.addEventListener("click", () => opts.onRemove?.(path));
 				chip.append(remove);
 			}

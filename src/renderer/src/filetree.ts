@@ -12,8 +12,10 @@
  * so files the agent creates/edited show up.
  */
 
+import { onLocaleChange, t } from "../../shared/i18n/index.ts";
 import type { DirEntryDTO } from "../../shared/ipc-types.ts";
 import { notify } from "./dialogs.ts";
+import { isRtl } from "./i18n-boot.ts";
 import { icon } from "./icons.ts";
 import { openPopupMenu } from "./model-picker.ts";
 import { store } from "./store.ts";
@@ -109,6 +111,12 @@ export class FileTree {
 		// and sync() early-returns while already hidden — without this the grid
 		// track would keep its full width and show an empty gutter.
 		this.render();
+		// Rows are rebuilt from `render()`, so a language switch is one call; the
+		// drag handle is built once and is the only piece render() does not own.
+		onLocaleChange(() => {
+			this.resizer.title = t("filetree.resizerTip");
+			this.render();
+		});
 	}
 
 	/** Drag handle on the panel's left edge (the boundary with the chat);
@@ -116,16 +124,18 @@ export class FileTree {
 	 *  the width on release. */
 	private createResizer(): HTMLElement {
 		const handle = el("div", "filetree-resizer");
-		handle.title = "Drag to resize · double-click for the default width";
+		handle.title = t("filetree.resizerTip");
 		handle.addEventListener("pointerdown", (e) => {
 			e.preventDefault();
 			const startX = e.clientX;
 			const startWidth = this.root.getBoundingClientRect().width;
 			handle.setPointerCapture(e.pointerId);
 			handle.classList.add("filetree-resizer-active");
+			// The handle sits on the panel's inline start edge, so dragging toward the
+			// rail grows it — -x in LTR, +x in a mirrored document.
+			const sign = isRtl() ? 1 : -1;
 			const move = (ev: PointerEvent): void => {
-				// The handle sits on the panel's left edge, so dragging left grows it.
-				document.documentElement.style.setProperty("--filetree-w", `${clampFiletreeWidth(startWidth + (startX - ev.clientX))}px`);
+				document.documentElement.style.setProperty("--filetree-w", `${clampFiletreeWidth(startWidth + sign * (ev.clientX - startX))}px`);
 			};
 			const up = (): void => {
 				handle.removeEventListener("pointermove", move);
@@ -333,7 +343,7 @@ export class FileTree {
 		// state shows) only.
 		const header = el("div", "filetree-head");
 		const title = el("div", "filetree-title");
-		title.append(icon("folder", "sm"), el("span", "filetree-title-text", "Files"));
+		title.append(icon("folder", "sm"), el("span", "filetree-title-text", t("filetree.title")));
 		header.append(title);
 		this.root.append(header, this.resizer);
 
@@ -343,38 +353,38 @@ export class FileTree {
 		const cowork = tab?.kind === "cowork";
 		const cwdLabel = el("div", "filetree-cwd");
 		cwdLabel.append(icon(cowork ? "sparkle" : "folder-open", "sm"));
-		cwdLabel.append(el("span", "filetree-cwd-name", tab ? (cowork ? "cowork workspace" : baseName(tab.cwd)) : ""));
+		cwdLabel.append(el("span", "filetree-cwd-name", tab ? (cowork ? t("filetree.coworkWorkspace") : baseName(tab.cwd)) : ""));
 		// The tooltip carries the path for a project tab. A cowork tab's workspace
 		// name is a timestamp (`20261216-143355-k3f9`) — showing it is noise on top
 		// of noise, so the row states what the folder is instead of where it is.
-		cwdLabel.title = tab ? (cowork ? "Scratch workspace for this tab — no project folder" : tab.cwd) : "";
+		cwdLabel.title = tab ? (cowork ? t("filetree.coworkTip") : tab.cwd) : "";
 		if (cowork) cwdLabel.classList.add("cowork");
 		this.root.append(cwdLabel);
 
 		if (!tab) {
-			this.root.append(el("div", "sidebar-empty", "No active session"));
+			this.root.append(el("div", "sidebar-empty", t("filetree.noSession")));
 			return;
 		}
 
 		const list = el("div", "sidebar-list filetree-list");
 		if (this.loading && this.children.size === 0) {
-			list.append(el("div", "sidebar-empty", "Loading…"));
+			list.append(el("div", "sidebar-empty", t("filetree.loading")));
 		} else {
 			const rootEntries = this.children.get("");
 			if (rootEntries && rootEntries.length === 0 && !this.loading) {
-				list.append(el("div", "sidebar-empty", "Empty folder"));
+				list.append(el("div", "sidebar-empty", t("filetree.emptyFolder")));
 			} else if (rootEntries) {
 				for (const entry of rootEntries) list.append(this.renderEntry(entry));
 				if (this.truncated.has("")) list.append(this.renderTruncated());
 			} else if (!this.loading) {
-				list.append(el("div", "sidebar-empty", "Loading…"));
+				list.append(el("div", "sidebar-empty", t("filetree.loading")));
 			}
 		}
 		this.root.append(list);
 		list.scrollTop = prevScroll;
 		// Foot: the two gestures that are not obvious from a row's shape. The
 		// panel is too narrow for a hint row per state, so this one line holds.
-		this.root.append(el("div", "filetree-foot", "Double-click reveals · right-click for actions"));
+		this.root.append(el("div", "filetree-foot", t("filetree.foot")));
 		this.stateListener?.();
 	}
 
@@ -411,25 +421,25 @@ export class FileTree {
 				[
 					{
 						icon: "at",
-						label: `Attach ${entry.isDir ? "folder" : "file"} to prompt`,
+						label: entry.isDir ? t("filetree.attachFolder") : t("filetree.attachFile"),
 						hint: "@",
 						onSelect: () => {
 							this.onAttach?.(entry);
-							notify("Added to prompt", entry.name);
+							notify(t("filetree.addedTitle"), entry.name);
 						},
 					},
 					{
 						icon: "folder",
-						label: "Reveal in Finder",
+						label: t("filetree.reveal"),
 						onSelect: () => void window.pi.revealPath(entry.absPath),
 					},
 					{ separator: true },
 					{
 						icon: "copy",
-						label: "Copy path",
+						label: t("filetree.copyPath"),
 						onSelect: () => {
 							void navigator.clipboard.writeText(entry.absPath);
-							notify("Path copied", entry.relPath);
+							notify(t("filetree.copiedTitle"), entry.relPath);
 						},
 					},
 				],
@@ -455,11 +465,11 @@ export class FileTree {
 				const wrap = el("div", "filetree-children");
 				node.append(row);
 				if (children) {
-					if (children.length === 0) wrap.append(this.renderPlaceholder("Empty folder"));
+					if (children.length === 0) wrap.append(this.renderPlaceholder(t("filetree.emptyFolder")));
 					for (const child of children) wrap.append(this.renderEntry(child));
 					if (this.truncated.has(entry.relPath)) wrap.append(this.renderTruncated());
 				} else {
-					wrap.append(this.renderPlaceholder("Loading…"));
+					wrap.append(this.renderPlaceholder(t("filetree.loading")));
 				}
 				node.append(wrap);
 				return node;
@@ -494,6 +504,6 @@ export class FileTree {
 	}
 
 	private renderTruncated(): HTMLElement {
-		return this.renderPlaceholder("… more (kept out of the listing)");
+		return this.renderPlaceholder(t("filetree.truncated"));
 	}
 }

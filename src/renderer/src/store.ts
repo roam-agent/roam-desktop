@@ -4,6 +4,8 @@
  */
 
 import { parseComposedPrompt } from "../../shared/attachments.ts";
+import { t } from "../../shared/i18n/index.ts";
+import type { MessageKey } from "../../shared/i18n/en.ts";
 import { stripLeadingSkillBlocks } from "../../shared/skill-block.ts";
 import type {
 	BashResultDTO,
@@ -94,7 +96,16 @@ export type ChatItem =
 			ts?: number;
 	  }
 	| { kind: "compaction"; text: string }
-	| { kind: "notice"; text: string; task?: TaskCompletionCardDTO; ts?: number }
+	| {
+			kind: "notice";
+			text: string;
+			/** Set for notices this app writes, so a language switch can re-say them:
+			 *  `text` is the resolved string (what older readers use). Notices that
+			 *  came from the agent carry only `text`. */
+			i18n?: { key: MessageKey; vars?: Record<string, string | number> };
+			task?: TaskCompletionCardDTO;
+			ts?: number;
+	  }
 	/** A TUI panel rendered inline instead of as a toast or a modal: a config
 	 *  dump becomes an editable form, a row/status dump a read-only list, and a
 	 *  `ui.select` a picker. `saved` is the snapshot the file had when a form
@@ -172,6 +183,15 @@ export type StoreEvent =
 type Listener = (event: StoreEvent) => void;
 
 /** "12345" -> "12.3k", "1234567" -> "1.23M". */
+/**
+ * A notice this app writes itself. The resolved string is stored for readers that
+ * only look at `text`, and the key travels beside it so a later language switch can
+ * say it again instead of leaving one English row in a translated transcript.
+ */
+function notice(key: MessageKey, vars?: Record<string, string | number>): ChatItem {
+	return { kind: "notice", text: t(key, vars), i18n: vars ? { key, vars } : { key } };
+}
+
 export function formatTokens(count: number): string {
 	if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(2)}M`;
 	if (count >= 1000) return `${(count / 1000).toFixed(1)}k`;
@@ -796,27 +816,29 @@ class Store {
 
 			case "compaction_start":
 				tab.compacting = true;
-				tab.items.push({ kind: "compaction", text: "Compacting context…" });
+				tab.items.push({ kind: "compaction", text: t("store.compacting") });
 				this.emit({ type: "chat", tabId });
 				this.emit({ type: "meta", tabId });
 				break;
 
 			case "compaction_end": {
 				tab.compacting = false;
-				const tokens =
-					typeof event.tokensBefore === "number"
-						? ` (${formatTokens(event.tokensBefore)} → ${event.estimatedTokensAfter === undefined ? "?" : `~${formatTokens(event.estimatedTokensAfter)}`} tokens)`
-						: "";
+				const after =
+					event.estimatedTokensAfter === undefined ? "?" : `~${formatTokens(event.estimatedTokensAfter)}`;
 				if (event.aborted) {
-					tab.items.push({ kind: "notice", text: "Compaction aborted." });
+					tab.items.push(notice("store.compactionAborted"));
 				} else if (event.errorMessage) {
 					// The SDK already prefixes "Compaction failed: " on the wire.
 					const reason = event.errorMessage.startsWith("Compaction failed: ")
 						? event.errorMessage.slice("Compaction failed: ".length)
 						: event.errorMessage;
-					tab.items.push({ kind: "notice", text: `Compaction failed: ${reason}` });
+					tab.items.push(notice("store.compactionFailed", { reason }));
 				} else {
-					tab.items.push({ kind: "notice", text: `Context compacted${tokens}.` });
+					tab.items.push(
+						typeof event.tokensBefore === "number"
+							? notice("store.compacted", { before: formatTokens(event.tokensBefore), after })
+							: notice("store.compactedPlain"),
+					);
 				}
 				this.emit({ type: "chat", tabId });
 				this.emit({ type: "meta", tabId });
@@ -824,13 +846,19 @@ class Store {
 			}
 
 			case "auto_retry_start":
-				tab.items.push({ kind: "notice", text: `Retrying (${event.attempt}/${event.maxAttempts}): ${event.errorMessage}` });
+				tab.items.push(
+						notice("store.retrying", {
+							attempt: event.attempt,
+							max: event.maxAttempts,
+							error: event.errorMessage,
+						}),
+					);
 				this.emit({ type: "chat", tabId });
 				break;
 
 			case "auto_retry_end":
 				if (!event.success) {
-					tab.items.push({ kind: "notice", text: `Retry failed: ${event.finalError ?? "unknown error"}` });
+					tab.items.push(notice("store.retryFailed", { error: event.finalError ?? t("store.unknownError") }));
 					this.emit({ type: "chat", tabId });
 				}
 				break;
@@ -863,7 +891,7 @@ class Store {
 				break;
 
 			case "extension_error":
-				tab.items.push({ kind: "notice", text: `Extension error: ${event.message}` });
+				tab.items.push(notice("store.extensionError", { message: event.message }));
 				this.emit({ type: "chat", tabId });
 				break;
 
@@ -1036,7 +1064,7 @@ class Store {
 	 *  user message. A cowork tab has no project folder, so it gets no folder
 	 *  prefix — the scratch workspace's name is a timestamp, not a label. */
 	tabLabel(tab: TabState): string {
-		let title = "New session";
+		let title = t("store.newSession");
 		if (tab.sessionName) {
 			title = tab.sessionName;
 		} else {

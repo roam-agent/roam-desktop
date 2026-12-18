@@ -17,7 +17,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { app } from "electron";
 import type { SettingsManager } from "@roam-agent/roam-sdk";
-import type { PackageToolSettingDTO, PackageToolsSettingsDTO, PermissionMode, ThemeMode } from "../shared/ipc-types.ts";
+import type { AppLanguage, PackageToolSettingDTO, PackageToolsSettingsDTO, PermissionMode, ThemeMode } from "../shared/ipc-types.ts";
+import { isAppLanguage } from "../shared/i18n/locales.ts";
 
 // Imported dynamically so the sdk-shim module above installs the global
 // require before @roam-agent/roam-sdk's ESM bundle evaluates (static external imports
@@ -158,15 +159,31 @@ export class AppSettings {
 	 * locale any more.
 	 */
 	private _dictationLocale = "auto";
+	/**
+	 * UI language preference: "system" (follow the OS, the default) or a pinned
+	 * locale id. Stored as `desktopLanguage`; the resolved locale is what the app
+	 * actually speaks, see `main/locale.ts`.
+	 */
+	private _language: AppLanguage = "system";
 
 	// Setters mark dirty; save() persists only the touched fields (per store)
 	// and clears the flags. load() writes the caches directly, so a fresh read
 	// is never re-persisted.
-	private dirty = { theme: false, editor: false, sidebarWidth: false, filetreeWidth: false, sidebarCollapsed: false, filetreeCollapsed: false, windowBounds: false, zoomFactor: false, defaultPermissionMode: false, packageTools: false, pinnedSessions: false, recentPrompts: false, dictationLocale: false };
+	private dirty = { theme: false, editor: false, sidebarWidth: false, filetreeWidth: false, sidebarCollapsed: false, filetreeCollapsed: false, windowBounds: false, zoomFactor: false, defaultPermissionMode: false, packageTools: false, pinnedSessions: false, recentPrompts: false, dictationLocale: false, language: false };
 	private editorManager: SettingsManager | null = null;
 
 	get theme(): ThemeMode {
 		return this._theme;
+	}
+
+	get language(): AppLanguage {
+		return this._language;
+	}
+	set language(value: AppLanguage) {
+		if (value !== this._language) {
+			this._language = value;
+			this.dirty.language = true;
+		}
 	}
 	set theme(value: ThemeMode) {
 		if (value !== this._theme) {
@@ -349,6 +366,7 @@ export class AppSettings {
 		this._pinnedSessions = asStringList(block.pinnedSessions) ?? this._pinnedSessions;
 		this._recentPrompts = (asStringList(block.recentPrompts) ?? this._recentPrompts).slice(-RECENT_PROMPTS_CAP);
 		this._dictationLocale = asNonEmptyString(block.dictationLocale) ?? this._dictationLocale;
+		this._language = isAppLanguage(block.desktopLanguage) ? block.desktopLanguage : this._language;
 		// Raw persisted value — no $VISUAL/$EDITOR fallback: the picker is the
 		// only source, and openInEditor errors out when nothing is selected.
 		this._editor = this.editors().getExternalEditorSetting() ?? "";
@@ -370,6 +388,7 @@ export class AppSettings {
 		if (this.dirty.pinnedSessions) patch.pinnedSessions = this._pinnedSessions;
 		if (this.dirty.recentPrompts) patch.recentPrompts = this._recentPrompts;
 		if (this.dirty.dictationLocale) patch.dictationLocale = this._dictationLocale;
+		if (this.dirty.language) patch.desktopLanguage = this._language;
 		if (Object.keys(patch).length > 0) {
 			// Sync + locked merge in the SDK store; a throw keeps the flags dirty
 			// so the next save retries.
@@ -386,6 +405,7 @@ export class AppSettings {
 			this.dirty.pinnedSessions = false;
 			this.dirty.recentPrompts = false;
 			this.dirty.dictationLocale = false;
+			this.dirty.language = false;
 		}
 		if (this.dirty.editor) {
 			this.dirty.editor = false;

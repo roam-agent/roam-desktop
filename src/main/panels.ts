@@ -56,6 +56,7 @@ import {
 	type PanelValues,
 	parseStatusMap,
 } from "../shared/panels.ts";
+import { t } from "../shared/i18n/index.ts";
 import { IPC } from "../shared/ipc-types.ts";
 
 interface GenericHandle {
@@ -247,7 +248,7 @@ function buildCard(
 			tabId,
 			source: "config-json",
 			title: parsed.title ?? fallbackTitle(filePath),
-			description: "Written to disk on save. The extension reads this file when it next loads.",
+			description: t("panel.config.saveNote"),
 			fields,
 			targetPath: filePath,
 			notes,
@@ -293,25 +294,27 @@ function emptySourceKey(title: string): string {
  * The plan-review choices, worded exactly like the (fallback) modal dialog so a
  * host that switches between the two never renames them.
  */
-const PLAN_REVIEW_ACTIONS: readonly PanelActionDTO[] = [
-	{
-		id: "approveAcceptEdits",
-		label: "Approve & auto-accept edits",
-		primary: true,
-		hint: "Run the plan with permission mode accept-edits (file edits unattended)",
-	},
-	{
-		id: "approveAuto",
-		label: "Approve & run in auto mode",
-		hint: "Run the plan with permission mode auto (unclassified actions judged by the model, blocks offered for override)",
-	},
-	{
-		id: "approveBypass",
-		label: "Approve & bypass permissions",
-		hint: "Run the plan fully automatically (permission mode bypass)",
-	},
-	{ id: "stay", label: "Stay in plan mode", hint: "Keep planning: the agent waits for your direction" },
-];
+function planReviewActions(): PanelActionDTO[] {
+	return [
+		{
+			id: "approveAcceptEdits",
+			label: t("panel.plan.approveEdits"),
+			primary: true,
+			hint: t("panel.plan.approveEditsHint"),
+		},
+		{
+			id: "approveAuto",
+			label: t("panel.plan.approveAuto"),
+			hint: t("panel.plan.approveAutoHint"),
+		},
+		{
+			id: "approveBypass",
+			label: t("panel.plan.approveBypass"),
+			hint: t("panel.plan.approveBypassHint"),
+		},
+		{ id: "stay", label: t("panel.plan.stay"), hint: t("panel.plan.stayHint") },
+	];
+}
 
 // ─── applying ───────────────────────────────────────────────────────────────
 
@@ -421,11 +424,11 @@ export class PanelStore {
 				panelId,
 				tabId,
 				source: "plan-review",
-				title: "Plan ready for review",
-				description: "Approve to leave plan mode, or stay to keep planning.",
+				title: t("panel.plan.title"),
+				description: t("panel.plan.description"),
 				body: plan,
 				rows: [],
-				actions: PLAN_REVIEW_ACTIONS.map((action) => ({ ...action })),
+				actions: planReviewActions(),
 				notes: [],
 			};
 			this.panels.set(panelId, { kind: "list", tabId, card, settleAction: resolve });

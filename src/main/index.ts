@@ -12,12 +12,15 @@ import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell } from "electron";
 import type { MenuItemConstructorOptions, SaveDialogOptions } from "electron";
 import { isImagePath } from "../shared/attachments.ts";
+import { t } from "../shared/i18n/index.ts";
+import { isAppLanguage } from "../shared/i18n/locales.ts";
 import { IPC, type CommandDTO, type CompactionPatch, type DirEntryDTO, type ListDirResultDTO, type McpPatchScopeDTO, type McpTargetDTO, type PackageLogEntryDTO, type PackageToolsSettingsDTO, type PermissionMode, type ProfileDTO, type SessionExportResultDTO, type SessionImportResultDTO, type TabKind, type ThemeMode } from "../shared/ipc-types.ts";
 import { LoginBridge } from "./auth-bridge.ts";
 import { openInNewTab } from "./browser-link.ts";
 import { DialogBridge } from "./dialogs.ts";
 import { attachDictation, openDictationSettings } from "./dictation.ts";
 import { EXTRA_BIN_DIRS, listAvailableEditors, openInEditor } from "./editor.ts";
+import { applyAppLanguage, currentLocale, resolveAppLocale } from "./locale.ts";
 import { buildApplicationMenu, setFileTreeMenuEnabled } from "./menu.ts";
 import { McpStore } from "./mcp.ts";
 import { PanelStore } from "./panels.ts";
@@ -76,10 +79,9 @@ process.env.PI_SKIP_VERSION_CHECK = "1";
 {
 	const [major, minor] = process.versions.node.split(".").map(Number);
 	if (major !== undefined && minor !== undefined && (major < 22 || (major === 22 && minor < 19))) {
-		dialog.showErrorBox(
-			"roam-desktop",
-			`This app requires Electron with Node.js >= 22.19 ( Electron >= 39 ); found Node ${process.versions.node}.`,
-		);
+		// No i18n here on purpose: this runs before the locale is known (it gates
+		// whether the app can run at all), so the message is spoken in English.
+		dialog.showErrorBox("roam-desktop", `This app requires Electron with Node.js >= 22.19 ( Electron >= 39 ); found Node ${process.versions.node}.`);
 		app.exit(1);
 	}
 }
@@ -298,6 +300,22 @@ function installContextMenu(win: BrowserWindow): void {
 	});
 }
 
+/**
+ * Build (or rebuild) the native menu in the language the app is currently in.
+ * Labels are read at build time (`menu.ts` calls `t()`), so a locale switch is
+ * this call — nothing patches a live menu in place.
+ */
+function rebuildApplicationMenu(): void {
+	buildApplicationMenu(
+		() => openSettingsWindow(),
+		// The standalone Packages window is gone: this menu row deep-links the
+		// Extensions › Packages pane instead.
+		() => openSettingsWindow("Packages"),
+		() => openAboutWindow(),
+		() => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : undefined),
+	);
+}
+
 function createWindow(): void {
 	// Size/position/zoom from the last run (1280x840 / 100% on a first launch);
 	// the rect is passed to the constructor so the window never visibly jumps.
@@ -306,7 +324,7 @@ function createWindow(): void {
 		...rect,
 		minWidth: 720,
 		minHeight: 480,
-		title: "Roam",
+		title: t("app.windowTitle"),
 		icon: appIcon(),
 		webPreferences: { ...webPreferences, zoomFactor: settings.zoomFactor },
 	});
@@ -314,7 +332,10 @@ function createWindow(): void {
 	if (settings.windowBounds?.maximized) mainWindow.maximize();
 	guardNavigation(mainWindow);
 	installContextMenu(mainWindow);
-	mainWindow.loadFile(path.join(__dirname, "renderer/index.html"));
+	// `lang` is on the URL so the renderer's first paint is already in the right
+	// language — a window that loads, paints English and then swaps reads as a
+	// flash of the wrong UI. Same query on all three documents.
+	mainWindow.loadFile(path.join(__dirname, "renderer/index.html"), { query: { lang: currentLocale() } });
 	// Modal again: the main window cannot be closed while a sub window is
 	// open — the close attempt is refused and the sub window takes the focus
 	// so the refusal is visible. App quit (⌘Q) is exempt via `quitting`:
@@ -371,7 +392,7 @@ function openSettingsWindow(pane = "", setup = false): void {
 		height: 760,
 		minWidth: 720,
 		minHeight: 480,
-		title: "Settings",
+		title: t("app.settingsWindowTitle"),
 		icon: appIcon(),
 		webPreferences,
 	});
@@ -379,7 +400,7 @@ function openSettingsWindow(pane = "", setup = false): void {
 	guardNavigation(settingsWindow);
 	installContextMenu(settingsWindow);
 	settingsWindow.loadFile(path.join(__dirname, "renderer/settings.html"), {
-		query: { desktop: app.getVersion(), sdk: sdkVersion, ...(setup ? { setup: "profiles" } : {}) },
+		query: { desktop: app.getVersion(), sdk: sdkVersion, lang: currentLocale(), ...(setup ? { setup: "profiles" } : {}) },
 		hash: pane ? pane.toLowerCase() : undefined,
 	});
 	// A running install/remove/update owns npm/git children and the package
@@ -412,7 +433,7 @@ function openAboutWindow(): void {
 		height: 470,
 		resizable: false,
 		maximizable: false,
-		title: "About Roam",
+		title: t("app.aboutWindowTitle"),
 		icon: appIcon(),
 		webPreferences,
 	});
@@ -426,6 +447,7 @@ function openAboutWindow(): void {
 			electron: process.versions.electron ?? "",
 			chrome: process.versions.chrome ?? "",
 			node: process.versions.node,
+			lang: currentLocale(),
 		},
 	});
 	aboutWindow.on("closed", () => {
@@ -571,10 +593,10 @@ function registerIpc(): void {
 			const defaultPath = await sessionHost.defaultSessionExportPath(tabId);
 			if (!mainWindow) return { cancelled: true };
 			const picked = await dialog.showSaveDialog(mainWindow, {
-				title: "Export session",
-				buttonLabel: "Export",
+				title: t("native.export.title"),
+				buttonLabel: t("native.export.confirm"),
 				defaultPath,
-				filters: [{ name: "Roam session", extensions: ["roam"] }],
+				filters: [{ name: t("native.filter.session"), extensions: ["roam"] }],
 				properties: ["createDirectory", "showOverwriteConfirmation"],
 			});
 			if (picked.canceled || !picked.filePath) return { cancelled: true };
@@ -588,10 +610,10 @@ function registerIpc(): void {
 		try {
 			if (!mainWindow) return { cancelled: true };
 			const picked = await dialog.showOpenDialog(mainWindow, {
-				title: "Load session",
-				buttonLabel: "Load",
+				title: t("native.import.title"),
+				buttonLabel: t("native.import.confirm"),
 				properties: ["openFile"],
-				filters: [{ name: "Roam session", extensions: ["roam"] }],
+				filters: [{ name: t("native.filter.session"), extensions: ["roam"] }],
 			});
 			const filePath = picked.filePaths[0];
 			if (picked.canceled || !filePath) return { cancelled: true };
@@ -643,11 +665,12 @@ function registerIpc(): void {
 		packageTools: settings.packageTools,
 		/**
 		 * `auto` follows the OS's own dictation language; a locale id pins one. The
-		 * picker lives in Settings → Dictation, because macOS answers every locale
-		 * it is asked for and quietly listens in English when it has no model — the
-		 * language has to be something the user can see and change.
+		 * picker lives in Settings → Language → Dictation, because macOS answers
+		 * every locale it is asked for and quietly listens in English when it has no
+		 * model — the language has to be something the user can see and change.
 		 */
 		dictationLocale: settings.dictationLocale,
+		language: settings.language,
 	}));
 	ipcMain.handle(IPC.invoke.setPackageTools, async (_e, patch: Partial<PackageToolsSettingsDTO>) => {
 		if (typeof patch === "object" && patch !== null) {
@@ -670,6 +693,17 @@ function registerIpc(): void {
 		// override that happens to match the OS, so the mode itself is pushed:
 		// the rail glyph shows the mode (monitor = follows macOS).
 		for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IPC.push.themeChanged, theme);
+	});
+	ipcMain.handle(IPC.invoke.setLanguage, async (_e, language: string) => {
+		// The preference is what the user picked ("system" included) — never the
+		// resolved locale, or following the OS would be frozen on the first launch.
+		if (isAppLanguage(language)) settings.language = language;
+		await settings.save();
+		// Order matters: switch the runtime first, so the rebuilt menu and the
+		// pushed value both describe the language the app is now in.
+		const locale = applyAppLanguage(settings.language);
+		rebuildApplicationMenu();
+		for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IPC.push.localeChanged, locale);
 	});
 	ipcMain.handle(IPC.invoke.openSubWindow, async (_e, kind: "settings" | "about", pane?: string) => {
 		if (kind === "about") openAboutWindow();
@@ -722,8 +756,8 @@ function registerIpc(): void {
 	ipcMain.handle(IPC.invoke.pickDirectory, async (_e, opts?: { title?: string; buttonLabel?: string }) => {
 		if (!mainWindow) return undefined;
 		const result = await dialog.showOpenDialog(mainWindow, {
-			title: opts?.title ?? "Select a folder for CWD",
-			buttonLabel: opts?.buttonLabel ?? "Start chat here",
+			title: opts?.title ?? t("native.pickFolder.title"),
+			buttonLabel: opts?.buttonLabel ?? t("native.pickFolder.confirm"),
 			properties: ["openDirectory", "createDirectory"],
 		});
 		return result.canceled ? undefined : result.filePaths[0];
@@ -762,8 +796,8 @@ function registerIpc(): void {
 		const properties: ("openFile" | "openDirectory" | "multiSelections")[] = ["openFile", "multiSelections"];
 		if (process.platform === "darwin") properties.push("openDirectory");
 		const result = await dialog.showOpenDialog(mainWindow, {
-			title: "Attach files to the prompt",
-			buttonLabel: "Attach",
+			title: t("native.attach.title"),
+			buttonLabel: t("native.attach.confirm"),
 			properties,
 		});
 		return result.canceled ? [] : result.filePaths;
@@ -807,13 +841,13 @@ function registerIpc(): void {
 		const ext = path.extname(name).slice(1);
 		const parent = BrowserWindow.fromWebContents(event.sender);
 		const options: SaveDialogOptions = {
-			title: "Save a copy",
+			title: t("native.saveAs.title"),
 			defaultPath: path.join(app.getPath("downloads"), name),
-			buttonLabel: "Save",
+			buttonLabel: t("native.saveAs.confirm"),
 			filters: ext
 				? [
-						{ name: `${ext.toUpperCase()} file`, extensions: [ext] },
-						{ name: "All files", extensions: ["*"] },
+						{ name: t("native.saveAs.fileType", { ext: ext.toUpperCase() }), extensions: [ext] },
+						{ name: t("native.filter.all"), extensions: ["*"] },
 					]
 				: undefined,
 		};
@@ -1000,14 +1034,10 @@ if (gotSingleInstanceLock) {
 app.whenReady().then(() => {
 	if (!gotSingleInstanceLock) return;
 	registerIpc();
-	buildApplicationMenu(
-		() => openSettingsWindow(),
-		// The standalone Packages window is gone: this menu row deep-links the
-		// Extensions › Packages pane instead.
-		() => openSettingsWindow("Packages"),
-		() => openAboutWindow(),
-		() => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : undefined),
-	);
+	// The language is resolved before anything paints or builds: the menu's labels
+	// and every window's `?lang=` come from this one answer.
+	applyAppLanguage(settings.language);
+	rebuildApplicationMenu();
 	// Unpackaged runs get a generic Electron Dock icon; replace it with ours.
 	if (process.platform === "darwin" && !app.isPackaged) {
 		const icon = appIcon();

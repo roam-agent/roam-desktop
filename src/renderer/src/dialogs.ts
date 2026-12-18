@@ -22,6 +22,7 @@
  */
 
 import type { AskQuestionDTO, DialogRequestDTO } from "../../shared/ipc-types.ts";
+import { t } from "../../shared/i18n/index.ts";
 import { commitAtCaret, DictationControl } from "./dictation.ts";
 import { icon } from "./icons.ts";
 import { renderMarkdownToHtml, enhanceCodeBlocks } from "./markdown.ts";
@@ -380,12 +381,12 @@ function renderAskCard(
 	const tile = el("div", "dialog-tile ask-glyph");
 	tile.append(icon("sparkle", "sm"));
 	const titles = el("div", "dialog-titles");
-	titles.append(el("div", "dialog-title", "Roam is waiting on you"));
+	titles.append(el("div", "dialog-title", t("dialog.askTitle")));
 	const prog = el("div", "ask-prog");
 	prog.append(el("span", "ask-who", ask.header));
 	if (total > 1) {
 		prog.append(el("span", "ask-sep", "·"));
-		prog.append(el("span", "ask-what", `question ${position} of ${total}`));
+		prog.append(el("span", "ask-what", t("dialog.questionOf", { index: String(position), total: String(total) })));
 	}
 	titles.append(prog);
 	head.append(tile, titles);
@@ -421,7 +422,7 @@ function renderAskCard(
 		// nothing that reads the label ever finds "(Recommended)" inside it.
 		const nameRow = el("div", "ask-name");
 		nameRow.append(el("span", "ask-label", name));
-		if (recommended) nameRow.append(el("span", "ask-chip", "Recommended"));
+		if (recommended) nameRow.append(el("span", "ask-chip", t("dialog.recommended")));
 		main.append(nameRow);
 		if (option.description) main.append(el("div", "ask-desc", option.description));
 		btn.append(main);
@@ -434,10 +435,10 @@ function renderAskCard(
 	otherBtn.type = "button";
 	otherBtn.append(el("span", "ask-tick ask-tick-other"));
 	const otherMain = el("div", "ask-main");
-	otherMain.append(el("div", "ask-name", "Other"));
-	otherMain.append(el("div", "ask-desc", "Say it in your own words"));
+	otherMain.append(el("div", "ask-name", t("dialog.other")));
+	otherMain.append(el("div", "ask-desc", t("dialog.otherDesc")));
 	otherBtn.append(otherMain);
-	const otherRow = { btn: otherBtn, label: "Other", value: "" };
+	const otherRow = { btn: otherBtn, label: t("dialog.other"), value: "" };
 	rows.push(otherRow);
 	opts.append(otherBtn);
 
@@ -447,7 +448,7 @@ function renderAskCard(
 	field.style.display = "none";
 	const input = el("input", "dialog-input ask-input") as HTMLInputElement;
 	input.type = "text";
-	input.placeholder = "Your answer";
+	input.placeholder = t("dialog.answerPlaceholder");
 	field.append(input);
 	opts.append(field);
 
@@ -529,7 +530,7 @@ function renderAskCard(
 	// spoken answer files itself at the caret instead of being re-typed. A take in
 	// flight owns the field's keys — ⏎ stops-and-keeps before it means "answer".
 	const dictate = new DictationControl({
-		label: "Dictate the answer",
+		label: t("dialog.dictateAnswer"),
 		row: false,
 		commit: (text) => commitAtCaret(input, text),
 		// The field is the only surface this box has, so the take has to be readable
@@ -544,12 +545,16 @@ function renderAskCard(
 
 	const foot = el("div", "ask-foot");
 	const hints = el("div", "ask-hints");
-	hints.append(el("kbd", "", "↑↓"), document.createTextNode(" move"), el("span", "ask-hint-sep", "·"));
-	hints.append(el("kbd", "", "⏎"), document.createTextNode(multi ? " toggle" : " answer"), el("span", "ask-hint-sep", "·"));
-	hints.append(el("kbd", "", "esc"), document.createTextNode(" skip"));
-	const skipBtn = el("button", "dialog-btn ask-skip", "Skip") as HTMLButtonElement;
+	hints.append(el("kbd", "", "↑↓"), document.createTextNode(` ${t("dialog.hintMove")}`), el("span", "ask-hint-sep", "·"));
+	hints.append(
+		el("kbd", "", "⏎"),
+		document.createTextNode(` ${t(multi ? "dialog.hintToggle" : "dialog.hintAnswer")}`),
+		el("span", "ask-hint-sep", "·")
+	);
+	hints.append(el("kbd", "", "esc"), document.createTextNode(` ${t("dialog.hintSkip")}`));
+	const skipBtn = el("button", "dialog-btn ask-skip", t("common.skip")) as HTMLButtonElement;
 	skipBtn.addEventListener("click", skip);
-	const answerBtn = el("button", "dialog-btn dialog-btn-primary ask-answer", multi ? "Answer" : "Answer") as HTMLButtonElement;
+	const answerBtn = el("button", "dialog-btn dialog-btn-primary ask-answer", t("dialog.answer")) as HTMLButtonElement;
 	answerBtn.addEventListener("click", answer);
 	foot.append(hints, skipBtn, answerBtn);
 	box.append(foot);
@@ -667,9 +672,9 @@ export class Dialogs {
 			input.value = prefill;
 			input.placeholder = placeholder;
 			const buttons = el("div", "dialog-buttons");
-			const ok = el("button", "dialog-btn dialog-btn-primary", "OK");
+			const ok = el("button", "dialog-btn dialog-btn-primary", t("dialog.ok"));
 			ok.addEventListener("click", () => finish(input.value.trim()));
-			const cancel = el("button", "dialog-btn", "Cancel");
+			const cancel = el("button", "dialog-btn", t("common.cancel"));
 			cancel.addEventListener("click", () => finish(undefined));
 			buttons.append(ok, cancel);
 			box.append(input, buttons);
@@ -691,7 +696,7 @@ export class Dialogs {
 				overlay,
 				items.map((item) => ({ label: item.label, disabled: item.disabled, choose: () => finish(item.id) }))
 			);
-			const cancel = el("button", "dialog-btn", "Cancel");
+			const cancel = el("button", "dialog-btn", t("common.cancel"));
 			cancel.addEventListener("click", () => finish(undefined));
 			box.append(cancel);
 		}, title);
@@ -737,9 +742,9 @@ export class Dialogs {
 					}
 				);
 				const buttons = el("div", "dialog-buttons");
-				const cancel = el("button", "dialog-btn", "Cancel");
+				const cancel = el("button", "dialog-btn", t("common.cancel"));
 				cancel.addEventListener("click", () => finish(undefined));
-				const ok = el("button", "dialog-btn dialog-btn-primary", opts.confirmLabel ?? "Continue");
+				const ok = el("button", "dialog-btn dialog-btn-primary", opts.confirmLabel ?? t("common.continue"));
 				ok.addEventListener("click", () => finish(picked));
 				buttons.append(cancel, ok);
 				box.append(buttons);
@@ -774,9 +779,9 @@ export class Dialogs {
 			const buttons = el("div", "dialog-buttons");
 			// A confirm is a yes/no question, so the chrome answers it in the same words
 			// ask_user normalizes its labels to ("Yes"/"No"); text prompts keep "OK".
-			const ok = el("button", "dialog-btn dialog-btn-primary", "Yes");
+			const ok = el("button", "dialog-btn dialog-btn-primary", t("common.yes"));
 			ok.addEventListener("click", () => finish(true));
-			const cancel = el("button", "dialog-btn", "No");
+			const cancel = el("button", "dialog-btn", t("common.no"));
 			cancel.addEventListener("click", () => finish(false));
 			buttons.append(ok, cancel);
 			box.append(buttons);
@@ -927,7 +932,7 @@ export class Dialogs {
 				const buttons = el("div", "dialog-buttons");
 				const ok = el("button", "dialog-btn dialog-btn-primary", "Yes");
 				ok.addEventListener("click", () => finish(true));
-				const cancel = el("button", "dialog-btn", "No");
+				const cancel = el("button", "dialog-btn", t("common.no"));
 				cancel.addEventListener("click", () => finish(false));
 				buttons.append(ok, cancel);
 				box.append(buttons);
@@ -945,16 +950,16 @@ export class Dialogs {
 				body.innerHTML = renderMarkdownToHtml(request.plan ?? "");
 				enhanceCodeBlocks(body);
 				const buttons = el("div", "dialog-buttons");
-				const approveEdits = el("button", "dialog-btn dialog-btn-primary", "Approve & auto-accept edits");
-				approveEdits.title = "Run the plan with permission mode accept-edits (file edits unattended)";
+				const approveEdits = el("button", "dialog-btn dialog-btn-primary", t("dialog.planApproveEdits"));
+				approveEdits.title = t("dialog.planApproveEditsTip");
 				approveEdits.addEventListener("click", () => finish("approveAcceptEdits"));
-				const approveAuto = el("button", "dialog-btn", "Approve & run in auto mode");
-				approveAuto.title = "Run the plan with permission mode auto (unclassified actions judged by the model, blocks offered for override)";
+				const approveAuto = el("button", "dialog-btn", t("dialog.planApproveAuto"));
+				approveAuto.title = t("dialog.planApproveAutoTip");
 				approveAuto.addEventListener("click", () => finish("approveAuto"));
-				const approveBypass = el("button", "dialog-btn", "Approve & bypass permissions");
-				approveBypass.title = "Run the plan fully automatically (permission mode bypass)";
+				const approveBypass = el("button", "dialog-btn", t("dialog.planApproveBypass"));
+				approveBypass.title = t("dialog.planApproveBypassTip");
 				approveBypass.addEventListener("click", () => finish("approveBypass"));
-				const stay = el("button", "dialog-btn", "Stay in plan mode");
+				const stay = el("button", "dialog-btn", t("dialog.planStay"));
 				stay.addEventListener("click", () => finish("stay"));
 				buttons.append(approveEdits, approveAuto, approveBypass, stay);
 				box.append(body, buttons);
@@ -976,7 +981,7 @@ export class Dialogs {
 				// hears, ⏎ stops-and-keeps, esc throws the recording away. The dialog's
 				// own ⏎ meaning (send) only applies once nothing is being recorded.
 				const dictate = new DictationControl({
-					label: "Dictate the answer",
+					label: t("dialog.dictateAnswer"),
 					row: false,
 					commit: (text) => commitAtCaret(input as HTMLInputElement, text),
 				});
@@ -992,7 +997,7 @@ export class Dialogs {
 				const ok = el("button", "dialog-btn dialog-btn-primary", "OK");
 				const submit = () => done((input as HTMLInputElement).value || undefined);
 				ok.addEventListener("click", submit);
-				const cancel = el("button", "dialog-btn", "Cancel");
+				const cancel = el("button", "dialog-btn", t("common.cancel"));
 				cancel.addEventListener("click", () => done(undefined));
 				buttons.append(ok, cancel);
 				box.append(field, buttons);

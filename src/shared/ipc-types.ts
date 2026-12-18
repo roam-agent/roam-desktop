@@ -6,6 +6,7 @@
  * secrets never leave the main process (profiles carry `hasToken` instead).
  */
 
+import type { AppLanguage } from "./i18n/locales.ts";
 import type { PanelApplyRequestDTO, PanelApplyResultDTO, PanelCardDTO } from "./panels.ts";
 
 // ---------------------------------------------------------------------------
@@ -636,6 +637,13 @@ export interface DictationEventDTO {
 export type ThemeMode = "system" | "light" | "dark";
 
 /**
+ * The stored UI-language preference: follow the OS, or one pinned locale. The
+ * locale list and its resolution live in `shared/i18n/locales.ts`; the *effective*
+ * locale (what "system" resolves to) is what travels over IPC.
+ */
+export type { AppLanguage };
+
+/**
  * Location of an install tool (npm/git) the package store shells out to:
  * auto-detect on PATH, or a manually configured binary path.
  */
@@ -738,6 +746,8 @@ export type McpPatchScopeDTO = "auto" | "global" | "project";
 
 export interface AppSettingsDTO {
 	theme: ThemeMode;
+	/** UI language: "system" (follow the OS) or a pinned locale id. */
+	language: AppLanguage;
 	/** External editor command line for the composer (e.g. "code --wait"). */
 	editor: string;
 	/** History panel width in px (drag-resizable; see renderer Sidebar). */
@@ -838,6 +848,7 @@ export const IPC = {
 		cleanProfileDir: "profiles:cleanDir",
 		getSettings: "settings:get",
 		setTheme: "settings:setTheme",
+		setLanguage: "settings:setLanguage",
 		openSubWindow: "app:openSubWindow",
 		setEditor: "settings:setEditor",
 		listEditors: "settings:listEditors",
@@ -931,6 +942,8 @@ export const IPC = {
 		settingsPane: "settings:pane",
 		/** The persisted theme mode changed (Settings › Appearance or the rail): glyph + hint follow. */
 		themeChanged: "settings:theme",
+		/** The effective UI locale changed (Settings › Appearance → Language, or the OS language). */
+		localeChanged: "settings:locale",
 		/** Sidebar listing rows: partial while a store sweep runs, then the final list. */
 		sessionsRows: "sessions:rows",
 		/** Search matches for one query: partial while the sweep runs, then final. */
@@ -1065,6 +1078,12 @@ export interface PiApi {
 	getSettings(): Promise<AppSettingsDTO>;
 	setTheme(theme: ThemeMode): Promise<void>;
 	/**
+	 * Change the UI language. Main resolves it ("system" → the OS language),
+	 * persists the preference, rebuilds the native menu and pushes the effective
+	 * locale to every window, which relabels in place — no reload.
+	 */
+	setLanguage(language: AppLanguage): Promise<void>;
+	/**
 	 * Open one of the modal sub windows (Settings / About) from the rail.
 	 * `pane` deep-links Settings to a nav entry ("Packages"); an open window
 	 * switches panes through `onSettingsPane` instead of reloading.
@@ -1192,6 +1211,8 @@ export interface PiApi {
 	onSettingsPane(cb: (pane: string) => void): () => void;
 	/** The theme mode changed anywhere (rail, ⌘⇧L, Settings): every window re-syncs. */
 	onThemeChanged(cb: (theme: ThemeMode) => void): () => void;
+	/** The effective locale changed: every window relabels in place and sets `<html lang dir>`. */
+	onLocaleChanged(cb: (locale: string) => void): () => void;
 	onPackagesLog(cb: (entry: PackageLogEntryDTO) => void): () => void;
 	/** An operation just started and reset the log — the panel empties itself. */
 	onPackagesLogClear(cb: () => void): () => void;

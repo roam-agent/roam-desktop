@@ -8,6 +8,8 @@
  * main.ts, so every command here is exactly the one the menu or a button fires.
  */
 
+import { t } from "../../shared/i18n/index.ts";
+
 export interface PaletteRow {
 	group: string;
 	/** Sprite id without the `i-` prefix. */
@@ -59,15 +61,15 @@ export class Palette {
 		const sheet = document.createElement("div");
 		sheet.className = "palette";
 		sheet.setAttribute("role", "dialog");
-		sheet.setAttribute("aria-label", "Command palette");
+		sheet.setAttribute("aria-label", t("palette.aria"));
 
 		const head = document.createElement("div");
 		head.className = "palette-head";
 		const input = document.createElement("input");
 		input.className = "palette-input";
 		input.type = "text";
-		input.placeholder = "Type a command or search a session…";
-		input.setAttribute("aria-label", "Command palette search");
+		input.placeholder = t("palette.placeholder");
+		input.setAttribute("aria-label", t("palette.searchAria"));
 		input.addEventListener("input", () => this.filter(input.value));
 		input.addEventListener("keydown", (event) => this.onKey(event));
 		head.append(svg("search"), input);
@@ -128,7 +130,7 @@ export class Palette {
 		if (this.visible.length === 0) {
 			const empty = document.createElement("div");
 			empty.className = "palette-empty";
-			empty.textContent = "Nothing matches.";
+			empty.textContent = t("palette.empty");
 			list.append(empty);
 			return;
 		}

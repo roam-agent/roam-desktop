@@ -30,6 +30,7 @@
  * the TabState and restored on tab switch.
  */
 
+import { onLocaleChange, t } from "../../shared/i18n/index.ts";
 import { MAX_ATTACHMENTS } from "../../shared/attachments.ts";
 import { basename, renderAttachChips } from "./attachment-chips.ts";
 import type {
@@ -53,14 +54,25 @@ const MAX_DND_SAVE_BYTES = 25 * 1024 * 1024;
 
 /** Shift+Tab cycles forward through this order (the SDK's canonical order). */
 export const PERMISSION_ORDER: PermissionMode[] = ["bypass", "acceptEdits", "auto", "plan"];
-/** Right-hand hints for the thinking menu, keyed by the SDK's level ids. */
-const THINKING_HINTS: Record<string, string> = {
-	off: "no reasoning",
-	minimal: "lightest",
-	low: "light",
-	medium: "balanced",
-	high: "slower",
-};
+/** Right-hand hints for the thinking menu, keyed by the SDK's level ids.
+ *  A function, not a table: a module-level label map would freeze whatever
+ *  language was active when the bundle loaded, and the menu is rebuilt per open. */
+function thinkingHint(level: string): string {
+	switch (level) {
+		case "off":
+			return t("comp.think.off");
+		case "minimal":
+			return t("comp.think.minimal");
+		case "low":
+			return t("comp.think.low");
+		case "medium":
+			return t("comp.think.medium");
+		case "high":
+			return t("comp.think.high");
+		default:
+			return "";
+	}
+}
 
 /** Row glyph per model family: fast Haiku gets the ⚡, OpenAI-style ids a
  *  cube, reasoning Claude models the spark. */
@@ -71,14 +83,23 @@ function modelGlyph(model: string): string {
 	return "sparkle";
 }
 
-export const PERMISSION_UI: Record<PermissionMode, { chip: string; hint: string }> = {
-	// Plain text glyphs — ⚡ and ⏸ would render as fixed-color emoji and
-	// ignore the chip's CSS tint.
-	bypass: { chip: "» bypass", hint: "every tool runs without asking" },
-	acceptEdits: { chip: "✓ accept edits", hint: "file edits run freely; shell and other tools ask first" },
-	auto: { chip: "◎ auto", hint: "in-project reads and edits run unattended; everything else is judged by the model" },
-	plan: { chip: "∥ plan mode", hint: "read-only research; changes are blocked" },
-};
+/** Chip label + one-line hint for a permission mode.
+ *  A function for the same reason as `thinkingHint`: the chip is read on every
+ *  locale change, so a frozen table would keep the old language. */
+export function permissionUi(mode: PermissionMode): { chip: string; hint: string } {
+	// Plain text glyphs in the catalogue — ⚡ and ⏸ would render as fixed-color
+	// emoji and ignore the chip's CSS tint.
+	switch (mode) {
+		case "acceptEdits":
+			return { chip: t("comp.perm.acceptEdits.chip"), hint: t("comp.perm.acceptEdits.hint") };
+		case "auto":
+			return { chip: t("comp.perm.auto.chip"), hint: t("comp.perm.auto.hint") };
+		case "plan":
+			return { chip: t("comp.perm.plan.chip"), hint: t("comp.perm.plan.hint") };
+		default:
+			return { chip: t("comp.perm.bypass.chip"), hint: t("comp.perm.bypass.hint") };
+	}
+}
 
 function fileToDataUrl(file: File): Promise<string> {
 	return new Promise((resolve, reject) => {
@@ -132,8 +153,8 @@ export class Composer {
 	 *  and never reach session.prompt(), so they are merged into the menu
 	 *  client-side (the SDK only lists the commands prompt() can execute). */
 	private static readonly BUILTIN_SLASH: CommandDTO[] = [
-		{ name: "compact", description: "Compact the context now (optional focus instructions)", source: "builtin" },
-		{ name: "export", description: "Export the session as a shareable .roam file (optional path)", source: "builtin" },
+		{ name: "compact", description: t("comp.slash.compact"), source: "builtin" },
+		{ name: "export", description: t("comp.slash.export"), source: "builtin" },
 	];
 	private lastTabId: string | null = null;
 	// Prompt-history recall (ArrowUp/ArrowDown in an empty or caret-at-start box).
@@ -185,26 +206,26 @@ export class Composer {
 		this.dialogs = dialogs;
 		this.textarea = document.createElement("textarea");
 		this.textarea.className = "composer-input";
-		this.textarea.placeholder = "Message pi… (Enter to send, Shift+Enter for newline, ! runs a command)";
-		this.textarea.title = "Enter to send · Shift+Enter for newline · ↑/↓ recall your earlier prompts · ! runs a shell command (Esc cancels it) · ⌥⌘C to jump here";
+		this.textarea.placeholder = t("comp.placeholder");
+		this.textarea.title = t("comp.placeholderHint");
 		// Fixed 3-line box; overflow scrolls inside the textarea (no autosize).
 		this.textarea.rows = 3;
 
 		this.attachButton = document.createElement("button");
 		this.attachButton.className = "composer-attach";
-		this.attachButton.title = "Attach files or folders";
+		this.attachButton.title = t("comp.attach");
 		this.attachButton.append(paperclipSvg());
 
 		this.sessionMenuBtn = document.createElement("button");
 		this.sessionMenuBtn.className = "composer-attach composer-session-menu";
 		this.sessionMenuBtn.textContent = "⋯";
-		this.sessionMenuBtn.title = "Session actions";
+		this.sessionMenuBtn.title = t("comp.sessionActions");
 		this.sessionMenuBtn.addEventListener("click", () => this.openSessionMenu(this.sessionMenuBtn));
 
 		this.editorBtn = document.createElement("button");
 		this.editorBtn.className = "composer-attach composer-editor-btn";
 		this.editorBtn.textContent = "✎";
-		this.editorBtn.title = "Open the draft in the external editor (⌘⌥E · pick it under Settings → Editors)";
+		this.editorBtn.title = t("comp.editor");
 		this.editorBtn.addEventListener("click", () => void this.editExternally());
 
 		// Transcript search lives in the chat pane, but its trigger sits with the
@@ -213,7 +234,7 @@ export class Composer {
 		this.searchBtn.className = "composer-attach composer-search-btn";
 		// Authored in glyph form only: tooltip.ts re-renders it as "Ctrl+F" on
 		// Windows/Linux, so the PC spelling must not be written out here too.
-		this.searchBtn.title = "Search messages in this session (⌘F)";
+		this.searchBtn.title = t("comp.search");
 		this.searchBtn.append(searchSvg());
 		this.searchBtn.addEventListener("click", () => {
 			const tab = store.active;
@@ -223,7 +244,7 @@ export class Composer {
 
 		this.button = document.createElement("button");
 		this.button.className = "composer-send";
-		this.button.textContent = "Send";
+		this.button.textContent = t("comp.send");
 
 		// Agent work-block visibility: thinking blocks and all tool activity.
 		// Hidden blocks are replaced by a "Running…" spinner while a turn streams.
@@ -232,8 +253,8 @@ export class Composer {
 		// The prototype's stacked-diamonds glyph: the work-block layer stack.
 		// Same 16px optical size as the attach/pencil/search glyphs beside it.
 		this.blocksBtn.append(icon("layers"));
-		this.blocksBtn.title = "Show or hide the agent's work blocks (thinking and tool activity) in the chat";
-		this.blocksBtn.setAttribute("aria-label", "Toggle work blocks");
+		this.blocksBtn.title = t("comp.blocksTitle");
+		this.blocksBtn.setAttribute("aria-label", t("comp.blocksAria"));
 		this.blocksBtn.addEventListener("click", () => this.toggleBlocks());
 
 		// Steer ⇄ Queue: the delivery mode for the NEXT message while a turn runs.
@@ -242,7 +263,7 @@ export class Composer {
 		this.deliverEl = document.createElement("div");
 		this.deliverEl.className = "deliver";
 		this.deliverEl.setAttribute("role", "radiogroup");
-		this.deliverEl.setAttribute("aria-label", "Delivery mode while the agent is working");
+		this.deliverEl.setAttribute("aria-label", t("comp.deliverMode"));
 		this.deliverEl.hidden = true;
 		for (const mode of ["steer", "followUp"] as const) {
 			const item = document.createElement("button");
@@ -250,11 +271,11 @@ export class Composer {
 			item.dataset.mode = mode === "steer" ? "steer" : "queue";
 			item.setAttribute("role", "radio");
 			item.setAttribute("aria-checked", mode === "steer" ? "true" : "false");
-			item.textContent = mode === "steer" ? "Steer" : "Queue";
+			item.textContent = mode === "steer" ? t("comp.steer") : t("comp.queue");
 			item.title =
 				mode === "steer"
-					? "Steer — the agent reads this at its next step"
-					: "Queue — delivered when this turn ends";
+					? t("comp.steerHint")
+					: t("comp.queueHint");
 			item.addEventListener("click", () => this.setSendMode(mode));
 			this.deliverButtons.push(item);
 			this.deliverEl.append(item);
@@ -263,11 +284,11 @@ export class Composer {
 		// Pending-message status: shows the mode for the next message and the
 		// number still queued; the ✕ drops them. Lives in the queue row above the
 		// box, not in either band — it reports the turn in flight, not the draft.
-		this.queueChip = this.chipButton("⇢", "Queue status", () => {
+		this.queueChip = this.chipButton("⇢", t("comp.queueStatus"), () => {
 			this.setSendMode(this.sendMode === "steer" ? "followUp" : "steer");
 		});
 		this.queueChip.hidden = true;
-		this.queueClearBtn = this.chipButton("✕", "Drop all queued messages", () => {
+		this.queueClearBtn = this.chipButton("✕", t("comp.queueClear"), () => {
 			const tabId = store.activeTabId;
 			if (tabId) void window.pi.clearQueue(tabId).catch((err) => this.showError(err));
 		});
@@ -392,6 +413,40 @@ export class Composer {
 			e.preventDefault();
 			this.cyclePermissionMode();
 		});
+		// A live language switch re-labels the chrome in place. `sync()` already owns
+		// every chip that carries state, so `relabel()` only redoes the labels set
+		// once here and then hands off to it.
+		onLocaleChange(() => this.relabel());
+	}
+
+	/**
+	 * Re-apply the labels the constructor set once, then let `sync()` redo the
+	 * stateful chips. Kept separate so nothing has to re-create the composer (and
+	 * lose the draft) to change language.
+	 */
+	relabel(): void {
+		this.textarea.title = t("comp.placeholderHint");
+		this.attachButton.title = t("comp.attach");
+		this.sessionMenuBtn.title = t("comp.sessionActions");
+		this.editorBtn.title = t("comp.editor");
+		this.searchBtn.title = t("comp.search");
+		this.blocksBtn.title = t("comp.blocksTitle");
+		this.blocksBtn.setAttribute("aria-label", t("comp.blocksAria"));
+		this.deliverEl.setAttribute("aria-label", t("comp.deliverMode"));
+		for (const item of this.deliverButtons) {
+			const steer = item.dataset.mode === "steer";
+			item.textContent = steer ? t("comp.steer") : t("comp.queue");
+			item.title = steer ? t("comp.steerHint") : t("comp.queueHint");
+		}
+		this.queueChip.title = t("comp.queueStatus");
+		this.queueClearBtn.title = t("comp.queueClear");
+		this.modelBtn.title = t("comp.modelPick");
+		this.thinkingBtn.title = t("comp.thinkingPick");
+		this.skillsBtn.title = t("comp.skillsPick");
+		this.compactBtn.title = t("comp.compactPick");
+		this.profileBtn.title = t("comp.profilePick");
+		this.dictate.relabel();
+		this.sync();
 	}
 
 	// ------------------------------------------------------------------
@@ -410,19 +465,19 @@ export class Composer {
 	private buildMeta(): HTMLElement {
 		const bar = document.createElement("div");
 		bar.className = "composer-meta";
-		this.modelBtn = this.chipButton("◈ Model", "Pick the session model", () => void this.pickModel().catch((err) => this.showError(err)));
-		this.thinkingBtn = this.chipButton("✦ Thinking", "Pick the thinking level", () => this.pickThinking());
+		this.modelBtn = this.chipButton(t("comp.modelChip"), t("comp.modelPick"), () => void this.pickModel().catch((err) => this.showError(err)));
+		this.thinkingBtn = this.chipButton(t("comp.thinkingChip"), t("comp.thinkingPick"), () => this.pickThinking());
 		const sep = document.createElement("span");
 		sep.className = "toolbar-sep";
 		const spacer = document.createElement("span");
 		spacer.className = "toolbar-spacer";
-		this.skillsBtn = this.chipButton("⌘ Skills", "Insert a /skill invocation", () => this.toggleSkills());
+		this.skillsBtn = this.chipButton(t("comp.skillsChip"), t("comp.skillsPick"), () => this.toggleSkills());
 		this.skillsBtn.classList.add("chip-skills");
 		// Compact is a slash command (`/compact`); keeping a dedicated chip in the
 		// quiet band would give a rare one-shot action the same weight as the model.
-		this.compactBtn = this.chipButton("⤓ Compact", "Compact the context now", () => void this.onCompact().catch((err) => this.showError(err)));
+		this.compactBtn = this.chipButton(t("comp.compactChip"), t("comp.compactPick"), () => void this.onCompact().catch((err) => this.showError(err)));
 		this.compactBtn.hidden = true;
-		this.profileBtn = this.chipButton("● profile", "Session profile — click to switch this tab's profile", () => this.pickProfile());
+		this.profileBtn = this.chipButton(t("comp.profileChip"), t("comp.profilePick"), () => this.pickProfile());
 		this.profileBtn.classList.add("chip-profile");
 		bar.append(this.profileBtn, this.permissionBtn, sep, this.modelBtn, this.thinkingBtn, this.skillsBtn, spacer);
 		// Last-exchange usage: in / cache-read / output tokens + cost.
@@ -462,7 +517,7 @@ export class Composer {
 		const tab = store.active;
 		if (!tab) return;
 		const menu = this.openChipMenu(this.profileBtn, 236);
-		const rows: HTMLElement[] = [this.chipHead("Session profile")];
+		const rows: HTMLElement[] = [this.chipHead(t("comp.profileHead"))];
 		const names = Object.keys(this.profiles.profiles ?? {}).sort((a, b) => a.localeCompare(b));
 		for (const name of names) {
 			rows.push(
@@ -477,7 +532,7 @@ export class Composer {
 				}),
 			);
 		}
-		if (names.length === 0) rows.push(this.chipLabel("No profiles configured."));
+		if (names.length === 0) rows.push(this.chipLabel(t("comp.noProfiles")));
 		menu.replaceChildren(...rows);
 	}
 
@@ -504,28 +559,28 @@ export class Composer {
 			}
 			menu.append(row);
 		};
-		item("Rename session…", () => actions.rename(tab));
-		item("Clone (branch copy, same history)", () => actions.clone(tab), {
+		item(t("comp.menu.rename"), () => actions.rename(tab));
+		item(t("comp.menu.clone"), () => actions.clone(tab), {
 			disabled: !persisted,
-			title: persisted ? "New transcript file with the full history" : "Available after the first assistant reply",
+			title: persisted ? t("comp.menu.cloneTip") : t("comp.menu.afterFirstReply"),
 		});
 		// A cowork tab has no folder to move to — the workspace it runs in is the
 		// point of the kind — so the row is disabled with the reason, rather than
 		// opening a Finder panel whose answer the host will refuse.
-		item("Change folder… (/cd)", () => actions.changeFolder(tab), {
+		item(t("comp.menu.cd"), () => actions.changeFolder(tab), {
 			disabled: tab.kind === "cowork",
-			title: tab.kind === "cowork" ? "A cowork tab works in its own scratch folder. Open a project tab to pick a folder." : undefined,
+			title: tab.kind === "cowork" ? t("comp.menu.cdCowork") : undefined,
 		});
-		item("Fork from message…", () => actions.forkMessage(tab));
-		item("Rewind to message…", () => actions.rewind(tab));
-		item("Export session… (/export)", () => actions.exportSession(tab), {
+		item(t("comp.menu.fork"), () => actions.forkMessage(tab));
+		item(t("comp.menu.rewind"), () => actions.rewind(tab));
+		item(t("comp.menu.export"), () => actions.exportSession(tab), {
 			disabled: !persisted,
-			title: persisted ? "Save this session as a .roam share file" : "Available after the first assistant reply",
+			title: persisted ? t("comp.menu.exportTip") : t("comp.menu.afterFirstReply"),
 		});
 		const sepRow = document.createElement("div");
 		sepRow.className = "profile-menu-sep";
 		menu.append(sepRow);
-		item("Create/improve AGENTS.md (/init)", () => actions.createAgentsMd(tab));
+		item(t("comp.menu.init"), () => actions.createAgentsMd(tab));
 		const rect = anchor.getBoundingClientRect();
 		menu.style.left = `${Math.min(rect.left, window.innerWidth - 280)}px`;
 		menu.style.bottom = `${window.innerHeight - rect.top + 4}px`;
@@ -547,11 +602,15 @@ export class Composer {
 		const menu = document.createElement("div");
 		menu.className = "profile-menu";
 		for (const mode of PERMISSION_ORDER) {
-			const ui = PERMISSION_UI[mode];
+			const ui = permissionUi(mode);
 			const row = document.createElement("div");
 			row.className = "profile-menu-item";
 			row.textContent = ui.chip;
-			row.title = `${ui.hint} (Switch: Shift+Tab; in chat: /permissions ${mode === "acceptEdits" ? "accept-edits" : mode})`;
+			row.title = t("comp.permMenuTip", {
+				chip: ui.chip,
+				hint: ui.hint,
+				mode: mode === "acceptEdits" ? "accept-edits" : mode,
+			});
 			if (mode === tab.permissionMode) row.classList.add("profile-menu-checked");
 			row.addEventListener("click", () => {
 				menu.remove();
@@ -690,8 +749,8 @@ export class Composer {
 		const tab = store.active;
 		if (!tab) return;
 		const menu = this.openChipMenu(this.modelBtn, 288);
-		const loading = this.chipLabel("Loading models…");
-		menu.append(this.chipHead("Available models"), loading);
+		const loading = this.chipLabel(t("comp.modelsLoading"));
+		menu.append(this.chipHead(t("model.available")), loading);
 		let models: ModelRefDTO[];
 		try {
 			models = await window.pi.listModels(tab.tabId);
@@ -702,7 +761,7 @@ export class Composer {
 		}
 		// The menu may have been dismissed while the SDK was answering.
 		if (this.chipMenu !== menu) return;
-		const rows: HTMLElement[] = [this.chipHead("Available models")];
+		const rows: HTMLElement[] = [this.chipHead(t("model.available"))];
 		let provider = "";
 		for (const model of models) {
 			// Refs are "<provider>/<model>"; the provider is the group caption,
@@ -726,11 +785,11 @@ export class Composer {
 				}),
 			);
 		}
-		if (models.length === 0) rows.push(this.chipLabel("No models for this profile."));
+		if (models.length === 0) rows.push(this.chipLabel(t("comp.noProfileModels")));
 		rows.push(
 			this.chipSeparator(),
-			this.chipRow({ iconName: "bolt", label: "Cycle to the next model", run: () => void this.chooseModel(tab, "") }),
-			this.chipRow({ iconName: "gear", label: "Manage models…", run: () => void window.pi.openSubWindow("settings") }),
+			this.chipRow({ iconName: "bolt", label: t("comp.modelCycle"), run: () => void this.chooseModel(tab, "") }),
+			this.chipRow({ iconName: "gear", label: t("comp.manageModels"), run: () => void window.pi.openSubWindow("settings") }),
 		);
 		menu.replaceChildren(...rows);
 	}
@@ -749,18 +808,18 @@ export class Composer {
 		const tab = store.active;
 		const levels = tab?.meta?.availableThinkingLevels ?? [];
 		if (!tab || levels.length === 0) {
-			this.dialogs.notify("No thinking levels available for the current model.", "info");
+			this.dialogs.notify(t("comp.noThinking"), "info");
 			return;
 		}
 		const current = tab.meta?.thinkingLevel;
 		const menu = this.openChipMenu(this.thinkingBtn, 262);
-		const rows: HTMLElement[] = [this.chipHead("Thinking level")];
+		const rows: HTMLElement[] = [this.chipHead(t("comp.thinkingLevel"))];
 		for (const level of levels) {
 			rows.push(
 				this.chipRow({
 					iconName: level === "off" ? "dot" : level === "high" ? "layers" : "bot",
 					label: level,
-					hint: THINKING_HINTS[level] ?? "",
+					hint: thinkingHint(level),
 					checked: level === current,
 					run: () => void this.chooseThinking(tab, level),
 				}),
@@ -768,7 +827,7 @@ export class Composer {
 		}
 		rows.push(
 			this.chipSeparator(),
-			this.chipRow({ iconName: "info", label: "Thinking stays folded", hint: "after a turn", disabled: true }),
+			this.chipRow({ iconName: "info", label: t("comp.thinkingFolded"), hint: t("comp.thinkingFoldedSub"), disabled: true }),
 		);
 		menu.replaceChildren(...rows);
 	}
@@ -788,7 +847,7 @@ export class Composer {
 		if (!tab) return;
 		const popover = document.createElement("div");
 		popover.className = "skill-pop";
-		popover.textContent = "Loading skills…";
+		popover.textContent = t("comp.skillsLoading");
 		// A row click must not blur-lose the textarea caret before the insert.
 		popover.addEventListener("mousedown", (e) => e.preventDefault());
 		const rect = this.skillsBtn.getBoundingClientRect();
@@ -818,7 +877,7 @@ export class Composer {
 
 	private renderSkills(skills: SkillDTO[], popover: HTMLElement): void {
 		if (skills.length === 0) {
-			popover.replaceChildren(this.skillRow("(no skills found — add SKILL.md under <agentDir>/skills or .pi/skills)", "", () => {}));
+			popover.replaceChildren(this.skillRow(t("comp.noSkills"), "", () => {}));
 			return;
 		}
 		popover.replaceChildren(
@@ -903,9 +962,9 @@ export class Composer {
 			return;
 		}
 		const instructions = await this.dialogs.promptLocal(
-			"Compact the context now",
+			t("comp.compactPick"),
 			"",
-			"Optional focus instructions — leave empty to skip",
+			t("comp.compactFocus"),
 		);
 		if (instructions === undefined) return;
 		await this.runCompact(instructions || undefined);
@@ -964,19 +1023,19 @@ export class Composer {
 		this.queueClearBtn.hidden = !show;
 		this.queueRow.hidden = !show;
 		if (!show || !active) return;
-		const modeLabel = this.sendMode === "steer" ? "steer" : "follow-up";
-		this.queueChip.textContent = `⇢ ${queued} queued`;
+		const modeLabel = this.sendMode === "steer" ? t("comp.steerLabel") : t("comp.followUpLabel");
+		this.queueChip.textContent = `⇢ ${t("comp.queuedChip", { count: queued })}`;
 		const lines: string[] = [];
-		for (const text of steering) lines.push(`Steering: ${text}`);
-		for (const text of followUp) lines.push(`Follow-up: ${text}`);
+		for (const text of steering) lines.push(`${t("comp.steerLine")}: ${text}`);
+		for (const text of followUp) lines.push(`${t("comp.followUpLine")}: ${text}`);
 		// Honest about *when* the next send runs: steering waits for a turn
 		// boundary (far away behind long tool loops), follow-up waits for the
 		// agent to stop (may never come during an endless tool loop).
 		const when =
 			this.sendMode === "steer"
-				? "interrupts at the next turn boundary"
-				: "runs only after the agent stops (a long tool loop delays it)";
-		this.queueChip.title = `${queued} pending · next sends as ${modeLabel} and ${when}${lines.length ? `\n\n${lines.join("\n")}` : ""}`;
+				? t("comp.steerSub")
+				: t("comp.queueSub");
+		this.queueChip.title = `${t("comp.queueTip", { count: queued, mode: modeLabel, when })}${lines.length ? `\n\n${lines.join("\n")}` : ""}`;
 	}
 
 	/** Usage of the most recent finalized assistant exchange, if any. */
@@ -1048,7 +1107,7 @@ export class Composer {
 			if (files.length === 0) return; // plain-text paste flows normally
 			e.preventDefault();
 			if (!store.active) {
-				this.dialogs.notify("Open a chat tab before attaching files.", "info");
+				this.dialogs.notify(t("comp.attachNoTab"), "info");
 				return;
 			}
 			for (const file of files) void this.attachPayload(file);
@@ -1085,7 +1144,7 @@ export class Composer {
 			dragDepth = 0;
 			this.box.classList.remove("composer-drop-active");
 			if (!store.active) {
-				this.dialogs.notify("Open a chat tab before attaching files.", "info");
+				this.dialogs.notify(t("comp.attachNoTab"), "info");
 				return;
 			}
 			for (const file of [...e.dataTransfer.files]) void this.attachPayload(file);
@@ -1112,14 +1171,17 @@ export class Composer {
 			// No path (browser image, clipboard payload) — persist the bytes.
 		}
 		if (file.size > MAX_DND_SAVE_BYTES) {
-			this.dialogs.notify(`"${file.name}" is too large to attach (max ${Math.round(MAX_DND_SAVE_BYTES / (1024 * 1024))} MB).`, "error");
+			this.dialogs.notify(
+				t("comp.tooLarge", { name: file.name, max: Math.round(MAX_DND_SAVE_BYTES / (1024 * 1024)) }),
+				"error",
+			);
 			return;
 		}
 		try {
 			const dataUrl = await fileToDataUrl(file);
 			this.addAttachment(await window.pi.saveAttachment(file.name, dataUrl));
 		} catch (err) {
-			this.dialogs.notify(`Could not attach "${file.name}": ${String((err as Error).message ?? err)}`, "error");
+			this.dialogs.notify(`${t("comp.attachFailed", { name: file.name })}: ${String((err as Error).message ?? err)}`, "error");
 		}
 	}
 
@@ -1275,7 +1337,7 @@ export class Composer {
 			const tab = store.active;
 			// Same gate as the ⋯ row: there is no transcript file to dump yet.
 			if (tab && tab.meta?.persisted !== true) {
-				this.dialogs.notify("Export needs a stored transcript — available after the first assistant reply.", "info");
+				this.dialogs.notify(t("comp.exportNeedsTranscript"), "info");
 				return;
 			}
 			this.textarea.value = "";
@@ -1295,11 +1357,11 @@ export class Composer {
 			const command = text.slice(excludeFromContext ? 2 : 1).trim();
 			if (command) {
 				if (this.attachments.length > 0 || this.folderPaths.size > 0) {
-					this.dialogs.notify("Remove the attachments first to run a shell command (!)", "error");
+					this.dialogs.notify(t("comp.bashHasAttachments"), "error");
 					return;
 				}
 				if (store.hasRunningBash(store.activeTabId)) {
-					this.dialogs.notify("A command is already running — Esc cancels it", "error");
+					this.dialogs.notify(t("comp.bashRunning"), "error");
 					return;
 				}
 				this.textarea.value = "";
@@ -1347,17 +1409,20 @@ export class Composer {
 		this.sessionMenuBtn.disabled = !ready;
 		if (active?.streaming) {
 			this.button.textContent = "■";
-			this.button.title = "Stop this turn (Esc)";
+			this.button.title = t("comp.stopTip");
 			this.button.classList.add("composer-stop");
 		} else {
 			this.button.textContent = "↑";
-			this.button.title = "Send (Enter)";
+			this.button.title = t("comp.sendTip");
 			this.button.classList.remove("composer-stop");
 		}
 		if (active) {
 			// A cowork tab has no CWD to name — its workspace is a scratch folder
 			// Roam made, not the user's choice, so the prompt names the kind instead.
-			this.textarea.placeholder = active.kind === "cowork" ? "Message pi… (cowork)" : `Message pi… (${active.cwd})`;
+			this.textarea.placeholder =
+				active.kind === "cowork"
+					? t("comp.placeholderCowork")
+					: t("comp.placeholderProject", { cwd: active.cwd });
 		}
 		this.syncToolbar(active);
 		// Per-tab chatbox: park the leaving tab's draft, restore the entering
@@ -1401,31 +1466,31 @@ export class Composer {
 		// create), so it shows from the first moment — no session required.
 		// The session profile lives here now, not on the tab pill.
 		this.profileBtn.hidden = !active;
-		this.profileBtn.textContent = `● ${active?.profileName ?? "profile"} ▾`;
+		this.profileBtn.textContent = `● ${active?.profileName ?? t("comp.profileFallback")} ▾`;
 		this.profileBtn.title = active?.profileName
 			? `Session profile: ${active.profileName} — click to switch this tab's profile`
-			: "Session profile";
+			: t("comp.profileHead");
 		this.profileBtn.disabled = !active;
 		this.permissionBtn.hidden = !active;
 		const mode = active?.permissionMode ?? "bypass";
-		const permissionUi = PERMISSION_UI[mode];
-		this.permissionBtn.textContent = `${permissionUi.chip} ▾`;
-		this.permissionBtn.title = `${permissionUi.chip} — ${permissionUi.hint} (Shift+Tab cycles)`;
+		const perm = permissionUi(mode);
+		this.permissionBtn.textContent = `${perm.chip} ▾`;
+		this.permissionBtn.title = t("comp.permChipTip", { chip: perm.chip, hint: perm.hint });
 		this.permissionBtn.classList.toggle("permission-acceptEdits", mode === "acceptEdits");
 		this.permissionBtn.classList.toggle("permission-auto", mode === "auto");
 		this.permissionBtn.classList.toggle("permission-plan", mode === "plan");
 		const model = active?.meta?.model;
-		this.modelBtn.textContent = `◈ ${model ? shortModel(model) : "Model"}`;
-		this.modelBtn.title = model ? `Model — ${model}` : "Pick the session model";
+		this.modelBtn.textContent = `◈ ${model ? shortModel(model) : t("comp.modelFallback")}`;
+		this.modelBtn.title = model ? t("comp.modelTip", { model }) : t("comp.modelPick");
 		this.modelBtn.disabled = !active;
-		this.thinkingBtn.textContent = active?.meta ? `✦ ${active.meta.thinkingLevel}` : "✦ Thinking";
+		this.thinkingBtn.textContent = active?.meta ? `✦ ${active.meta.thinkingLevel}` : t("comp.thinkingChip");
 		this.thinkingBtn.disabled = !active;
 		this.skillsBtn.disabled = !active;
 		if (active?.compacting) {
-			this.compactBtn.textContent = "✕ Abort compaction";
+			this.compactBtn.textContent = t("comp.abortCompact");
 			this.compactBtn.classList.add("composer-chip-danger");
 		} else {
-			this.compactBtn.textContent = "⤓ Compact";
+			this.compactBtn.textContent = t("comp.compactChip");
 			this.compactBtn.classList.remove("composer-chip-danger");
 		}
 		this.compactBtn.disabled = !active;
@@ -1434,8 +1499,8 @@ export class Composer {
 		this.blocksBtn.classList.toggle("blocks-off", blocksHidden);
 		this.blocksBtn.setAttribute("aria-pressed", blocksHidden ? "false" : "true");
 		this.blocksBtn.title = blocksHidden
-			? "Thinking and tool blocks are hidden — click to show them (⌘⇧H)"
-			: "Hide thinking and tool blocks ⌘⇧H (a spinner shows while the agent runs)";
+			? t("comp.blocksHidden")
+			: t("comp.blocksShown");
 		this.blocksBtn.disabled = !active;
 		const usage = active?.meta?.contextUsage;
 		if (usage && usage.percent !== null) {
@@ -1449,7 +1514,7 @@ export class Composer {
 			this.ctxLabel.textContent = "—";
 			this.ctxFill.style.width = "0%";
 			this.ctxChip.classList.remove("ctx-chip-warn", "ctx-chip-danger");
-			this.ctxChip.title = "context usage unknown (send a message to measure)";
+			this.ctxChip.title = t("comp.ctxUnknown");
 		}
 		this.renderQueueStatus(active);
 		this.renderUsage(active);

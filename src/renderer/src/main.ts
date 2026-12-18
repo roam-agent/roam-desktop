@@ -6,11 +6,13 @@
 import type { EnsureResult, PermissionMode, SessionListItemDTO, TabKind, ThemeMode } from "../../shared/ipc-types.ts";
 import "../styles.css";
 import { ChatView } from "./chat-view.ts";
-import { Composer, PERMISSION_ORDER, PERMISSION_UI, type TabActions } from "./composer.ts";
+import { bootLocale } from "./i18n-boot.ts";
+import { Composer, PERMISSION_ORDER, permissionUi, type TabActions } from "./composer.ts";
 import { Dialogs } from "./dialogs.ts";
 import { clampFiletreeWidth, FileTree } from "./filetree.ts";
 import { formatKeyHints } from "./keyhints.ts";
 import { NewChatForm, type NewChatContext } from "./new-chat.ts";
+import { t, tn } from "../../shared/i18n/index.ts";
 import { Palette, type PaletteRow } from "./palette.ts";
 import { MessageSearch } from "./message-search.ts";
 import { Rail } from "./rail.ts";
@@ -20,6 +22,10 @@ import { TabsBar } from "./tabs.ts";
 import { installTooltip } from "./tooltip.ts";
 import { installInlineCodeCopy, installSelectionCopy, setCodeBaseDir } from "./markdown.ts";
 import { TodoStrip } from "./todo-strip.ts";
+
+// Before anything paints or builds a row: the document's language, direction and
+// every `data-i18n` label, plus the live-switch subscription.
+bootLocale();
 
 const $ = <T extends HTMLElement>(selector: string): T => {
 	const node = document.querySelector<T>(selector);
@@ -46,7 +52,14 @@ async function defaultProfileName(): Promise<string | null> {
 
 // Visible text (a toast, not a `title`), so it is translated here — the
 // tooltip manager only covers hover hints.
-const NO_DEFAULT_PROFILE_MSG = formatKeyHints("No default profile — create one in Settings (⌘,) and click Set Default.");
+function noDefaultProfileMsg(): string {
+	return formatKeyHints(t("app.noDefaultProfile"));
+}
+
+/** The message of a thrown value, for the `{error}` slot of a notice. */
+function errText(err: unknown): string {
+	return String((err as Error | undefined)?.message ?? err);
+}
 
 /** Kind → (project only) folder picker → tab → session. Optional text becomes
  *  the first prompt. */
@@ -59,23 +72,23 @@ async function newTab(firstPrompt?: string): Promise<boolean> {
 	// rather than a bare list of names.
 	const kind = await dialogs.chooseLocal({
 		icon: "plus",
-		title: "New tab",
-		message: "Pick the kind first — it decides whether there is a folder to choose at all.",
-		confirmLabel: "Continue",
+		title: t("app.kindTitle"),
+		message: t("app.kindMessage"),
+		confirmLabel: t("app.kindContinue"),
 		items: [
 			{
 				id: "project",
-				label: "Project tab",
+				label: t("app.kindProject"),
 				icon: "folder",
-				description: "Works inside one folder. You pick the CWD next, and tools run there.",
-				hint: "Folder",
+				description: t("app.kindProjectDesc"),
+				hint: t("app.kindProjectHint"),
 			},
 			{
 				id: "cowork",
-				label: "Cowork tab",
+				label: t("app.kindCowork"),
 				icon: "sparkle",
-				description: "No CWD to choose. Roam gives the tab a scratch workspace of its own.",
-				hint: "No folder",
+				description: t("app.kindCoworkDesc"),
+				hint: t("app.kindCoworkHint"),
 			},
 		],
 	});
@@ -87,7 +100,7 @@ async function newTab(firstPrompt?: string): Promise<boolean> {
 		// the startup pane's profile card shows in cowork mode.
 		const [profileName, settings] = await Promise.all([defaultProfileName(), window.pi.getSettings()]);
 		if (!profileName) {
-			dialogs.notify(NO_DEFAULT_PROFILE_MSG, "error");
+			dialogs.notify(noDefaultProfileMsg(), "error");
 			return false;
 		}
 		try {
@@ -100,14 +113,14 @@ async function newTab(firstPrompt?: string): Promise<boolean> {
 				permission: settings.defaultPermissionMode,
 			});
 		} catch (err) {
-			dialogs.notify(`Failed to start session: ${String((err as Error).message ?? err)}`, "error");
+			dialogs.notify(t("app.startFailed", { error: errText(err) }), "error");
 			return false;
 		}
 		return true;
 	}
 	// macOS native open panels ignore the dialog title, so the reason for the
 	// pick lives in a toast under the sheet (see main pickDirectory title too).
-	dialogs.notify("Select a folder for CWD — the chat will work inside it.", "info", 12000);
+	dialogs.notify(t("app.pickCwd"), "info", 12000);
 	// Cancelling the picker cancels the whole flow — silently reusing the live
 	// tab's cwd would spawn a duplicate session in that folder.
 	const dir = await window.pi.pickDirectory();
@@ -116,7 +129,7 @@ async function newTab(firstPrompt?: string): Promise<boolean> {
 	// session launched there) beats the stored default.
 	const profileName = await resolveProfileForDir(dir);
 	if (!profileName) {
-		dialogs.notify(NO_DEFAULT_PROFILE_MSG, "error");
+		dialogs.notify(noDefaultProfileMsg(), "error");
 		return false;
 	}
 	const desc = await window.pi.createTab({ cwd: dir, profileName });
@@ -125,7 +138,7 @@ async function newTab(firstPrompt?: string): Promise<boolean> {
 		const result = await window.pi.ensureSession(tab.tabId);
 		store.applyEnsure(tab, result);
 	} catch (err) {
-		dialogs.notify(`Failed to start session: ${String((err as Error).message ?? err)}`, "error");
+		dialogs.notify(t("app.startFailed", { error: errText(err) }), "error");
 		return false;
 	}
 	if (firstPrompt) await sendPrompt(firstPrompt);
@@ -147,7 +160,7 @@ async function startSession(opts: {
 	const cowork = opts.kind === "cowork";
 	const profileName = opts.profile ?? (await resolveProfileForDir(opts.cwd));
 	if (!profileName) {
-		dialogs.notify(NO_DEFAULT_PROFILE_MSG, "error");
+		dialogs.notify(noDefaultProfileMsg(), "error");
 		return;
 	}
 	const desc = await window.pi.createTab(cowork ? { kind: "cowork", profileName } : { cwd: opts.cwd, profileName });
@@ -156,7 +169,7 @@ async function startSession(opts: {
 		const result = await window.pi.ensureSession(tab.tabId);
 		store.applyEnsure(tab, result);
 	} catch (err) {
-		dialogs.notify(`Failed to start session: ${String((err as Error).message ?? err)}`, "error");
+		dialogs.notify(t("app.startFailed", { error: errText(err) }), "error");
 		return;
 	}
 	const applied = await window.pi.setPermissionMode(tab.tabId, opts.permission as PermissionMode);
@@ -168,10 +181,7 @@ async function closeTab(tabId: string): Promise<void> {
 	// A running tab must be confirmed first: closing disposes the runtime,
 	// which aborts the in-flight turn.
 	if (store.tabs.get(tabId)?.streaming) {
-		const ok = await dialogs.confirmLocal(
-			"Close tab?",
-			"The agent is still running in this tab. Closing it will abort the current turn."
-		);
+		const ok = await dialogs.confirmLocal(t("app.closeRunningTitle"), t("app.closeRunningBody"));
 		if (!ok) return;
 	}
 	await window.pi.closeTab(tabId);
@@ -186,15 +196,13 @@ async function deleteHistorySession(item: SessionListItemDTO): Promise<void> {
 	const tabId = store.liveSessions.get(item.id);
 	const tab = tabId ? store.tabs.get(tabId) : undefined;
 	if (tab?.streaming || tab?.compacting) {
-		dialogs.notify("This session is still running — stop the agent before deleting it.", "error");
+		dialogs.notify(t("app.deleteRunning"), "error");
 		return;
 	}
-	const title = (item.name || item.firstMessage || "(empty session)").replace(/\s+/g, " ").trim();
+	const title = (item.name || item.firstMessage || t("app.emptySessionTitle")).replace(/\s+/g, " ").trim();
 	const ok = await dialogs.confirmLocal(
-		"Delete session?",
-		tabId
-			? `Delete "${title}"?\nThe open tab will be closed and the transcript removed permanently — this cannot be undone.`
-			: `Delete "${title}"?\nThe transcript file is removed permanently — this cannot be undone.`
+		t("app.deleteTitle"),
+		tabId ? t("app.deleteBodyOpen", { title }) : t("app.deleteBody", { title })
 	);
 	if (!ok) return;
 	if (tabId) {
@@ -205,7 +213,7 @@ async function deleteHistorySession(item: SessionListItemDTO): Promise<void> {
 	try {
 		await window.pi.deleteSession(item.path);
 	} catch (err) {
-		dialogs.notify(`Delete failed: ${String((err as Error).message ?? err)}`, "error");
+		dialogs.notify(t("app.deleteFailed", { error: errText(err) }), "error");
 		return;
 	}
 	await sidebarRef?.refresh();
@@ -228,12 +236,9 @@ async function restartAllSessions(): Promise<void> {
 	restartingSessions = true;
 	try {
 		const count = store.order.length;
-		const ok = await dialogs.confirmLocal(
-			"Restart sessions?",
-			`Packages changed. Restart ${count} open session${count === 1 ? "" : "s"} so the changes take effect?\nEach session resumes where it left off and drafts are kept; any running turn is aborted.`
-		);
+		const ok = await dialogs.confirmLocal(t("app.restartTitle"), tn("app.restartBody", count));
 		if (!ok) {
-			dialogs.notify("Package changes will take effect when a new session starts.", "info");
+			dialogs.notify(t("app.restartLater"), "info");
 			return;
 		}
 		// Park the visible tab's textarea into its TabState before capture — the
@@ -289,7 +294,7 @@ async function restartAllSessions(): Promise<void> {
 					}
 					// Keep the fresh tab (same cwd/profile/draft) so one bad
 					// transcript doesn't take the others down with it.
-					dialogs.notify(`Failed to resume session: ${String((err as Error).message ?? err)}`, "error");
+					dialogs.notify(t("app.resumeFailed", { error: errText(err) }), "error");
 				}
 			}
 			reopened[snap.index] = tab.tabId;
@@ -321,15 +326,18 @@ async function pickResumeFolder(
 	missingCwd: string,
 ): Promise<{ cwd: string; mode: "relocate" | "fork" } | null> {
 	const choice = await dialogs.selectLocal(
-		"Session folder not found",
+		t("app.folderMissingTitle"),
 		[
-			{ id: "continue", label: "Continue in a chosen folder… (the session moves there)" },
-			{ id: "fork", label: "Fork into a chosen folder… (new session ID, original kept)" },
+			{ id: "continue", label: t("app.folderMissingContinue") },
+			{ id: "fork", label: t("app.folderMissingFork") },
 		],
-		`Stored session working directory does not exist: ${missingCwd}`,
+		t("app.folderMissingBody", { cwd: missingCwd }),
 	);
 	if (!choice) return null;
-	const cwd = await window.pi.pickDirectory({ title: "Open session in", buttonLabel: "Open here" });
+	const cwd = await window.pi.pickDirectory({
+		title: t("app.openSessionTitle"),
+		buttonLabel: t("app.openHere"),
+	});
 	return cwd ? { cwd, mode: choice === "fork" ? "fork" : "relocate" } : null;
 }
 
@@ -355,7 +363,7 @@ async function resumeSession(
 	// can load any listed session.
 	const profileName = await resolveProfileForDir(target.cwd);
 	if (!profileName) {
-		dialogs.notify(NO_DEFAULT_PROFILE_MSG, "error");
+		dialogs.notify(noDefaultProfileMsg(), "error");
 		return "failed";
 	}
 	const desc = await window.pi.createTab({ cwd: target.cwd, profileName });
@@ -366,11 +374,11 @@ async function resumeSession(
 	} catch (err) {
 		store.removeTab(tab.tabId);
 		await window.pi.closeTab(tab.tabId);
-		dialogs.notify(`Failed to resume session: ${String((err as Error).message ?? err)}`, "error");
+		dialogs.notify(t("app.resumeFailed", { error: errText(err) }), "error");
 		return "failed";
 	}
-	if (target.mode === "fork") dialogs.notify(`Forked into ${target.cwd}.`, "info");
-	if (target.mode === "relocate") dialogs.notify(`Session moved to ${target.cwd}.`, "info");
+	if (target.mode === "fork") dialogs.notify(t("app.forkedInto", { cwd: target.cwd }), "info");
+	if (target.mode === "relocate") dialogs.notify(t("app.movedTo", { cwd: target.cwd }), "info");
 	return "opened";
 }
 
@@ -382,7 +390,7 @@ async function loadSession(): Promise<void> {
 		const result = await window.pi.importSession();
 		if (result.cancelled) return;
 		if (result.error) {
-			dialogs.notify(`Load failed: ${result.error}`, "error");
+			dialogs.notify(t("app.loadFailed", { error: result.error }), "error");
 			return;
 		}
 		if (!result.id || !result.cwd || !result.path) return;
@@ -390,10 +398,10 @@ async function loadSession(): Promise<void> {
 		sidebarRef?.refresh();
 		// A cancelled folder choice is not a failure: the archive is already in
 		// History, so the user can open it there when they know where it goes.
-		if (outcome === "opened") dialogs.notify("Session loaded and opened in a new tab.", "info");
-		if (outcome === "cancelled") dialogs.notify("Session added to History; not opened.", "info");
+		if (outcome === "opened") dialogs.notify(t("app.loadOpened"), "info");
+		if (outcome === "cancelled") dialogs.notify(t("app.loadUnopened"), "info");
 	} catch (err) {
-		dialogs.notify(`Load failed: ${String((err as Error).message ?? err)}`, "error");
+		dialogs.notify(t("app.loadFailed", { error: errText(err) }), "error");
 	}
 }
 
@@ -442,19 +450,19 @@ async function sendPrompt(text: string, attachments: string[] = [], mode?: "stee
 			// echo on the raw text; agent_end reconciliation flips it to dropped only
 			// if delivery truly never happens.
 			store.resolveEcho(tabId, echoId);
-			dialogs.notify(`Send uncertain: ${message}`, "error");
+			dialogs.notify(t("app.sendUncertain", { message }), "error");
 			return;
 		}
 		store.removeEcho(tabId, echoId);
 		composerRef?.restoreAttachments(attachments);
-		dialogs.notify(`Send failed: ${message}`, "error");
+		dialogs.notify(t("app.sendFailed", { message }), "error");
 	}
 }
 
 /** Apply the snapshot a session-replacing capability returns. */
 function applyCapability(tabId: string, result: EnsureResult, action: string): void {
 	if (result.cancelled) {
-		dialogs.notify(`${action}: cancelled.`, "info");
+		dialogs.notify(t("app.actionCancelled", { action }), "info");
 		return;
 	}
 	store.replaceSnapshot(tabId, result);
@@ -465,7 +473,7 @@ async function runCapability(tabId: string, action: string, fn: () => Promise<En
 	try {
 		applyCapability(tabId, await fn(), action);
 	} catch (err) {
-		dialogs.notify(`${action} failed: ${String((err as Error).message ?? err)}`, "error");
+		dialogs.notify(t("app.actionFailed", { action, error: errText(err) }), "error");
 	}
 }
 
@@ -514,14 +522,14 @@ function clipText(text: string, max: number): string {
 async function pickMessageTarget(tab: TabState, intent: MessagePickerIntent): Promise<string | undefined> {
 	const targets = await window.pi.listForkTargets(tab.tabId);
 	if (targets.length === 0) {
-		dialogs.notify("No user messages in this session yet.", "info");
+		dialogs.notify(t("app.noUserMessages"), "info");
 		return undefined;
 	}
 	const items = targets.map((target, index) => {
 		// A prompt is often several lines (a pasted stack trace, a bullet list):
 		// collapse it to one run of words before splitting it across the two lines.
 		const text = target.text.replace(/\s+/g, " ").trim();
-		const [head, tail] = splitPreview(text || "(empty message)", PICKER_NAME_CHARS);
+		const [head, tail] = splitPreview(text || t("app.emptyMessage"), PICKER_NAME_CHARS);
 		return {
 			id: target.entryId,
 			label: tail ? `${head}…` : head,
@@ -549,45 +557,44 @@ async function pickMessageTarget(tab: TabState, intent: MessagePickerIntent): Pr
 const tabActions: TabActions = {
 	rename(tab: TabState): void {
 		void (async () => {
-			const name = await dialogs.promptLocal("Session name", tab.meta?.sessionName ?? "", "e.g. refactor auth flow");
+			const name = await dialogs.promptLocal(t("app.sessionName"), tab.meta?.sessionName ?? "", t("app.sessionNamePlaceholder"));
 			if (name === undefined) return;
 			try {
 				await window.pi.renameSession(tab.tabId, name);
 			} catch (err) {
-				dialogs.notify(`Rename failed: ${String((err as Error).message ?? err)}`, "error");
+				dialogs.notify(t("app.renameFailed", { error: errText(err) }), "error");
 			}
 		})();
 	},
 	clone(tab: TabState): void {
-		void runCapability(tab.tabId, "Clone", () => window.pi.clone(tab.tabId));
+		void runCapability(tab.tabId, t("app.actClone"), () => window.pi.clone(tab.tabId));
 	},
 	changeFolder(tab: TabState): void {
 		// The workspace is the point of a cowork tab, and the host refuses /cd there
 		// anyway; asking for a folder first would only throw away the user's pick.
 		if (tab.kind === "cowork") {
-			dialogs.notify("No folder to change — a cowork tab works in its own scratch workspace. Open a project tab to pick one.", "info", 5000);
+			dialogs.notify(t("app.noFolderCowork"), "info", 5000);
 			return;
 		}
 		void (async () => {
 			const dir = await window.pi.pickDirectory();
 			if (!dir) return;
-			await runCapability(tab.tabId, "Change folder", () => window.pi.cd(tab.tabId, dir));
+			await runCapability(tab.tabId, t("app.actChangeFolder"), () => window.pi.cd(tab.tabId, dir));
 		})();
 	},
 	forkMessage(tab: TabState): void {
 		void (async () => {
 			try {
 				const entryId = await pickMessageTarget(tab, {
-					title: "Fork from a message",
+					title: t("app.forkCardTitle"),
 					icon: "fork",
-					message:
-						"This tab switches to a branch that ends just before the message you pick — that message comes back to the composer, ready to edit and send again. The original session stays in your history.",
-					confirmLabel: "Fork",
+					message: t("app.forkCardDesc"),
+					confirmLabel: t("app.forkCardConfirm"),
 				});
 				if (!entryId) return;
-				await runCapability(tab.tabId, "Fork", () => window.pi.forkFromMessage(tab.tabId, entryId));
+				await runCapability(tab.tabId, t("app.actFork"), () => window.pi.forkFromMessage(tab.tabId, entryId));
 			} catch (err) {
-				dialogs.notify(`Fork failed: ${String((err as Error).message ?? err)}`, "error");
+				dialogs.notify(t("app.forkFailed", { error: errText(err) }), "error");
 			}
 		})();
 	},
@@ -595,17 +602,21 @@ const tabActions: TabActions = {
 		void (async () => {
 			try {
 				const entryId = await pickMessageTarget(tab, {
-					title: "Rewind to a message",
+					title: t("app.rewindCardTitle"),
 					icon: "refresh",
-					message:
-						"The session goes back to just before the message you pick and everything after it is dropped. The message comes back to the composer, ready to edit and send again.",
-					confirmLabel: "Rewind",
+					message: t("app.rewindCardDesc"),
+					confirmLabel: t("app.rewindCardConfirm"),
 				});
 				if (!entryId) return;
-				const summarize = await dialogs.confirmLocal("Rewind session", "Summarize the dropped messages into a branch summary? (Cancel = rewind without summarizing)");
-				await runCapability(tab.tabId, "Rewind", () => window.pi.rewind(tab.tabId, entryId, summarize));
+				const summarize = await dialogs.confirmLocal(
+					t("app.rewindSummarizeTitle"),
+					t("app.rewindSummarizeBody"),
+				);
+				await runCapability(tab.tabId, t("app.actRewind"), () =>
+					window.pi.rewind(tab.tabId, entryId, summarize),
+				);
 			} catch (err) {
-				dialogs.notify(`Rewind failed: ${String((err as Error).message ?? err)}`, "error");
+				dialogs.notify(t("app.rewindFailed", { error: errText(err) }), "error");
 			}
 		})();
 	},
@@ -619,14 +630,14 @@ const tabActions: TabActions = {
 				const result = await window.pi.exportSession(tab.tabId, outputPath);
 				if (result.cancelled) return;
 				if (result.error) {
-					dialogs.notify(`Export failed: ${result.error}`, "error");
+					dialogs.notify(t("app.exportFailed", { error: result.error }), "error");
 					return;
 				}
 				// TUI parity (/export prints into the transcript): the confirmation
 				// is a chat notice with the dumped path as a copyable snippet.
 				store.addNotice(tab.tabId, `Exported session to \`${result.path}\``);
 			} catch (err) {
-				dialogs.notify(`Export failed: ${String((err as Error).message ?? err)}`, "error");
+				dialogs.notify(t("app.exportFailed", { error: errText(err) }), "error");
 			}
 		})();
 	},
@@ -740,12 +751,12 @@ function init(): void {
 		try {
 			const result = await window.pi.setTabProfile(tab.tabId, profileName);
 			tab.profileName = profileName; // before the "tabs" render inside
-			applyCapability(tab.tabId, result, "Profile switch");
-			dialogs.notify(`Tab switched to profile '${profileName}'.`, "info");
+			applyCapability(tab.tabId, result, t("app.actProfileSwitch"));
+			dialogs.notify(t("app.profileSwitched", { name: profileName }), "info");
 		} catch (err) {
 			tab.profileName = profileName; // main-side switch already landed
 			tabsBar.render();
-			dialogs.notify(`Switch to profile '${profileName}' failed: ${String((err as Error).message ?? err)}`, "error");
+			dialogs.notify(t("app.profileSwitchFailed", { name: profileName, error: errText(err) }), "error");
 		}
 		})();
 	};
@@ -772,34 +783,34 @@ function init(): void {
 	const palette = new Palette(document.body, () => {
 		const tab = store.activeTabId ? store.tabs.get(store.activeTabId) : undefined;
 		const rows: PaletteRow[] = [
-			{ group: "Start", icon: "plus", label: "New session", kbd: "⌘N", run: () => void newTab() },
-			{ group: "Session", icon: "search", label: "Search this session", kbd: "⌘F", run: () => messageSearch.open() },
+			{ group: t("palette.groupStart"), icon: "plus", label: t("palette.newTab"), kbd: "⌘N", run: () => void newTab() },
+			{ group: t("palette.groupSession"), icon: "search", label: t("palette.searchSession"), kbd: "⌘F", run: () => messageSearch.open() },
 			// A cowork tab's workspace is the point of the kind, so there is no folder
 			// to change: the row is absent instead of present-and-refused.
 			...(tab?.kind === "cowork"
 				? []
-				: [{ group: "Session", icon: "folder", label: "Change folder…", sub: "/cd", run: () => tab && tabActions.changeFolder(tab) }]),
-			{ group: "Session", icon: "fork", label: "Clone session", sub: "branch copy", run: () => tab && tabActions.clone(tab) },
-			{ group: "Session", icon: "fork", label: "Fork from message…", run: () => tab && tabActions.forkMessage(tab) },
-			{ group: "Session", icon: "fork", label: "Rewind to message…", run: () => tab && tabActions.rewind(tab) },
-			{ group: "Session", icon: "export", label: "Export session…", sub: "/export", run: () => tab && tabActions.exportSession(tab) },
-			{ group: "Session", icon: "import", label: "Load session…", run: () => void loadSession() },
-			{ group: "View", icon: "panel", label: "Toggle history", kbd: "⌘B", run: () => sidebar.toggle() },
+				: [{ group: t("palette.groupSession"), icon: "folder", label: t("palette.changeFolder"), sub: "/cd", run: () => tab && tabActions.changeFolder(tab) }]),
+			{ group: t("palette.groupSession"), icon: "fork", label: t("palette.cloneSession"), sub: t("palette.cloneSub"), run: () => tab && tabActions.clone(tab) },
+			{ group: t("palette.groupSession"), icon: "fork", label: t("palette.forkMessage"), run: () => tab && tabActions.forkMessage(tab) },
+			{ group: t("palette.groupSession"), icon: "fork", label: t("palette.rewind"), run: () => tab && tabActions.rewind(tab) },
+			{ group: t("palette.groupSession"), icon: "export", label: t("palette.exportSession"), sub: "/export", run: () => tab && tabActions.exportSession(tab) },
+			{ group: t("palette.groupSession"), icon: "import", label: t("palette.loadSession"), run: () => void loadSession() },
+			{ group: t("palette.groupView"), icon: "panel", label: t("palette.toggleHistory"), kbd: "⌘B", run: () => sidebar.toggle() },
 			// Same rule as /cd next to it: the Files panel browses the tab's folder, and
 			// a cowork tab has none, so the row is absent rather than dead.
 			...(tab?.kind === "cowork"
 				? []
-				: [{ group: "View", icon: "panel", label: "Toggle files", kbd: "⌘⌥B", run: () => fileTree.toggle() }]),
-			{ group: "View", icon: "dot", label: "Toggle work blocks", kbd: "⌘⇧H", run: () => composer.toggleBlocks() },
-			{ group: "View", icon: "sun", label: "Toggle theme", kbd: "⌘⇧L", run: () => toggleTheme() },
-			{ group: "View", icon: "search", label: "Search history", kbd: "⌘⇧F", run: () => sidebar.focusSearch() },
-			{ group: "Go", icon: "gear", label: "Settings…", kbd: "⌘,", run: () => void window.pi.openSubWindow("settings") },
-			{ group: "Go", icon: "cube", label: "Packages…", kbd: "⌘⇧P", run: () => void window.pi.openSubWindow("settings", "Packages") },
-			{ group: "Go", icon: "info", label: "About Roam", run: () => void window.pi.openSubWindow("about") },
+				: [{ group: t("palette.groupView"), icon: "panel", label: t("palette.toggleFiles"), kbd: "⌘⌥B", run: () => fileTree.toggle() }]),
+			{ group: t("palette.groupView"), icon: "dot", label: t("palette.toggleBlocks"), kbd: "⌘⇧H", run: () => composer.toggleBlocks() },
+			{ group: t("palette.groupView"), icon: "sun", label: t("palette.toggleTheme"), kbd: "⌘⇧L", run: () => toggleTheme() },
+			{ group: t("palette.groupView"), icon: "search", label: t("palette.searchHistory"), kbd: "⌘⇧F", run: () => sidebar.focusSearch() },
+			{ group: t("palette.groupGo"), icon: "gear", label: t("palette.settings"), kbd: "⌘,", run: () => void window.pi.openSubWindow("settings") },
+			{ group: t("palette.groupGo"), icon: "cube", label: t("palette.packages"), kbd: "⌘⇧P", run: () => void window.pi.openSubWindow("settings", "Packages") },
+			{ group: t("palette.groupGo"), icon: "info", label: t("palette.about"), run: () => void window.pi.openSubWindow("about") },
 		];
 		for (const item of store.history.slice(0, 6)) {
 			rows.push({
-				group: "History",
+				group: t("palette.groupHistory"),
 				icon: "import",
 				label: item.name || item.cwd.split("/").pop() || item.cwd,
 				sub: item.cwd,
@@ -841,11 +852,10 @@ function init(): void {
 		},
 		profiles: profileEntries,
 		permissions: () =>
-			PERMISSION_ORDER.map((mode) => ({
-				mode,
-				label: PERMISSION_UI[mode].chip,
-				hint: PERMISSION_UI[mode].hint,
-			})),
+			PERMISSION_ORDER.map((mode) => {
+				const ui = permissionUi(mode);
+				return { mode, label: ui.chip, hint: ui.hint };
+			}),
 		start: (opts) => {
 			startupProfile = opts.profile;
 			startupPermission = opts.permission as PermissionMode;

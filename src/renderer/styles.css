@@ -32,6 +32,27 @@
 	--tc-term: #c4b5fd;
 	--tc-note: #93c5fd;
 	--tc-risk: #fcd34d;
+	/* Type: one UI stack, one mono stack, both carrying the script families
+	   this app can be *told* to speak (Settings → Appearance → Language), not
+	   just the ones the OS happens to hand us. Latin families come first so a
+	   Latin glyph always picks an SF/Segoe face; the CJK, Arabic and Devanagari
+	   names after them are reached only per character, which is what keeps
+	   Japanese text out of a Simplified Chinese face (Han unification) and
+	   stops a Hindi matra from being clipped by a Latin face's line box. */
+	--font-ui:
+		-apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial,
+		"PingFang SC", "PingFang TC", "Hiragino Sans", "Hiragino Kaku Gothic ProN",
+		"Apple SD Gothic Neo", "Malgun Gothic", "Microsoft YaHei", "Yu Gothic UI",
+		"Noto Sans CJK SC", "Noto Sans CJK TC", "Noto Sans CJK JP", "Noto Sans CJK KR",
+		"Noto Sans Arabic", "Geeza Pro", "Noto Sans Devanagari", "Kohinoor Devanagari",
+		sans-serif;
+	/* Mono keeps the CJK families in their *monospace* cut: a code block that
+	   falls back to a proportional CJK face loses its column alignment. */
+	--font-mono:
+		ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas,
+		"Liberation Mono", "Courier New", "Sarasa Mono SC", "Noto Sans Mono CJK SC",
+		"Noto Sans Mono CJK TC", "Noto Sans Mono CJK JP", "Noto Sans Mono CJK KR",
+		"Noto Sans Mono", monospace;
 	--radius: 10px;
 	--radius-sm: 7px;
 	/* --grad is the only saturated fill in the app: primary buttons, the send
@@ -102,8 +123,7 @@ body {
 	overflow: hidden;
 	background: var(--bg);
 	color: var(--text);
-	font-family:
-		-apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+	font-family: var(--font-ui);
 	font-size: 14px;
 }
 
@@ -147,7 +167,7 @@ body {
 	gap: 7px;
 	padding: 12px 0;
 	background: linear-gradient(180deg, rgba(12, 16, 26, 0.9), rgba(7, 9, 16, 0.94));
-	border-right: 1px solid var(--border);
+	border-inline-end: 1px solid var(--border);
 	-webkit-app-region: drag;
 }
 
@@ -242,7 +262,7 @@ body {
 #sidebar {
 	position: relative;
 	background: var(--bg-sidebar);
-	border-right: 1px solid var(--border);
+	border-inline-end: 1px solid var(--border);
 	overflow: hidden;
 	display: flex;
 	flex-direction: column;
@@ -443,8 +463,8 @@ body {
 }
 
 .sidebar-search-wrap > .ic {
-	margin-right: -20px;
-	margin-left: 7px;
+	margin-inline-end: -20px;
+	margin-inline-start: 7px;
 	pointer-events: none;
 	z-index: 1;
 }
@@ -468,7 +488,7 @@ body {
 /* Clear affordance overlaid on the input's right edge (negative margin pulls
    it back over the flex-grown input). Only visible while there is text. */
 .sidebar-search-clear {
-	margin-left: -22px;
+	margin-inline-start: -22px;
 	padding: 0 4px;
 	border: none;
 	background: none;
@@ -526,7 +546,7 @@ body {
    declared in the combined #app rules at the top of the file. */
 #sidebar.sidebar-collapsed {
 	background: transparent;
-	border-right: none;
+	border-inline-end: none;
 	padding-bottom: 0;
 	/* A 0-width track cannot contain the button — fixed (viewport-relative,
 	   below the 38px tab bar) + z-index so it paints above #main. */
@@ -582,7 +602,7 @@ body {
 #filetree {
 	position: relative;
 	background: var(--bg-sidebar);
-	border-left: 1px solid var(--border);
+	border-inline-start: 1px solid var(--border);
 	overflow: hidden;
 	display: flex;
 	flex-direction: column;
@@ -627,7 +647,7 @@ body {
 	gap: 7px;
 	flex: 1;
 	min-width: 0;
-	padding-left: 4px;
+	padding-inline-start: 4px;
 	font-size: 11.5px;
 	font-weight: 600;
 	color: var(--text);
@@ -647,7 +667,7 @@ body {
 	padding: 6px 9px 8px;
 	border-radius: 6px;
 	color: var(--text-faint);
-	font-family: ui-monospace, Menlo, Monaco, monospace;
+	font-family: var(--font-mono);
 	font-size: 10.5px;
 	line-height: 1.3;
 	overflow: hidden;
@@ -748,7 +768,7 @@ body {
 }
 
 .filetree-name {
-	font-family: ui-monospace, Menlo, Monaco, monospace;
+	font-family: var(--font-mono);
 	font-size: 11px;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -766,15 +786,15 @@ body {
 	border: 1px solid transparent;
 	background: none;
 	font: inherit;
-	text-align: left;
+	text-align: start;
 }
 
 /* One hairline rail per open level; the indent comes from the wrapper, so rows
    themselves stay flush and the hover wash spans the full row width. */
 .filetree-children {
-	margin-left: 13px;
-	padding-left: 3px;
-	border-left: 1px solid var(--border);
+	margin-inline-start: 13px;
+	padding-inline-start: 3px;
+	border-inline-start: 1px solid var(--border);
 }
 
 /* The ⌂ target: the same selection rectangle the history sidebar uses — a soft
@@ -791,7 +811,7 @@ body {
 	color: var(--text-faint);
 	font-size: 11px;
 	font-style: italic;
-	padding-left: 24px;
+	padding-inline-start: 24px;
 	cursor: default;
 }
 
@@ -816,7 +836,7 @@ body {
    only visible in the rail's Files toggle. */
 #filetree.filetree-collapsed {
 	background: transparent;
-	border-left: none;
+	border-inline-start: none;
 }
 
 /* ---------------- custom tooltip (tooltip.ts) ---------------- */
@@ -945,7 +965,7 @@ body {
 	align-self: center;
 	/* Flush right: the row's text block is the flexible part, so the tools
 	   line up down the list instead of following the title's length. */
-	margin-left: auto;
+	margin-inline-start: auto;
 	opacity: 0;
 }
 
@@ -1335,7 +1355,10 @@ body {
 .msg-user-bubble {
 	background: var(--bubble);
 	border: 1px solid var(--bubble-line);
-	border-radius: 16px 16px 5px 16px;
+	border-start-start-radius: 16px;
+	border-start-end-radius: 16px;
+	border-end-end-radius: 5px;
+	border-end-start-radius: 16px;
 	padding: 11px 14px;
 	max-width: 80%;
 	font-size: 13.5px;
@@ -1417,7 +1440,7 @@ body {
 }
 
 .msg-assistant + .msg-assistant .msg-assistant-col {
-	padding-left: 38px;
+	padding-inline-start: 38px;
 }
 
 /* …unless the row before it renders nothing at all. With work blocks hidden a
@@ -1437,7 +1460,7 @@ body {
 }
 
 .msg-assistant.msg-empty + .msg-assistant:not(.msg-empty) .msg-assistant-col {
-	padding-left: 0;
+	padding-inline-start: 0;
 }
 
 .ai-head {
@@ -1483,7 +1506,7 @@ body {
 .msg-queued-tag {
 	font-size: 10px;
 	opacity: 0.8;
-	margin-left: 8px;
+	margin-inline-start: 8px;
 	font-style: italic;
 	text-decoration: none; /* undo the dropped bubble's strike-through */
 	display: inline-block;
@@ -1615,11 +1638,11 @@ body {
 .md ul,
 .md ol {
 	margin: 0 0 10px;
-	padding-left: 22px;
+	padding-inline-start: 22px;
 }
 
 .md blockquote {
-	border-left: 3px solid var(--border);
+	border-inline-start: 3px solid var(--border);
 	margin: 0 0 10px;
 	padding: 2px 12px;
 	color: var(--text-dim);
@@ -1678,7 +1701,7 @@ body {
 	gap: 8px;
 	padding: 5px 10px;
 	border-bottom: 1px solid var(--border);
-	font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+	font-family: var(--font-mono);
 	font-size: 12px;
 }
 
@@ -1702,7 +1725,7 @@ body {
 }
 
 .bash-stop {
-	margin-left: auto;
+	margin-inline-start: auto;
 	border: 1px solid var(--border);
 	border-radius: 4px;
 	background: transparent;
@@ -1725,7 +1748,7 @@ body {
 	overflow-y: auto;
 	white-space: pre-wrap;
 	word-break: break-word;
-	font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+	font-family: var(--font-mono);
 	font-size: 12px;
 	line-height: 1.45;
 	color: var(--text);
@@ -1814,7 +1837,7 @@ body {
 
 .thinking-summary::after {
 	content: "\203a";
-	margin-left: auto;
+	margin-inline-start: auto;
 	color: var(--text-faint);
 	font-size: 13px;
 	transform: rotate(90deg);
@@ -1838,7 +1861,7 @@ body {
 	overflow: hidden;
 	white-space: nowrap;
 	text-overflow: ellipsis;
-	margin-right: 2px;
+	margin-inline-end: 2px;
 	color: var(--text-faint);
 	font-size: 12.5px;
 }
@@ -1929,7 +1952,7 @@ body {
 }
 
 .tool-meta {
-	margin-left: auto;
+	margin-inline-start: auto;
 	display: flex;
 	align-items: center;
 	gap: 7px;
@@ -1964,7 +1987,7 @@ body {
 .tool-status {
 	color: var(--text-faint);
 	font-size: 10px;
-	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-family: var(--font-mono);
 	letter-spacing: 0.02em;
 }
 
@@ -2095,7 +2118,7 @@ iframe.diagram-embed-html {
 }
 
 .diagram-open {
-	margin-left: auto;
+	margin-inline-start: auto;
 	font: inherit;
 	font-size: 11px;
 	color: var(--accent);
@@ -2136,7 +2159,7 @@ iframe.diagram-embed-html {
 
 .tc-name {
 	flex: 0 0 auto;
-	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-family: var(--font-mono);
 	color: var(--text-dim, #8a8f98);
 }
 
@@ -2151,7 +2174,7 @@ iframe.diagram-embed-html {
 
 .tc-source {
 	flex: 0 0 auto;
-	margin-left: auto;
+	margin-inline-start: auto;
 	color: var(--text-dim, #8a8f98);
 	white-space: nowrap;
 }
@@ -2175,7 +2198,7 @@ iframe.diagram-embed-html {
 }
 
 .tc-passage.tc-code {
-	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-family: var(--font-mono);
 	font-size: 12.5px;
 	line-height: 1.55;
 }
@@ -2205,7 +2228,7 @@ iframe.diagram-embed-html {
 }
 
 .tc-mark {
-	margin-left: 1px;
+	margin-inline-start: 1px;
 	font-size: 0.78em;
 	font-weight: 600;
 	color: var(--tc-term, #b48ef0);
@@ -2232,8 +2255,8 @@ iframe.diagram-embed-html {
 
 .tc-card {
 	--tc-kind: var(--tc-term, #b48ef0);
-	padding-left: 9px;
-	border-left: 2px solid color-mix(in srgb, var(--tc-kind) 55%, transparent);
+	padding-inline-start: 9px;
+	border-inline-start: 2px solid color-mix(in srgb, var(--tc-kind) 55%, transparent);
 	font-size: 12px;
 	line-height: 1.45;
 	color: var(--text-dim, #8a8f98);
@@ -2291,8 +2314,8 @@ iframe.diagram-embed-html {
 
 .tc-card-kind {
 	flex: 0 0 auto;
-	margin-left: auto;
-	padding-left: 6px;
+	margin-inline-start: auto;
+	padding-inline-start: 6px;
 	font-size: 9.5px;
 	letter-spacing: 0.08em;
 	text-transform: uppercase;
@@ -2500,7 +2523,7 @@ iframe.diagram-embed-html {
 	background: var(--bg-sidebar);
 	border: 1px solid var(--border);
 	border-radius: 6px;
-	font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+	font-family: var(--font-mono);
 	font-size: 12px;
 	max-height: 320px;
 	overflow: auto;
@@ -2517,7 +2540,7 @@ iframe.diagram-embed-html {
 .diff-ln {
 	flex: 0 0 auto;
 	min-width: 3ch;
-	text-align: right;
+	text-align: end;
 	color: var(--diff-ln);
 	user-select: none;
 }
@@ -3061,7 +3084,7 @@ iframe.diagram-embed-html {
 
 /* Round send disc (↑ / ■), pinned to the action band's right edge. */
 .composer-send {
-	margin-left: 6px;
+	margin-inline-start: 6px;
 	background: var(--grad);
 	color: #fff;
 	border: none;
@@ -3474,7 +3497,7 @@ iframe.diagram-embed-html {
 	border-radius: 10px;
 	color: inherit;
 	font: inherit;
-	text-align: left;
+	text-align: start;
 	min-width: 0;
 	cursor: pointer;
 	/* the positioning box for the picker the card opens */
@@ -3531,12 +3554,12 @@ iframe.diagram-embed-html {
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	font-family: ui-monospace, Menlo, monospace;
+	font-family: var(--font-mono);
 }
 
 .nc-ctx-chevron {
 	color: var(--text-faint);
-	margin-left: auto;
+	margin-inline-start: auto;
 	flex: none;
 	transition: transform var(--dur) var(--ease), color var(--dur) var(--ease);
 }
@@ -3650,7 +3673,7 @@ iframe.diagram-embed-html {
 	background: none;
 	color: var(--text-dim);
 	font: inherit;
-	text-align: left;
+	text-align: start;
 	cursor: pointer;
 }
 
@@ -3680,7 +3703,7 @@ iframe.diagram-embed-html {
 .palette-sub {
 	/* Sans, not monospace: a sub-line is prose ("branch copy", a cwd), and the
 	   mono face at 9.5px read as stray punctuation beside the row label. */
-	margin-left: 7px;
+	margin-inline-start: 7px;
 	color: var(--text-faint);
 	font-size: 10px;
 	white-space: nowrap;
@@ -3690,7 +3713,7 @@ iframe.diagram-embed-html {
 
 .palette-kbd {
 	flex: none;
-	margin-left: 8px;
+	margin-inline-start: 8px;
 	color: var(--text-faint);
 	font-size: 10px;
 	font-weight: 600;
@@ -3785,7 +3808,7 @@ iframe.diagram-embed-html {
 
 .dialog-plan-body ul,
 .dialog-plan-body ol {
-	padding-left: 22px;
+	padding-inline-start: 22px;
 }
 
 .dialog-plan-body code {
@@ -3836,7 +3859,7 @@ iframe.diagram-embed-html {
 	min-height: 0;
 	padding: 14px 12px 12px;
 	background: var(--bg-sidebar);
-	border-right: 1px solid var(--border);
+	border-inline-end: 1px solid var(--border);
 }
 
 .settings-nav-item {
@@ -3844,7 +3867,7 @@ iframe.diagram-embed-html {
 	border: none;
 	color: var(--text);
 	font-size: 13px;
-	text-align: left;
+	text-align: start;
 	padding: 7px 10px;
 	border-radius: 6px;
 	cursor: pointer;
@@ -4040,7 +4063,7 @@ iframe.diagram-embed-html {
 .editor-cmd-input {
 	flex: 1;
 	min-width: 0;
-	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-family: var(--font-mono);
 	font-size: 12px;
 }
 
@@ -4102,7 +4125,7 @@ iframe.diagram-embed-html {
 	border-radius: var(--radius);
 	color: var(--text);
 	font-size: 13px;
-	text-align: left;
+	text-align: start;
 	cursor: pointer;
 }
 
@@ -4139,7 +4162,7 @@ iframe.diagram-embed-html {
 	min-height: 18px;
 	margin-bottom: 10px;
 	font-size: 12px;
-	font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+	font-family: var(--font-mono);
 	color: var(--text-dim);
 	word-break: break-all;
 	/* The running op's Cancel button sits inline after its message. */
@@ -4207,7 +4230,7 @@ iframe.diagram-embed-html {
 
 .pkg-log-count {
 	/* Pushes Copy to the right edge. */
-	margin-right: auto;
+	margin-inline-end: auto;
 	font-size: 11px;
 	color: var(--text-dim);
 	font-variant-numeric: tabular-nums;
@@ -4230,7 +4253,7 @@ iframe.diagram-embed-html {
 	overflow-y: auto;
 	overscroll-behavior: contain;
 	padding: 6px 0;
-	font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+	font-family: var(--font-mono);
 	font-size: 11px;
 	line-height: 1.55;
 }
@@ -4328,7 +4351,7 @@ iframe.diagram-embed-html {
 }
 
 .pkg-row-source {
-	font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+	font-family: var(--font-mono);
 	font-size: 13px;
 	font-weight: 600;
 	word-break: break-all;
@@ -4617,7 +4640,7 @@ iframe.diagram-embed-html {
 .dialog-option {
 	display: block;
 	width: 100%;
-	text-align: left;
+	text-align: start;
 	background: var(--bg);
 	color: var(--text);
 	border: 1px solid var(--border);
@@ -4656,6 +4679,7 @@ iframe.diagram-embed-html {
 .dialog-buttons {
 	display: flex;
 	justify-content: flex-end;
+	flex-wrap: wrap;   /* German/French action labels run long; the box has a 340px floor */
 	gap: 8px;
 	margin-top: 12px;
 }
@@ -5036,18 +5060,19 @@ iframe.diagram-embed-html {
 }
 
 .model-field-input {
-	padding-right: 30px;
+	padding-inline-end: 30px;
 }
 
 .model-field-toggle {
 	position: absolute;
-	right: 1px;
+	inset-inline-end: 1px;
 	top: 1px;
 	bottom: 1px;
 	width: 26px;
 	border: none;
-	border-left: 1px solid var(--border);
-	border-radius: 0 5px 5px 0;
+	border-inline-start: 1px solid var(--border);
+	border-start-end-radius: 5px;
+	border-end-end-radius: 5px;
 	background: transparent;
 	color: var(--text-dim);
 	font-size: 11px;
@@ -5370,7 +5395,7 @@ iframe.diagram-embed-html {
 	align-items: center;
 	gap: 1px;
 	padding: 2px;
-	margin-left: 6px;
+	margin-inline-start: 6px;
 	border: 1px solid var(--border);
 	border-radius: 8px;
 	background: var(--bg-hover);
@@ -5632,7 +5657,7 @@ iframe.diagram-embed-html {
 }
 
 .todo-meta {
-	margin-left: auto;
+	margin-inline-start: auto;
 	color: var(--text-faint);
 	font-size: 10px;
 	font-variant-numeric: tabular-nums;
@@ -5755,7 +5780,7 @@ iframe.diagram-embed-html {
 	color: var(--text-dim);
 	font: inherit;
 	font-size: 12.5px;
-	text-align: left;
+	text-align: start;
 	cursor: default;
 }
 
@@ -5787,7 +5812,7 @@ iframe.diagram-embed-html {
 
 .cp-hint {
 	flex: none;
-	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-family: var(--font-mono);
 	font-size: 10px;
 	color: var(--text-faint);
 }
@@ -6077,7 +6102,7 @@ mark.msg-search-mark-current {
 }
 
 .mcp-path {
-	font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+	font-family: var(--font-mono);
 	word-break: break-all;
 }
 
@@ -6135,7 +6160,7 @@ mark.msg-search-mark-current {
 }
 
 .mcp-transport {
-	font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+	font-family: var(--font-mono);
 	font-size: 12px;
 	color: var(--text-dim);
 	white-space: nowrap;
@@ -6212,7 +6237,7 @@ mark.msg-search-mark-current {
 }
 
 .mcp-cred-key {
-	font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+	font-family: var(--font-mono);
 	word-break: break-all;
 }
 
@@ -6223,7 +6248,7 @@ mark.msg-search-mark-current {
 
 .mcp-json {
 	min-height: 240px;
-	font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+	font-family: var(--font-mono);
 	font-size: 12px;
 	line-height: 1.5;
 	tab-size: 2;
@@ -6278,7 +6303,7 @@ mark.msg-search-mark-current {
 	align-items: center;
 	gap: 7px;
 	margin-top: 7px;
-	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-family: var(--font-mono);
 	font-size: 11px;
 	color: var(--text-dim);
 }
@@ -6322,7 +6347,7 @@ mark.msg-search-mark-current {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-family: var(--font-mono);
 	font-size: 11px;
 	font-weight: 500;
 	color: var(--text);
@@ -6569,10 +6594,10 @@ mark.msg-search-mark-current {
 	flex: 1 1 auto;
 	min-width: 0;
 	padding: 2px 4px;
-	font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+	font-family: var(--font-mono);
 	font-size: 11px;
 	color: var(--text-dim);
-	text-align: left;
+	text-align: start;
 	background: transparent;
 	border: none;
 	border-radius: 4px;
@@ -6674,7 +6699,7 @@ mark.msg-search-mark-current {
 	font-family: inherit;
 	font-size: 13px;
 	color: var(--text);
-	text-align: left;
+	text-align: start;
 	background: transparent;
 	border: 1px solid transparent;
 	border-radius: 6px;
@@ -6816,9 +6841,9 @@ mark.msg-search-mark-current {
 .settings-nav { overflow-y: auto; padding: 12px 10px 0; }
 
 .sx-search-wrap { position: relative; flex: none; margin: 0 2px 12px; color: var(--text-faint); }
-.sx-search-wrap > .ic { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.sx-search-wrap > .ic { position: absolute; inset-inline-start: 9px; top: 50%; transform: translateY(-50%); pointer-events: none; }
 .sx-search {
-  width: 100%; height: 28px; padding: 0 9px 0 28px;
+  width: 100%; height: 28px; padding-block: 0; padding-inline: 28px 9px;
   border: 1px solid var(--border); border-radius: 8px;
   background: color-mix(in srgb, var(--bg) 55%, transparent);
   color: var(--text); font: inherit; font-size: 11.5px; outline: none;
@@ -6837,7 +6862,7 @@ mark.msg-search-mark-current {
 .sx-item {
   display: flex; align-items: center; gap: 9px; width: 100%; height: 30px; padding: 0 9px;
   border: 1px solid transparent; border-radius: 8px; background: none;
-  color: var(--text-dim); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+  color: var(--text-dim); font: inherit; font-size: 12px; text-align: start; cursor: pointer;
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
 .sx-item > .ic { flex: none; width: 14px; height: 14px; color: var(--text-faint); }
@@ -6863,8 +6888,8 @@ mark.msg-search-mark-current {
   margin-top: auto; padding: 11px 9px 12px; border-top: 1px solid var(--border);
   color: var(--text-faint); font-size: 10px; line-height: 1.6;
 }
-.sx-foot-dot { display: inline-block; width: 5px; height: 5px; margin-right: 5px; border-radius: 50%; background: color-mix(in srgb, var(--ok) 80%, transparent); vertical-align: 1px; }
-.sx-foot-path { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; color: var(--text-dim); }
+.sx-foot-dot { display: inline-block; width: 5px; height: 5px; margin-inline-end: 5px; border-radius: 50%; background: color-mix(in srgb, var(--ok) 80%, transparent); vertical-align: 1px; }
+.sx-foot-path { display: block; font-family: var(--font-mono); font-size: 9.5px; color: var(--text-dim); }
 
 .settings-content {
   background:
@@ -6888,7 +6913,7 @@ mark.msg-search-mark-current {
   display: flex; align-items: center; gap: 8px;
   margin: 0 0 11px; color: var(--text); font-size: 12px; font-weight: 600;
 }
-.sx-card-title .sx-card-note { margin-left: auto; color: var(--text-faint); font-size: 10px; font-weight: 400; }
+.sx-card-title .sx-card-note { margin-inline-start: auto; color: var(--text-faint); font-size: 10px; font-weight: 400; }
 .sx-card > .sx-seg { margin-bottom: 2px; }
 
 .sx-row { display: flex; align-items: center; gap: 16px; padding: 10px 0; }
@@ -6899,11 +6924,11 @@ mark.msg-search-mark-current {
 .sx-row-sub { margin-top: 2px; color: var(--text-dim); font-size: 10.5px; line-height: 1.55; }
 .sx-row-off { opacity: .42; pointer-events: none; }
 .sx-hint { margin: 9px 0 0; color: var(--text-faint); font-size: 10.5px; line-height: 1.6; }
-.sx-hint code, .sx-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; }
-.sx-kv { color: var(--text-dim); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.sx-hint code, .sx-mono { font-family: var(--font-mono); font-size: 10.5px; }
+.sx-kv { color: var(--text-dim); font-family: var(--font-mono); font-size: 10.5px; font-variant-numeric: tabular-nums; }
 .sx-kv-list { display: grid; gap: 7px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
 .sx-kv-row .sx-kv {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: end;
 }
 .sx-about-links { display: flex; gap: 7px; margin-top: 11px; }
 .sx-kv-row { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
@@ -6936,7 +6961,7 @@ mark.msg-search-mark-current {
   transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
 .sx-knob {
-  position: absolute; top: 1px; left: 1px; width: 15px; height: 15px; border-radius: 50%;
+  position: absolute; top: 1px; inset-inline-start: 1px; width: 15px; height: 15px; border-radius: 50%;
   background: var(--text-faint); transition: transform var(--dur) var(--ease), background var(--dur) var(--ease);
 }
 .sx-toggle-on { border-color: color-mix(in srgb, var(--accent) 65%, transparent); background: color-mix(in srgb, var(--accent) 30%, transparent); }
@@ -6948,7 +6973,7 @@ mark.msg-search-mark-current {
   -webkit-appearance: none; width: 13px; height: 13px; border-radius: 50%;
   background: var(--accent); border: 2px solid var(--bg); cursor: pointer;
 }
-.sx-range-val { min-width: 32px; text-align: right; color: var(--text); }
+.sx-range-val { min-width: 32px; text-align: end; color: var(--text); }
 
 .sx-btn {
   height: 28px; padding: 0 11px;
@@ -6987,7 +7012,7 @@ mark.msg-search-mark-current {
 .sx-opt {
   display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 9px 11px;
   border: 0; border-top: 1px solid var(--border); background: none;
-  color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  color: var(--text); font: inherit; text-align: start; cursor: pointer;
   transition: background var(--dur) var(--ease);
 }
 .sx-opt:first-child { border-top: 0; }
@@ -7054,7 +7079,7 @@ mark.msg-search-mark-current {
 .sx-models-empty { padding: 2px 0; color: var(--text-faint); font-size: 10.5px; }
 .sx-mrow { display: flex; align-items: center; gap: 8px; min-height: 27px; padding: 0 8px; border: 1px solid transparent; border-radius: 7px; background: color-mix(in srgb, var(--bg) 35%, transparent); cursor: pointer; }
 .sx-mrow:hover { border-color: var(--border); background: var(--bg-hover); }
-.sx-mrow-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--text-dim); }
+.sx-mrow-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 10.5px; color: var(--text-dim); }
 .sx-mrow-default { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .sx-mrow-default .sx-mrow-name { color: var(--text); }
 .sx-mrow-tag { color: var(--accent); font-size: 9px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
@@ -7082,7 +7107,7 @@ mark.msg-search-mark-current {
 .sx-pane-body .settings-caption { margin: 8px 0 0; color: var(--text-faint); font-size: 10px; line-height: 1.6; }
 .sx-pane-body .settings-empty { padding: 20px 16px; border: 1px dashed var(--border-strong); border-radius: 12px; color: var(--text-faint); font-size: 11px; text-align: center; }
 .sx-pane-body .model-field-toggle {
-  width: 24px; border-left: 0; color: var(--text-faint); font-size: 10px;
+  width: 24px; border-inline-start: 0; color: var(--text-faint); font-size: 10px;
 }
 .sx-pane-body .model-field-toggle:hover { color: var(--text); background: transparent; }
 .sx-pane-body .form-input {
@@ -7090,7 +7115,7 @@ mark.msg-search-mark-current {
   background: color-mix(in srgb, var(--bg) 55%, transparent); color: var(--text); font: inherit; font-size: 11.5px; outline: none;
 }
 .sx-pane-body .form-input:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
-.sx-pane-body textarea.form-input { height: auto; padding: 8px 9px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; line-height: 1.55; resize: vertical; }
+.sx-pane-body textarea.form-input { height: auto; padding: 8px 9px; font-family: var(--font-mono); font-size: 10.5px; line-height: 1.55; resize: vertical; }
 .sx-pane-body .form-error { margin: 6px 0 0; color: var(--danger); font-size: 10.5px; }
 .sx-pane-body .mcp-cwd { flex: 1; min-width: 190px; }
 .sx-pane-body .mcp-profile { width: 236px; }
@@ -7121,8 +7146,8 @@ mark.msg-search-mark-current {
 .sx-pane-body .mcp-row-off { opacity: .5; }
 .sx-pane-body .mcp-row-busy { opacity: .65; }
 .sx-pane-body .mcp-row-head { display: flex; align-items: center; gap: 8px; }
-.sx-pane-body .mcp-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; font-weight: 600; }
-.sx-pane-body .mcp-transport { overflow: hidden; color: var(--text-faint); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.sx-pane-body .mcp-name { font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; }
+.sx-pane-body .mcp-transport { overflow: hidden; color: var(--text-faint); font-family: var(--font-mono); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .sx-pane-body .mcp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .sx-pane-body .mcp-pill { padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-faint); font-size: 9px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
 .sx-pane-body .mcp-state-connected,
@@ -7138,13 +7163,13 @@ mark.msg-search-mark-current {
 .sx-pane-body .mcp-state-disconnected { color: var(--text-faint); }
 .sx-pane-body .mcp-creds { display: grid; gap: 6px; margin-top: 4px; }
 .sx-pane-body .mcp-cred { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--bg) 40%, transparent); font-size: 10.5px; }
-.sx-pane-body .mcp-cred-key { color: var(--text-faint); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; }
+.sx-pane-body .mcp-cred-key { color: var(--text-faint); font-family: var(--font-mono); font-size: 10px; }
 .sx-pane-body .mcp-errors { margin-top: 10px; padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); border-radius: 9px; background: color-mix(in srgb, var(--danger) 8%, transparent); color: var(--danger); font-size: 10.5px; line-height: 1.55; }
 .sx-pane-body .mcp-note { margin-top: 10px; }
 .sx-pane-body .mcp-paths { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; align-items: center; }
 .sx-pane-body .mcp-path {
   align-self: center;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--text-dim);
+  font-family: var(--font-mono); font-size: 10px; color: var(--text-dim);
 }
 .sx-pane-body .mcp-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sx-pane-body .mcp-mini-btn { height: 22px; padding: 0 9px; font-size: 10.5px; }
@@ -7278,7 +7303,7 @@ mark.msg-search-mark-current {
 	align-items: flex-start;
 	gap: 10px;
 	width: 100%;
-	text-align: left;
+	text-align: start;
 	padding: 10px 12px;
 	border: 1px solid var(--border);
 	border-radius: 10px;
@@ -7440,7 +7465,7 @@ mark.msg-search-mark-current {
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	margin-right: auto;
+	margin-inline-end: auto;
 	font-size: 11.5px;
 	color: var(--text-faint);
 	min-width: 0;
@@ -7460,3 +7485,65 @@ mark.msg-search-mark-current {
 	color: var(--text-faint);
 	opacity: 0.6;
 }
+
+/* ==================================================================
+   Language & direction
+   ==================================================================
+   The document carries `lang` and `dir` (applyDocumentLocale in
+   i18n-boot.ts), so these rules key off the *effective* locale rather than a
+   class the renderer has to remember to keep in sync. Nothing below is a
+   translation: it is what each script asks of type. */
+
+/* Micro-label tracking is a Latin device. These pill/eyebrow labels are set with
+   0.02–0.16em to open up small capitals; between two han or kana characters the
+   same value reads as a gap between two words, and Devanagari's headline
+   (शिरोरेखा) must stay continuous or the word looks cut. One rule because
+   tracking is wrong for *all* of them, and the pair of `:is()`s is what lets it
+   sit at the end of the file and still beat the single-class rules above.
+   Arabic is listed for the same reason: joined letters must not be spaced. */
+:is(
+	.sidebar-alpha, .sidebar-brand-sub, .sidebar-palette-kbd, .sidebar-group,
+	.tool-status, .tc-card-kind, .tc-unplaced-title, .tc-unplaced-kind,
+	.composer-session-menu, .nc-ctx-label, .palette-group, .palette-kbd,
+	.dialog-option-hint, .model-default-badge, .model-picker-head,
+	.cp-head, .cp-label, .ab-tag, .panel-row-state, .sx-group, .sx-tag,
+	.sx-badge, .sx-mrow-tag, .sx-pane-body .settings-section-title,
+	.sx-pane-body .mcp-pill, .dialog-box-ask .dialog-title, .ask-chip
+):is(:lang(zh-CN), :lang(zh-TW), :lang(ja), :lang(ko), :lang(hi), :lang(ar)) {
+	letter-spacing: normal;
+}
+
+/* Devanagari stacks matras above and below the base consonant and Arabic carries
+   vowel marks below it, so a pill that sizes itself from `line-height: 1` clips
+   both. The same list as above (these are exactly the short-line-height labels),
+   scoped to the two scripts that need the extra room — Latin and CJK keep their
+   tight pills. */
+:is(
+	.sidebar-alpha, .sidebar-brand-sub, .sidebar-palette-kbd, .sidebar-group,
+	.tool-status, .tc-card-kind, .tc-unplaced-title, .tc-unplaced-kind,
+	.composer-session-menu, .nc-ctx-label, .palette-group, .palette-kbd,
+	.dialog-option-hint, .model-default-badge, .model-picker-head,
+	.cp-head, .cp-label, .ab-tag, .panel-row-state, .sx-group, .sx-tag,
+	.sx-badge, .sx-mrow-tag, .sx-pane-body .settings-section-title,
+	.sx-pane-body .mcp-pill, .dialog-box-ask .dialog-title, .ask-chip
+):is(:lang(hi), :lang(ar)) {
+	line-height: 1.5;
+}
+
+/* Body copy needs no rule of its own: '.msg-assistant-body' already sets
+   'line-height: 1.74' on a 13.5px face, which is more room than matras and
+   Arabic descenders need — the tight boxes are the pills above, sized from
+   'line-height: 1'. A rule here could only tighten what it was meant to open. */
+
+/* The mirrored layout flips for free (logical properties + flexbox), but a
+   *displacement* is physical: both switches translate along +x, so in RTL the
+   knob has to travel the other way or it lands outside its track. */
+[dir="rtl"] .sx-toggle-on .sx-knob { transform: translateX(-15px); }
+[dir="rtl"] .panel-toggle:checked + .panel-switch-track::after { transform: translateX(-16px); }
+
+/* A disclosure chevron encodes a direction in its own path, and the sprite has no
+   mirrored twin: closed points at the inline start (so it turns 180° in RTL), and
+   open still points down — hence the second rule, which restates the shared
+   `rotate(90deg)` at RTL specificity so the first cannot rotate an open row. */
+[dir="rtl"] .filetree-caret .ic-filetree-chev { transform: rotate(180deg); }
+[dir="rtl"] .filetree-caret.open .ic-filetree-chev { transform: rotate(90deg); }

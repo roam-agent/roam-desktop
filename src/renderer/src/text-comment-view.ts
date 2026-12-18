@@ -16,6 +16,7 @@
 // several notes; only the first marker of the run is drawn (the others keep
 // their numbers and cards, matching the TUI's `overlapsWith` rule).
 import type { TextCommentCardDTO, TextCommentKind } from "../../shared/ipc-types.ts";
+import { t } from "../../shared/i18n/index.ts";
 
 /** Below this content width the notes stack under the passage instead of sitting beside it. */
 const SPLIT_MIN_WIDTH = 620;
@@ -189,7 +190,7 @@ function noteCard(place: TextCommentCardDTO["places"][number]): HTMLElement {
 		body.className = "tc-card-body";
 		body.textContent = place.body;
 		item.append(body);
-		item.title = "Click to show the whole comment";
+		item.title = t("tc.showWhole");
 		item.addEventListener("click", () => item.classList.toggle("tc-open"));
 	}
 	return item;
@@ -200,7 +201,7 @@ function unplacedSection(unplaced: TextCommentCardDTO["unplaced"]): HTMLElement 
 	section.className = "tc-unplaced";
 	const title = document.createElement("div");
 	title.className = "tc-unplaced-title";
-	title.textContent = "not shown";
+	title.textContent = t("tc.notShown");
 	section.append(title);
 	for (const entry of unplaced) {
 		const row = document.createElement("div");
@@ -210,7 +211,7 @@ function unplacedSection(unplaced: TextCommentCardDTO["unplaced"]): HTMLElement 
 		kind.textContent = entry.kind;
 		const anchor = document.createElement("span");
 		anchor.className = "tc-unplaced-anchor";
-		anchor.textContent = entry.anchor ? `“${entry.anchor}”` : "(empty anchor)";
+		anchor.textContent = entry.anchor ? `“${entry.anchor}”` : t("tc.emptyAnchor");
 		const reason = document.createElement("span");
 		reason.className = "tc-unplaced-reason";
 		reason.textContent = ` — ${entry.reason}`;

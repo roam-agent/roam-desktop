@@ -16,6 +16,7 @@ import { notify } from "./dialogs.ts";
 import { renderPanelCard } from "./panel-view.ts";
 import { icon } from "./icons.ts";
 import { store, type ChatItem, type TabState, type ToolBlock } from "./store.ts";
+import { onLocaleChange, t } from "../../shared/i18n/index.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
 	const node = document.createElement(tag);
@@ -297,12 +298,12 @@ function saveAs(path: string, btn: HTMLElement): void {
 			// it has no label in the first place.
 			const label = btn.querySelector(".save-label");
 			const glyph = btn.querySelector("svg.ic");
-			if (label instanceof HTMLElement) label.textContent = "Saved";
+			if (label instanceof HTMLElement) label.textContent = t("chat.saved");
 			const check = !label && glyph ? icon("check") : null;
 			if (glyph && check) glyph.replaceWith(check);
 			setTimeout(() => {
 				if (!btn.isConnected) return;
-				if (label instanceof HTMLElement) label.textContent = "Save as…";
+				if (label instanceof HTMLElement) label.textContent = t("chat.saveAs");
 				if (check?.isConnected) check.replaceWith(icon("export"));
 			}, 1200);
 		},
@@ -336,7 +337,7 @@ function attachmentSave(path: string, labelled: boolean): HTMLButtonElement {
 	btn.title = `Save a copy of ${path}`;
 	btn.setAttribute("aria-label", btn.title); // the glyph-only pill has no text
 	btn.append(icon("export"));
-	if (labelled) btn.append(el("span", "save-label", "Save as…"));
+	if (labelled) btn.append(el("span", "save-label", t("chat.saveAs")));
 	btn.addEventListener("click", (e) => {
 		e.stopPropagation(); // the chip's job is to open the file
 		saveAs(path, btn);
@@ -353,16 +354,16 @@ function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement 
 		// delivers it (state flips to "delivered" -> plain bubble at its
 		// transcript slot) or discards it (abort/clear -> "not delivered").
 		const state = item.queued.state;
-		const label = item.queued.mode === "steer" ? "steering" : "follow-up";
+		const label = t(item.queued.mode === "steer" ? "chat.steering" : "chat.followUp");
 		row.classList.add(state === "dropped" ? "msg-dropped" : "msg-queued");
 		const tag = el(
 			"span",
 			"msg-queued-tag",
 			state === "pending"
-				? `sending · ${label}`
+				? t("chat.tagSending", { mode: label })
 				: state === "queued"
-					? `queued · ${label}`
-					: "not delivered",
+					? t("chat.tagQueued", { mode: label })
+					: t("chat.notDelivered"),
 		);
 		// Say honestly *when* each mode gets its turn: steering is injected at
 		// the next turn boundary (which can be far away behind a long tool
@@ -372,14 +373,12 @@ function renderUserItem(item: Extract<ChatItem, { kind: "user" }>): HTMLElement 
 			// The main process still owns this send: it retries while the session is
 			// busy (auto-compaction refuses prompts mid-compact), so the queue not
 			// holding it yet means nothing worse than "still in flight".
-			tag.title = `Waiting for the session to accept this ${label} message (retried while it is busy)`;
+			tag.title = t("chat.pendingTip", { mode: label });
 		} else if (state === "queued") {
 			tag.title =
-				item.queued.mode === "steer"
-					? "Waiting for the next turn boundary to interrupt the run"
-					: "Waiting for the agent to stop before running (a long tool loop can delay this a lot)";
+				item.queued.mode === "steer" ? t("chat.steerTip") : t("chat.followUpTip");
 		} else {
-			tag.title = "The run ended or the queue was cleared before this was delivered";
+			tag.title = t("chat.droppedTip");
 		}
 		bubble.append(tag);
 	}
@@ -481,7 +480,9 @@ function renderTaskCard(task: TaskCompletionCardDTO, ts: number, toolFold?: Tool
 	cmd.title = task.command;
 	header.append(cmd);
 	const meta = el("span", "tool-meta");
-	meta.append(el("span", "tool-status", failed ? "failed" : `exit ${task.exitCode ?? "?"}`));
+	meta.append(
+		el("span", "tool-status", failed ? t("chat.failed") : t("chat.exitCode", { code: task.exitCode ?? "?" })),
+	);
 	meta.append(el("span", "tool-icon", failed ? "✗" : "✓"));
 	header.append(meta);
 	row.append(header);
@@ -501,7 +502,7 @@ function renderTaskCard(task: TaskCompletionCardDTO, ts: number, toolFold?: Tool
 	}
 
 	const body = el("div", "tool-body");
-	body.append(el("pre", "tool-pre tool-result", task.output || "(no output)"));
+	body.append(el("pre", "tool-pre tool-result", task.output || t("chat.noOutput")));
 	row.append(body);
 	return row;
 }
@@ -525,12 +526,12 @@ function renderBashItem(
 	header.append(el("span", "bash-prompt", item.excludeFromContext ? "!!" : "!"));
 	header.append(el("span", "bash-command", item.command));
 	if (item.excludeFromContext) {
-		header.append(el("span", "bash-flag", "· not in context"));
+		header.append(el("span", "bash-flag", t("chat.notInContext")));
 	}
 	if (item.running) {
-		header.append(el("span", "bash-hint", "running…"));
+		header.append(el("span", "bash-hint", t("chat.bashRunning")));
 		const stop = el("button", "bash-stop", "✕") as HTMLButtonElement;
-		stop.title = "Cancel this command";
+		stop.title = t("chat.bashCancel");
 		stop.addEventListener("click", () => {
 			stop.disabled = true;
 			void window.pi.abortBash(tab.tabId).catch(() => {
@@ -551,14 +552,22 @@ function renderBashItem(
 	}
 
 	if (item.running) {
-		block.append(el("div", "bash-footer", "“!” — shell command; Esc or ✕ to cancel"));
+		block.append(el("div", "bash-footer", t("chat.bashFooter")));
 	} else if (item.error) {
 		block.append(el("div", "bash-footer bash-error", item.error));
 	} else {
 		const parts: string[] = [];
-		if (item.cancelled) parts.push("cancelled");
-		else parts.push(item.exitCode === 0 ? "exit 0" : `exit ${item.exitCode ?? "?"}`);
-		if (item.truncated) parts.push(`truncated${item.fullOutputPath ? ` — full output: ${item.fullOutputPath}` : ""}`);
+		if (item.cancelled) parts.push(t("chat.cancelled"));
+		else
+			parts.push(
+				item.exitCode === 0 ? t("chat.exitOk") : t("chat.exitCode", { code: item.exitCode ?? "?" }),
+			);
+		if (item.truncated)
+			parts.push(
+				item.fullOutputPath
+					? t("chat.truncatedFull", { path: item.fullOutputPath })
+					: t("chat.truncated"),
+			);
 		const footer = el("div", `bash-footer${item.exitCode === 0 && !item.cancelled ? "" : " bash-error"}`);
 		footer.textContent = parts.join(" · ");
 		block.append(footer);
@@ -661,7 +670,7 @@ function renderRunningIndicator(): HTMLElement {
 	// so the tail line and the rows above it read as one running turn.
 	const spinner = icon("refresh", "sm", "spin");
 	spinner.classList.add("chat-running-spinner");
-	row.append(spinner, el("span", "chat-running-label", "Running…"));
+	row.append(spinner, el("span", "chat-running-label", t("chat.running")));
 	return row;
 }
 
@@ -766,7 +775,7 @@ function renderAssistantBlocks(
 				// preview collapses every newline, so a long block cannot turn the
 				// summary row into a paragraph — the open block keeps the full text.
 				const summary = el("summary", "thinking-summary");
-				summary.append(el("span", "thinking-label", "Thinking"));
+				summary.append(el("span", "thinking-label", t("chat.thinking")));
 				const preview = block.thinking.replace(/\s+/g, " ").trim();
 				if (preview) summary.append(el("span", "thinking-preview", preview));
 				details.append(summary);
@@ -813,7 +822,7 @@ function renderAssistantBlocks(
 				break;
 			}
 			case "image":
-				container.append(el("div", "msg-image-placeholder", "[image]"));
+				container.append(el("div", "msg-image-placeholder", t("chat.imagePlaceholder")));
 				break;
 		}
 	}
@@ -904,7 +913,7 @@ function editArgsDiff(args: Record<string, unknown>): string | undefined {
 		for (const line of newText.split("\n")) out.push(`+ ${line}`);
 	}
 	const CAP = 400;
-	if (out.length > CAP) return [...out.slice(0, CAP), "… [diff truncated]"].join("\n");
+	if (out.length > CAP) return [...out.slice(0, CAP), t("chat.diffTruncated")].join("\n");
 	return out.join("\n");
 }
 
@@ -934,17 +943,17 @@ function findToolCallArgs(tab: TabState, toolCallId: string): Record<string, unk
 
 function renderToolResultItem(tab: TabState, message: ChatMessageDTO): HTMLElement {
 	const row = el("div", "msg msg-toolresult");
-	const name = message.toolName ?? "tool result";
+	const name = message.toolName ?? t("chat.toolResult");
 	const args = findToolCallArgs(tab, message.toolCallId ?? "");
 	const path = typeof args?.file_path === "string" ? args.file_path : typeof args?.path === "string" ? args.path : "";
 	// Colorful diff instead of the raw JSON/text preview for edit/write.
 	if (!message.isError && name === "edit" && message.diff) {
-		row.append(el("div", "toolresult-label", `✎ edit${path ? ` ${path}` : ""}`));
+		row.append(el("div", "toolresult-label", `✎ ${t("chat.edit")}${path ? ` ${path}` : ""}`));
 		row.append(renderDiffView(message.diff));
 		return row;
 	}
 	if (!message.isError && name === "write" && typeof args?.content === "string" && args.content.trim() !== "") {
-		row.append(el("div", "toolresult-label", `✚ write${path ? ` ${path}` : ""}`));
+		row.append(el("div", "toolresult-label", `✚ ${t("chat.write")}${path ? ` ${path}` : ""}`));
 		row.append(renderAddedFile(args.content));
 		return row;
 	}
@@ -968,7 +977,7 @@ function renderToolResultItem(tab: TabState, message: ChatMessageDTO): HTMLEleme
 	}
 	const label = el("div", "toolresult-label", `${message.isError ? "✗" : "✓"} ${name}`);
 	row.append(label);
-	const text = typeof message.content === "string" ? message.content : message.content.map((b) => (b.type === "text" ? b.text : b.type === "image" ? "[image]" : "")).join("\n");
+	const text = typeof message.content === "string" ? message.content : message.content.map((b) => (b.type === "text" ? b.text : b.type === "image" ? t("chat.imagePlaceholder") : "")).join("\n");
 	if (text.trim()) row.append(el("pre", `tool-pre${message.isError ? " tool-error-text" : ""}`, text));
 	return row;
 }
@@ -1087,13 +1096,19 @@ export class ChatView {
 		// child of #chat (containerFor re-appends it after each new container).
 		this.jumpEndBtn = el("button", "chat-jump-end") as HTMLButtonElement;
 		this.jumpEndBtn.type = "button";
-		this.jumpEndBtn.title = "Jump to end of messages";
+		this.jumpEndBtn.title = t("chat.jumpEnd");
 		// Inline chevron beats the "↓" glyph: fixed stroke weight, crisp at
 		// small sizes, and it inherits the button's text color.
 		this.jumpEndBtn.innerHTML =
 			'<svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8.2M4 7.5 8 11.5l4-4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 		this.jumpEndBtn.addEventListener("click", () => this.jumpToEnd());
 		root.append(this.jumpEndBtn);
+		// Built once, so a language switch re-labels it in place; a switch also
+		// re-says the transcript's own notices (see relocalize).
+		onLocaleChange(() => {
+			this.jumpEndBtn.title = t("chat.jumpEnd");
+			this.relocalize();
+		});
 		// Scrolling never moves the pane anywhere — it only refreshes the jump
 		// bubble. jumpToEnd is the only scroll mover; this listener reads
 		// geometry, it never writes scrollTop.
@@ -1533,6 +1548,26 @@ export class ChatView {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * A language switch. Every row reads its words at paint time, so a repaint is
+	 * enough — except for the notices this app wrote itself, whose text was
+	 * resolved when they were pushed: their `i18n` key travels beside that text
+	 * exactly so a switch can say them again instead of leaving one English row
+	 * inside a translated transcript.
+	 */
+	relocalize(): void {
+		for (const tab of store.tabs.values()) {
+			for (const item of tab.items) {
+				if (item.kind === "notice" && item.i18n) {
+					item.text = t(item.i18n.key, item.i18n.vars);
+				} else if (item.kind === "compaction") {
+					item.text = t("store.compacting");
+				}
+			}
+			this.renderTab(tab);
+		}
 	}
 
 	refreshTools(tab: TabState): void {

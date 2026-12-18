@@ -5,6 +5,7 @@
  */
 
 import DOMPurify from "dompurify";
+import { onLocaleChange, t } from "../../shared/i18n/index.ts";
 import { marked } from "marked";
 
 marked.setOptions({ gfm: true, breaks: false });
@@ -136,14 +137,14 @@ function saveSnippet(path: string, btn: HTMLButtonElement, idle: string): void {
 			delete btn.dataset.busy;
 			// A dismissed dialog is a cancel — say nothing.
 			if (res?.canceled) return;
-			btn.textContent = "Saved";
+			btn.textContent = t("chat.saved");
 			setTimeout(() => {
 				if (btn.isConnected) btn.textContent = idle;
 			}, 1200);
 		},
 		() => {
 			delete btn.dataset.busy;
-			btn.textContent = "Save failed";
+			btn.textContent = t("md.saveFailed");
 			setTimeout(() => {
 				if (btn.isConnected) btn.textContent = idle;
 			}, 1200);
@@ -171,17 +172,17 @@ export function enhanceCodeBlocks(root: HTMLElement): void {
 		const btn = document.createElement("button");
 		btn.type = "button";
 		btn.className = "code-copy";
-		btn.textContent = "Copy";
-		btn.title = "Copy code";
+		btn.textContent = t("md.copy");
+		btn.title = t("md.copyCode");
 		btn.addEventListener("click", () => {
 			// marked terminates the code text with a trailing newline; copying it
 			// would paste a blank first line in most editors.
 			const raw = pre.textContent ?? "";
 			const text = raw.endsWith("\n") ? raw.slice(0, -1) : raw;
 			void copyText(text).then((ok) => {
-				btn.textContent = ok ? "Copied" : "Copy failed";
+				btn.textContent = ok ? t("md.copied") : t("md.copyFailed");
 				setTimeout(() => {
-					btn.textContent = "Copy";
+					btn.textContent = t("md.copy");
 				}, 1200);
 			});
 		});
@@ -194,9 +195,9 @@ export function enhanceCodeBlocks(root: HTMLElement): void {
 			const save = document.createElement("button");
 			save.type = "button";
 			save.className = "code-copy code-save";
-			save.textContent = "Save as…";
-			save.title = `Save a copy of ${file}`;
-			save.addEventListener("click", () => saveSnippet(file, save, "Save as…"));
+			save.textContent = t("chat.saveAs");
+			save.title = t("md.saveCopyOf", { file });
+			save.addEventListener("click", () => saveSnippet(file, save, t("chat.saveAs")));
 			actions.append(save);
 		});
 	}
@@ -223,14 +224,20 @@ export function installInlineCodeCopy(): void {
 	const btn = document.createElement("button");
 	btn.type = "button";
 	btn.className = "code-copy-inline";
-	btn.textContent = "Copy";
-	btn.title = "Copy code";
+	btn.textContent = t("md.copy");
+	btn.title = t("md.copyCode");
 	const save = document.createElement("button");
 	save.type = "button";
 	save.className = "code-copy-inline code-save";
-	save.textContent = "Save as…";
+	save.textContent = t("chat.saveAs");
 	save.hidden = true;
 	float.append(btn, save);
+	// Built once for the whole document, so a language switch re-labels it.
+	onLocaleChange(() => {
+		btn.textContent = t("md.copy");
+		btn.title = t("md.copyCode");
+		save.textContent = t("chat.saveAs");
+	});
 	document.body.append(float);
 	let target: HTMLElement | null = null;
 	let file: string | null = null;
@@ -310,15 +317,15 @@ export function installInlineCodeCopy(): void {
 		if (!target) return;
 		const text = target.textContent ?? "";
 		void copyText(text).then((ok) => {
-			btn.textContent = ok ? "Copied" : "Copy failed";
+			btn.textContent = ok ? t("md.copied") : t("md.copyFailed");
 			setTimeout(() => {
-				btn.textContent = "Copy";
+				btn.textContent = t("md.copy");
 			}, 1200);
 		});
 	});
 	save.addEventListener("click", () => {
 		if (!file) return;
-		saveSnippet(file, save, "Save as…");
+		saveSnippet(file, save, t("chat.saveAs"));
 	});
 }
 
