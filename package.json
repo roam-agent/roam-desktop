@@ -10,6 +10,7 @@
     "start": "electron .",
     "typecheck": "tsc --noEmit",
     "smoke": "node scripts/smoke.mjs",
+    "test:fork-rewind": "node scripts/test-fork-rewind.mjs",
     "test:thinking": "node scripts/test-thinking-dom.mjs",
     "test:tools": "node scripts/test-tool-fold.mjs",
     "test:diagram": "node scripts/test-diagram-card.mjs",
@@ -69,7 +70,7 @@
     "test:startup-completion": "node scripts/test-startup-completion.mjs"
   },
   "dependencies": {
-    "@roam-agent/roam-sdk": "^1.0.17",
+    "@roam-agent/roam-sdk": "^1.0.19",
     "dompurify": "^3.2.4",
     "marked": "^15.0.7",
     "typebox": "1.3.27"
