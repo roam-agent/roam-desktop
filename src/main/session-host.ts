@@ -18,6 +18,7 @@ import "./sdk-shim.ts";
 import { createHtmlDiagramTool } from "./diagram-tool.ts";
 import { createImagePreviewTool } from "./image-tool.ts";
 import { createCoworkFolder, isCoworkPath } from "./cowork.ts";
+import { onLiveBranch } from "./fork-targets.ts";
 import { relocateSessionFile, removeSessionCopies } from "./session-store.ts";
 import type { AgentSession, AgentSessionEvent, InlineExtension, PermissionModeState, AgentSessionRuntime, SessionInfo, SettingsManager, SlashCommandInfo } from "@roam-agent/roam-sdk";
 import { composePromptText } from "../shared/attachments.ts";
@@ -842,7 +843,14 @@ export class SessionHost {
 		const tab = this.getTab(tabId);
 		await this.ensureSession(tabId);
 		const session = this.sessionOf(tab);
-		return session.getUserMessagesForForking().map((entry) => ({
+		// Rows are the live branch, not every entry the file holds: a rewind moves
+		// the leaf without deleting anything, so the raw list still names the
+		// prompt it just dropped (see fork-targets.ts).
+		const live = onLiveBranch(
+			session.getUserMessagesForForking(),
+			session.sessionManager.getBranch().map((entry) => entry.id),
+		);
+		return live.map((entry) => ({
 			entryId: entry.entryId,
 			text: entry.text.length > FORK_PREVIEW_LIMIT ? `${entry.text.slice(0, FORK_PREVIEW_LIMIT)}…` : entry.text,
 		}));

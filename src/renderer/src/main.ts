@@ -469,18 +469,81 @@ async function runCapability(tabId: string, action: string, fn: () => Promise<En
 	}
 }
 
-/** Shared message picker for fork/rewind (user messages of the active transcript). */
-async function pickForkTarget(tab: TabState, title: string): Promise<string | undefined> {
+/**
+ * What a message picker is for. Fork branches off *before* the pick, rewind drops
+ * everything after it — one transcript list, two different promises, so each one
+ * says its own sentence instead of asking a bare "which message?".
+ */
+interface MessagePickerIntent {
+	title: string;
+	icon: string;
+	message: string;
+	confirmLabel: string;
+}
+
+/** Where a row's name ends and its sub-line begins: the opening words of a prompt
+ *  are what a person recognizes it by, so the name keeps them and the rest of the
+ *  preview drops below as the description. */
+const PICKER_NAME_CHARS = 72;
+const PICKER_DESC_CHARS = 200;
+
+/**
+ * Cut a preview in two at a word boundary. A row that breaks mid-word reads like a
+ * machine cut it, and the two halves are read as sentences — so the name gives way
+ * at the last space that still leaves it most of its width, and only a run with no
+ * space in reach (a path, a hash, a base64 blob) is cut hard.
+ */
+function splitPreview(text: string, max: number): [string, string] {
+	if (text.length <= max) return [text, ""];
+	const space = text.lastIndexOf(" ", max);
+	const cut = space > max * 0.6 ? space : max;
+	return [text.slice(0, cut).trimEnd(), text.slice(cut).trim()];
+}
+
+function clipText(text: string, max: number): string {
+	return text.length > max ? `${text.slice(0, max).trimEnd()}…` : text;
+}
+
+/**
+ * Shared message picker for fork/rewind (user messages of the active transcript),
+ * drawn as the described-choice card: a fork tile, the sentence that says what
+ * picking a row will do, and one described row per user message — its opening
+ * words, the remainder of the prompt beneath, and the turn it sits at — so the
+ * list reads like the transcript it is a handle on rather than a wall of text.
+ */
+async function pickMessageTarget(tab: TabState, intent: MessagePickerIntent): Promise<string | undefined> {
 	const targets = await window.pi.listForkTargets(tab.tabId);
 	if (targets.length === 0) {
 		dialogs.notify("No user messages in this session yet.", "info");
 		return undefined;
 	}
-	const chosen = await dialogs.selectLocal(
-		title,
-		targets.map((t) => ({ id: t.entryId, label: t.text || "(empty message)" })),
-	);
-	return chosen;
+	const items = targets.map((target, index) => {
+		// A prompt is often several lines (a pasted stack trace, a bullet list):
+		// collapse it to one run of words before splitting it across the two lines.
+		const text = target.text.replace(/\s+/g, " ").trim();
+		const [head, tail] = splitPreview(text || "(empty message)", PICKER_NAME_CHARS);
+		return {
+			id: target.entryId,
+			label: tail ? `${head}…` : head,
+			// No per-row glyph: every row is a user message, so a repeated bubble says
+			// nothing — and an outline drawn in each row's gutter reads as an unticked
+			// radio, which this list does not have.
+			description: tail ? clipText(tail, PICKER_DESC_CHARS) : undefined,
+			// Turn number, not a rank: the rows are in transcript order, so the chip
+			// says where in the conversation the message sits.
+			hint: `#${index + 1}`,
+		};
+	});
+	return dialogs.chooseLocal({
+		title: intent.title,
+		icon: intent.icon,
+		message: intent.message,
+		confirmLabel: intent.confirmLabel,
+		// Open on the newest message: forking to retry the prompt you just sent is the
+		// common case, so Enter alone should land there. ↑ walks back up the list.
+		selectedId: targets[targets.length - 1]!.entryId,
+		items,
+	});
 }
 
 const tabActions: TabActions = {
@@ -514,7 +577,13 @@ const tabActions: TabActions = {
 	forkMessage(tab: TabState): void {
 		void (async () => {
 			try {
-				const entryId = await pickForkTarget(tab, "Fork from which message?");
+				const entryId = await pickMessageTarget(tab, {
+					title: "Fork from a message",
+					icon: "fork",
+					message:
+						"This tab switches to a branch that ends just before the message you pick — that message comes back to the composer, ready to edit and send again. The original session stays in your history.",
+					confirmLabel: "Fork",
+				});
 				if (!entryId) return;
 				await runCapability(tab.tabId, "Fork", () => window.pi.forkFromMessage(tab.tabId, entryId));
 			} catch (err) {
@@ -525,7 +594,13 @@ const tabActions: TabActions = {
 	rewind(tab: TabState): void {
 		void (async () => {
 			try {
-				const entryId = await pickForkTarget(tab, "Rewind to which message?");
+				const entryId = await pickMessageTarget(tab, {
+					title: "Rewind to a message",
+					icon: "refresh",
+					message:
+						"The session goes back to just before the message you pick and everything after it is dropped. The message comes back to the composer, ready to edit and send again.",
+					confirmLabel: "Rewind",
+				});
 				if (!entryId) return;
 				const summarize = await dialogs.confirmLocal("Rewind session", "Summarize the dropped messages into a branch summary? (Cancel = rewind without summarizing)");
 				await runCapability(tab.tabId, "Rewind", () => window.pi.rewind(tab.tabId, entryId, summarize));
@@ -607,15 +682,13 @@ function init(): void {
 		sidebar.setPinned(pinnedIds);
 		void window.pi.setPinnedSessions(pinnedIds).catch(() => undefined);
 	};
-	// Rename / fork / export are tab capabilities, so they run on the row's live
-	// tab (the ⋯ menu disables them when the transcript is not open).
+	// Rename / export are tab capabilities, so they run on the row's live tab (the
+	// ⋯ menu disables them when the transcript is not open). Forking a session by
+	// message lives in the session's own menu and palette: a history row can name a
+	// transcript, but a fork asks *which* message, which needs the open session.
 	sidebar.onRename = (item) => {
 		const tab = liveTabFor(item);
 		if (tab) tabActions.rename(tab);
-	};
-	sidebar.onFork = (item) => {
-		const tab = liveTabFor(item);
-		if (tab) tabActions.forkMessage(tab);
 	};
 	sidebar.onExport = (item) => {
 		const tab = liveTabFor(item);

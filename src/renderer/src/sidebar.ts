@@ -65,7 +65,6 @@ export class Sidebar {
 	onTogglePin: ((item: SessionListItemDTO) => void) | undefined;
 	/** Per-row verbs that need a live tab (they call SDK capabilities). */
 	onRename: ((item: SessionListItemDTO) => void) | undefined;
-	onFork: ((item: SessionListItemDTO) => void) | undefined;
 	onExport: ((item: SessionListItemDTO) => void) | undefined;
 	private pinned = new Set<string>();
 	/** Pin order (oldest pin first) — the Pinned group keeps it. */
@@ -565,7 +564,7 @@ export class Sidebar {
 
 	/**
 	 * The row's ⋯ menu: the prototype's session verbs with the glyphs it used.
-	 * Rename / fork / export drive a live session (they call SDK capabilities on
+	 * Rename / export drive a live session (they call SDK capabilities on
 	 * a tab), so for a transcript that is not open they are disabled and say
 	 * how to get there — clicking the row is what opens it.
 	 */
@@ -584,7 +583,6 @@ export class Sidebar {
 				checked: isPinned,
 				run: () => this.onTogglePin?.(item),
 			}),
-			popRow({ iconName: "fork", label: "Fork from last message", disabled: !live, title: why, run: () => this.onFork?.(item) }),
 			popRow({ iconName: "export", label: "Export as .roam", disabled: !live, title: why, run: () => this.onExport?.(item) }),
 			popSep(),
 			popRow({ iconName: "trash", label: "Delete session…", danger: true, run: () => this.onDelete?.(item) }),

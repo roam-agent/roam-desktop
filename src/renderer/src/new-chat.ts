@@ -156,6 +156,15 @@ export class NewChatForm {
 		// there are no insert-a-character buttons here.
 		const tools = el("div", "nc-tools");
 		const attach = this.tool("clip", "Attach a file", () => void this.attach());
+		// The composer's ✎ sits beside its paperclip, and this card is the blank pane's
+		// composer: a draft started here takes the same round trip through the external
+		// editor (⌘⌥E is routed to this pane by main.ts, so the button and the chord
+		// answer the same question — reachable before the chord is remembered).
+		const editor = this.tool(
+			"pencil",
+			"Open the draft in the external editor (⌘⌥E · pick it under Settings → Editors)",
+			() => void this.editExternally()
+		);
 		// A first prompt is dictated as often as typed: the card is the blank pane,
 		// so the mic has to be here before any session exists. Same contract as the
 		// composer's — ⏎ stops and keeps the words, it never starts the chat.
@@ -168,7 +177,7 @@ export class NewChatForm {
 		primary.type = "button";
 		primary.append("New chat", svg("arrow-up", "sm"));
 		primary.addEventListener("click", () => this.submit());
-		tools.append(attach, this.dictate.mic, el("span", "nc-spacer"), primary);
+		tools.append(attach, editor, this.dictate.mic, el("span", "nc-spacer"), primary);
 
 		// Attachments are chips, not prompt text: the composer shows what was pasted
 		// or dropped as a thumbnailed chip and leaves the box to the words, and a

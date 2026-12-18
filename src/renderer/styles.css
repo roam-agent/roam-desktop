@@ -4697,6 +4697,24 @@ iframe.diagram-embed-html {
 	overflow: hidden;
 }
 
+/* A described-choice card grows with what it describes — one row per message is
+   arbitrarily long — so the card is a column: head and footer band hold their
+   places and the row stack is the ONLY scroller. This matters twice over, because
+   the box keeps `overflow: hidden` for its rounded corners and the footer's bleed:
+   hidden content is still programmatically scrollable, so leaving the box as the
+   scroller meant `focus()` on the preselected row parked the whole card 600px down
+   (head gone, first rows clipped) with no way for the user to scroll back — the
+   wheel was blocked by `hidden` and the list had no scroller of its own. */
+.dialog-box.dialog-box-rich:has(> .dialog-opt-list) {
+	display: flex;
+	flex-direction: column;
+}
+
+.dialog-box-rich:has(> .dialog-opt-list) > .dialog-head,
+.dialog-box-rich:has(> .dialog-opt-list) > .dialog-buttons {
+	flex: 0 0 auto;
+}
+
 .dialog-head {
 	display: flex;
 	align-items: flex-start;
@@ -4730,7 +4748,14 @@ iframe.diagram-embed-html {
 .dialog-opt-list {
 	border: 1px solid var(--border);
 	border-radius: 12px;
-	overflow: hidden;
+	/* The stack of rows is the card's one scroller (see the :has() rule above for
+	   why it cannot be the box). `min-height: 0` is what lets a flex child actually
+	   shrink to its share instead of refusing below its content height. */
+	overflow-y: auto;
+	overflow-x: hidden;
+	overscroll-behavior: contain;
+	flex: 0 1 auto;
+	min-height: 0;
 	margin-bottom: 18px;
 }
 
@@ -4740,7 +4765,9 @@ iframe.diagram-embed-html {
 	gap: 12px;
 	width: 100%;
 	margin: 0;
-	padding: 14px 16px 14px 22px;
+	/* Right padding is a gutter for the list's scrollbar: macOS draws it over the
+	   content, and without the room it clipped the turn chips. */
+	padding: 14px 24px 14px 22px;
 	background: transparent;
 	border: none;
 	border-top: 1px solid var(--border);

@@ -16,9 +16,9 @@
  * same overlay for renderer-initiated asks (rename, fork pickers,
  * compaction instructions). chooseLocal is the variant a described pair uses
  * (the New-tab kind question): rows carry an icon, a description and a chip;
- * hover and ↑/↓ move the highlight, and a click, Enter or Continue answers the
- * row that is lit. One rule for every option list: hover/↑↓ select, click/⏎
- * fire.
+ * ↑/↓ move the highlight, and a click, Enter or Continue answers the row that
+ * is lit. One rule for every option list: ↑/↓ (or a click) select, ⏎/click
+ * fire — and hover selects nothing, it only lights the row it is over.
  */
 
 import type { AskQuestionDTO, DialogRequestDTO } from "../../shared/ipc-types.ts";
@@ -102,7 +102,8 @@ function recommendedFirst<T extends { label: string }>(items: T[]): T[] {
 }
 
 /** Pointer targets a dialog drag must never start on (controls, and text the user may select). */
-const DRAG_IGNORE = "button, input, textarea, select, a, [contenteditable='true'], .dialog-plan-body";
+const DRAG_IGNORE =
+	"button, input, textarea, select, a, [contenteditable='true'], .dialog-plan-body, .dialog-opt-list";
 /** How much of the box must stay on screen, so a drag can never lose it. */
 const DRAG_VISIBLE = 48;
 
@@ -222,12 +223,14 @@ interface DialogOption {
 
 interface OptionListOps {
 	/**
-	 * Every highlight change (hover, ↑/↓) reports the row it landed on, so a footer's
+	 * Every highlight change (a click, ↑/↓) reports the row it landed on, so a footer's
 	 * pending answer is always the lit row and can't disagree with it.
 	 */
 	onSelect?: (index: number) => void;
 	/** What fires — a click on a row or Enter — answers the lit row through this. */
 	onEnter?: (index: number) => void;
+	/** Row to open on. Falls back to the first enabled row when absent or disabled. */
+	initialIndex?: number;
 }
 
 /**
@@ -262,26 +265,41 @@ function renderOptionList(box: HTMLElement, overlay: HTMLElement, options: Dialo
 		}
 		if (option.disabled) btn.disabled = true;
 		btn.addEventListener("click", () => {
-			// One rule for the whole list: hover/↑↓ select, click/⏎ fire. A described
-			// list reports its highlight through onSelect and fires through onEnter, so
-			// the click answers the very row it lit.
+			// One rule for the whole list: ↑/↓ (or a click) select, ⏎/click fire.
+			// Hover only gets the CSS wash — it must never move the selection, or
+			// sweeping the pointer across a list would silently choose for you.
 			const index = rows.indexOf(btn);
 			if (ops.onSelect) select(index);
 			if (ops.onEnter) ops.onEnter(index);
 			else if (!ops.onSelect) option.choose();
 		});
-		btn.addEventListener("mouseenter", () => {
-			select(rows.indexOf(btn));
-		});
 		rows.push(btn);
 		list.append(btn);
 	}
 	if (list !== box) box.append(list);
-	active = Math.max(0, rows.findIndex((row) => !row.disabled));
+	// Open on the caller's row when it exists and can be picked, else the first enabled
+	// row (the recommended one, given recommendedFirst()).
+	const wanted = ops.initialIndex ?? 0;
+	active = rows[wanted] && !rows[wanted]!.disabled ? wanted : Math.max(0, rows.findIndex((row) => !row.disabled));
+	// The card's row stack is the scroller (a long transcript makes a long list), so a
+	// highlight that walks past the bottom edge has to be brought along — otherwise ↑/↓
+	// move a selection nobody can see. Rect math rather than scrollIntoView, which also
+	// scrolls the ancestors it passes behind the overlay.
+	const scroller = list;
+	function reveal(index: number): void {
+		const row = rows[index];
+		if (!row || !scroller.isConnected || scroller.scrollHeight <= scroller.clientHeight + 1) return;
+		const view = scroller.getBoundingClientRect();
+		const rect = row.getBoundingClientRect();
+		const pad = 8;
+		if (rect.top < view.top) scroller.scrollTop -= view.top - rect.top + pad;
+		else if (rect.bottom > view.bottom) scroller.scrollTop += rect.bottom - view.bottom + pad;
+	}
 	function select(index: number): void {
 		if (index < 0 || index >= rows.length || rows[index]?.disabled) return;
 		active = index;
 		rows.forEach((row, i) => row.classList.toggle("dialog-option-active", i === index));
+		reveal(index);
 		ops.onSelect?.(index);
 	}
 	const move = (delta: number) => {
@@ -319,6 +337,12 @@ function renderOptionList(box: HTMLElement, overlay: HTMLElement, options: Dialo
 		}
 	};
 	select(active);
+	// The card opens with focus on its footer button (the confirm), so the browser never
+	// scrolls the list on its own: the opening row — the newest message, for the fork
+	// picker — would sit off-screen under a list that looks scrolled to the top. Reveal
+	// it once the card has a height (the overlay is still detached here, so reveal would
+	// bail on `isConnected`), before the first paint.
+	requestAnimationFrame(() => reveal(active));
 	document.addEventListener("keydown", onKeyDown, true);
 	onOverlayClose(overlay, () => document.removeEventListener("keydown", onKeyDown, true));
 	overlayActivators.set(overlay, () => rows[active]?.focus());
@@ -490,17 +514,16 @@ function renderAskCard(
 				repaint();
 				return;
 			}
-			// Hover and ↑/↓ move the tick, click and ⏎ answer it — a click fires the
-			// row it lit, exactly like Enter (multi still toggles; Answer commits).
-			answer();
+			// A click *picks* the row, it does not send it. This box is a question the
+			// agent is blocked on, so the answer is the deliberate key — ⏎ or the
+			// Answer button — and a click that also fired would answer a question
+			// before the person finished reading it. Same for the tick in multiSelect.
 		});
-		row.btn.addEventListener("mouseenter", () => select(rows.indexOf(row)));
 	}
 	otherBtn.addEventListener("click", () => {
 		select(rows.indexOf(otherRow));
 		openField();
 	});
-	otherBtn.addEventListener("mouseenter", () => select(rows.indexOf(otherRow)));
 
 	// Dictation: the same control the composer and the new-chat card carry, so a
 	// spoken answer files itself at the caret instead of being re-typed. A take in
@@ -685,6 +708,8 @@ export class Dialogs {
 		icon?: string;
 		message?: string;
 		confirmLabel?: string;
+		/** Item to open on; the first one when absent. */
+		selectedId?: string;
 		items: { id: string; label: string; icon?: string; description?: string; hint?: string; disabled?: boolean }[];
 	}): Promise<string | undefined> {
 		return this.showLocal<string>(
@@ -708,6 +733,7 @@ export class Dialogs {
 							picked = items[index]!.id;
 						},
 						onEnter: (index) => finish(items[index]!.id),
+						initialIndex: opts.selectedId ? items.findIndex((item) => item.id === opts.selectedId) : undefined,
 					}
 				);
 				const buttons = el("div", "dialog-buttons");
