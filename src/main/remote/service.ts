@@ -209,7 +209,7 @@ export class RemoteService {
 
 	/** Send a discovery probe now (the pane's "Scan again"). */
 	rescan(): RemoteStateDTO {
-		this.discovery.announce();
+		this.discovery.rescan();
 		this.refreshDevices();
 		return this.state();
 	}

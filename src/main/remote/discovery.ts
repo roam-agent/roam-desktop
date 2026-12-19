@@ -70,16 +70,29 @@ export interface DiscoveryOptions {
 	 * which has to observe the datagram on the loopback interface.
 	 */
 	announceTargets?(): string[];
+	/**
+	 * Host addresses a broadcast-less sweep should probe by unicast.
+	 *
+	 * Defaults to this host's subnets. A network that drops broadcast — an access
+	 * point that filters it, a Windows host that answers unicast but never hears a
+	 * broadcast — has no other way in, because the beacon is the only thing that
+	 * carries the address.
+	 */
+	sweepTargets?(): string[];
 	/** Called for each new/refreshed peer and whenever one ages out. */
 	onPeers(peers: DiscoveredPeer[]): void;
 	/** How often to announce, ms. */
 	intervalMs?: number;
 	/** Silence after which a peer is dropped, ms. */
 	expiryMs?: number;
+	/** How often to sweep the subnet while no peer is known, ms (0 disables). */
+	sweepMs?: number;
 }
 
 const DEFAULT_INTERVAL_MS = 5_000;
 const DEFAULT_EXPIRY_MS = 15_000;
+/** Sweep cadence while the peer list is empty — gentler than the 5 s beacon. */
+const DEFAULT_SWEEP_MS = 30_000;
 /** At most one spontaneous unicast reply per peer per this window, ms. */
 const REPLY_MIN_GAP_MS = 30_000;
 
@@ -128,6 +141,44 @@ export function broadcastTargets(interfaces: LanInterface[] = lanInterfaces()): 
 	return [...targets];
 }
 
+/**
+ * Host addresses of one interface's subnet (`192.168.31.106/24` → `.1`…`.254`).
+ *
+ * This is the escape hatch for a network that filters broadcast. It is not cheap
+ * in general, so it is capped: a /24 is 254 packets, a /16 would be 65 534, and
+ * above the cap the sweep is skipped rather than turned into a flood.
+ */
+export function subnetHosts(iface: LanInterface, cap = 1024): string[] {
+	const ip = iface.address.split(".").map(Number);
+	const mask = iface.netmask.split(".").map(Number);
+	if (ip.length !== 4 || mask.length !== 4) return [];
+	if (ip.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return [];
+	if (mask.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return [];
+	const prefix = mask.reduce((bits, octet) => bits + octet.toString(2).split("").filter((c) => c === "1").length, 0);
+	const hostCount = 2 ** (32 - prefix) - 2;
+	if (hostCount < 1 || hostCount > cap) return [];
+	const base = ip.reduce((value, octet, i) => value + (octet & mask[i]!) * 2 ** (8 * (3 - i)), 0);
+	const out: string[] = [];
+	for (let n = 1; n <= hostCount; n++) {
+		const value = base + n;
+		const address = [24, 16, 8, 0].map((shift) => (value >>> shift) & 0xff).join(".");
+		if (address !== iface.address) out.push(address);
+	}
+	return out;
+}
+
+/** Every address a subnet sweep should probe, over all LAN interfaces. */
+export function sweepTargets(interfaces: LanInterface[] = lanInterfaces()): string[] {
+	const targets = new Set<string>();
+	for (const iface of interfaces) {
+		for (const address of subnetHosts(iface)) {
+			if (targets.size >= 1024) break;
+			targets.add(address);
+		}
+	}
+	return [...targets];
+}
+
 /** Parse a datagram; `null` for anything that is not a Roam desktop beacon. */
 export function parseBeacon(raw: string, address: string, now = Date.now(), viaPort?: number): DiscoveredPeer | null {
 	let data: unknown;
@@ -171,6 +222,8 @@ export class Discovery {
 	private readonly intervalMs: number;
 	private readonly expiryMs: number;
 	private readonly announcePort: number;
+	private probeTimer: NodeJS.Timeout | null = null;
+	private readonly sweepMs: number;
 	private lastError = "";
 	/** Last time each peer address was answered by unicast, so a chatty peer or a
 	 *  flapping interface cannot turn the reply path into a storm. */
@@ -180,6 +233,7 @@ export class Discovery {
 		this.intervalMs = opts.intervalMs ?? DEFAULT_INTERVAL_MS;
 		this.expiryMs = opts.expiryMs ?? DEFAULT_EXPIRY_MS;
 		this.announcePort = opts.announcePort ?? opts.discoverPort;
+		this.sweepMs = opts.sweepMs ?? DEFAULT_SWEEP_MS;
 	}
 
 	/** Peers heard from inside the expiry window, freshest first. */
@@ -251,6 +305,10 @@ export class Discovery {
 					}
 				}
 				this.announce();
+				// Broadcast is not guaranteed to arrive at anyone on this network, so the
+				// first sweep goes out at once: on a network where only unicast gets
+				// through, this is the difference between "nothing found" and a peer row.
+				this.sweepSubnet();
 			});
 		} catch (err) {
 			this.lastError = err instanceof Error ? err.message : String(err);
@@ -263,6 +321,12 @@ export class Discovery {
 		// Timers must not hold the process open at quit.
 		this.announceTimer.unref?.();
 		this.sweepTimer.unref?.();
+		if (this.sweepMs > 0) {
+			this.probeTimer = setInterval(() => {
+				if (this.peers.size === 0) this.sweepSubnet();
+			}, this.sweepMs);
+			this.probeTimer.unref?.();
+		}
 		return true;
 	}
 
@@ -287,6 +351,32 @@ export class Discovery {
 			}
 		}
 		for (const peer of this.peers.values()) this.sendUnicast(peer.address, peer.viaPort ?? this.announcePort, payload);
+	}
+
+	/** Send the beacon by unicast to every host in the subnet.
+	 *
+	 * The last resort, and on some networks the only working channel: several access
+	 * points forward unicast between clients but filter broadcast, and a host can be
+	 * deaf to broadcast while still answering a datagram addressed to it. The beacon
+	 * is the only thing that carries this machine's address, so if nobody hears it
+	 * nobody can reply — addressing the hosts one by one is what breaks that deadlock.
+	 *
+	 * Only run while no peer is known: once one answers there is nothing left to find.
+	 */
+	sweepSubnet(): void {
+		const socket = this.socket;
+		const beacon = this.opts.beacon();
+		if (!socket || !beacon) return;
+		const payload = Buffer.from(JSON.stringify(beacon), "utf8");
+		for (const address of this.opts.sweepTargets?.() ?? sweepTargets()) {
+			this.sendUnicast(address, this.announcePort, payload);
+		}
+	}
+
+	/** Announce and sweep — what the pane's "Scan again" asks for. */
+	rescan(): void {
+		this.announce();
+		this.sweepSubnet();
 	}
 
 	/** Answer a peer that just appeared, at the address and port its beacon came from. */
@@ -334,8 +424,10 @@ export class Discovery {
 	stop(): void {
 		if (this.announceTimer) clearInterval(this.announceTimer);
 		if (this.sweepTimer) clearInterval(this.sweepTimer);
+		if (this.probeTimer) clearInterval(this.probeTimer);
 		this.announceTimer = null;
 		this.sweepTimer = null;
+		this.probeTimer = null;
 		const socket = this.socket;
 		this.socket = null;
 		if (socket) {
