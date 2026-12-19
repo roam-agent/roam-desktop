@@ -6,11 +6,13 @@
  * a request made *here* for a token shows its approval card on the other machine,
  * and a token is minted only if that person clicks Allow.
  *
- * The nearby list therefore has both verbs: **Pair** asks a device we have just
+ * The nearby list therefore has both verbs: **Connect** asks a device we have just
  * discovered to let this Mac control it (the card appears there), and a device that
  * already holds a token can be forgotten. Blocked devices can be unblocked. Either
- * machine may start pairing — a network where only one side can hear beacons is
- * exactly why discovery answers by unicast.
+ * machine may start connecting — a network where only one side can hear beacons is
+ * exactly why discovery answers by unicast — so a row's two tags name the two
+ * directions independently: `connected` is this Mac driving that device,
+ * `connecting` is that device holding a grant here.
  *
  * Every value is painted from the pushed `RemoteStateDTO`; nothing here holds a
  * secret. A token is shown by its id prefix, never its body — main hashes it.
@@ -230,10 +232,27 @@ export function buildRemotePane(): HTMLElement {
 		return card;
 	};
 
-	const tag = (peer: RemotePeerDTO): HTMLElement => {
-		const kind = peer.state === "paired" ? "ok" : peer.state === "blocked" ? "blocked" : "none";
-		const label = peer.state === "paired" ? t("remote.tagPaired") : peer.state === "blocked" ? t("remote.tagBlocked") : t("remote.tagNotPaired");
-		return el("span", `remote-tag remote-tag-${kind}`, label);
+	/**
+	 * The two directions are independent, so a row can carry both tags: `connected`
+	 * means this Mac holds a token for that device (it dialled), `connecting` means
+	 * that device holds one here (it dialled us). Neither implies the other.
+	 */
+	const tags = (peer: RemotePeerDTO): HTMLElement[] => {
+		if (peer.state === "blocked") {
+			return [el("span", "remote-tag remote-tag-blocked", t("remote.tagBlocked"))];
+		}
+		const out: HTMLElement[] = [];
+		if (peer.controlling) {
+			const node = el("span", "remote-tag remote-tag-ok", t("remote.tagConnected"));
+			node.title = t("remote.tagConnectedTitle", { device: peer.name });
+			out.push(node);
+		}
+		if (peer.state === "paired") {
+			const node = el("span", "remote-tag remote-tag-in", t("remote.tagConnecting"));
+			node.title = t("remote.tagConnectingTitle", { device: peer.name });
+			out.push(node);
+		}
+		return out;
 	};
 
 	const nearby = (): HTMLElement => {
@@ -251,47 +270,53 @@ export function buildRemotePane(): HTMLElement {
 				node.append(glyph);
 				const main = el("div", "remote-row-main");
 				const name = el("div", "remote-row-name", peer.name);
-				name.append(tag(peer));
+				name.append(...tags(peer));
 				main.append(name);
 				const bits = [peer.address, peer.os, remoteSeen(peer)];
 				main.append(el("div", "remote-row-sub", bits.filter(Boolean).join(" · ")));
 				node.append(main);
 				const acts = el("div", "remote-row-acts");
-				if (peer.state === "discovered") {
-					// The other machine still decides: this only sends the request, and its
-					// approval card appears there with its own 3-minute budget.
-					const pair = btn(t("remote.pair"));
-					pair.title = t("remote.pairTitle", { device: peer.name });
-					pair.addEventListener("click", () => {
-						const request = requestPair(peer.deviceId, peer.name);
-						if (!request) return;
-						pair.disabled = true;
-						pair.textContent = t("remote.pairing");
-						void request.finally(() => {
-							// The pushed state may repaint this row out of existence, so only
-							// touch the button if it is still in the document.
-							if (!pair.isConnected) return;
-							pair.disabled = false;
-							pair.textContent = t("remote.pair");
-						});
-					});
-					acts.append(pair);
-				} else if (peer.state === "paired") {
-					const forget = btn(t("remote.forget"), "sx-btn-quiet");
-					forget.title = t("remote.forgetTitle", { device: peer.name });
-					forget.addEventListener("click", () => {
-						void confirmThen(t("remote.forget"), t("remote.forgetTitle", { device: peer.name }), t("remote.forget"))
-							.then((yes) => {
-								if (!yes) return;
-								run(window.pi.remoteRevoke(peer.deviceId), t("remote.title"));
-								notify(t("remote.forgotten", { device: peer.name }), "ok", 3000);
-							});
-					});
-					acts.append(forget);
-				} else if (peer.state === "blocked") {
+				if (peer.state === "blocked") {
 					const unblock = btn(t("remote.unblock"), "sx-btn-quiet");
 					unblock.addEventListener("click", () => run(window.pi.remoteUnblock(peer.deviceId), t("remote.title")));
 					acts.append(unblock);
+				} else {
+					// The directions are separate asks: a device that grants us a token can
+					// still be one we have not connected to, so the verb follows `controlling`
+					// alone, not the row's `state`.
+					if (!peer.controlling) {
+						// The other machine still decides: this only sends the request, and its
+						// approval card appears there with its own 3-minute budget.
+						const connect = btn(t("remote.connect"));
+						connect.title = t("remote.pairTitle", { device: peer.name });
+						connect.addEventListener("click", () => {
+							const request = requestPair(peer.deviceId, peer.name);
+							if (!request) return;
+							connect.disabled = true;
+							connect.textContent = t("remote.connecting");
+							void request.finally(() => {
+								// The pushed state may repaint this row out of existence, so only
+								// touch the button if it is still in the document.
+								if (!connect.isConnected) return;
+								connect.disabled = false;
+								connect.textContent = t("remote.connect");
+							});
+						});
+						acts.append(connect);
+					}
+					if (peer.state === "paired") {
+						const forget = btn(t("remote.forget"), "sx-btn-quiet");
+						forget.title = t("remote.forgetTitle", { device: peer.name });
+						forget.addEventListener("click", () => {
+							void confirmThen(t("remote.forget"), t("remote.forgetTitle", { device: peer.name }), t("remote.forget"))
+								.then((yes) => {
+									if (!yes) return;
+									run(window.pi.remoteRevoke(peer.deviceId), t("remote.title"));
+									notify(t("remote.forgotten", { device: peer.name }), "ok", 3000);
+								});
+						});
+						acts.append(forget);
+					}
 				}
 				if (acts.childElementCount > 0) node.append(acts);
 				list.append(node);

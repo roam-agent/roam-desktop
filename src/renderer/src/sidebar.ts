@@ -514,12 +514,54 @@ export class Sidebar {
 		head.append(el("span", undefined, t("remote.group")));
 		// The count is the honest one: devices actually controlled, not beacons seen.
 		if (state.devices.length > 0) head.append(el("span", "sidebar-group-count", String(state.devices.length)));
+		// One control for the whole group: a beacon the subnet sweep missed and a
+		// session opened over there since the last push are the same question —
+		// "is this list current?" — and both are answered by asking again.
+		const rescan = el("button", "sidebar-group-btn") as HTMLButtonElement;
+		rescan.title = t("remote.refreshAll");
+		rescan.setAttribute("aria-label", t("remote.refreshAll"));
+		rescan.append(icon("refresh", "sm"));
+		rescan.addEventListener("click", () => void this.refreshRemote(rescan));
+		head.append(rescan);
 		box.append(head);
 
 		for (const device of state.devices) box.append(this.renderDevice(device));
 		for (const peer of blocked) box.append(this.renderBlockedPeer(peer.deviceId, peer.name));
 		if (unpaired.length > 0) box.append(this.renderPairRow(unpaired));
 		return box;
+	}
+
+	/**
+	 * Refresh the group: sweep the LAN for beacons (the devices themselves) and
+	 * then re-pull each known device's open sessions, since a beacon only says
+	 * the machine is there — not what it has open. The glyph turns while it runs;
+	 * the button is disabled so a second click cannot stack a sweep on a sweep.
+	 */
+	private async refreshRemote(button: HTMLButtonElement): Promise<void> {
+		if (button.disabled) return;
+		button.disabled = true;
+		button.classList.add("sidebar-group-btn-busy");
+		try {
+			store.applyRemoteState(await window.pi.remoteRescan());
+			const devices = store.remoteState?.devices ?? [];
+			// Each device answer repaints the group through the usual push, so only
+			// the failures need saying — and a device that went away is not one.
+			await Promise.all(
+				devices.map((device) =>
+					window.pi.remoteRefreshTabs(device.deviceId).catch((err) => {
+						console.warn("[sidebar] refresh tabs failed", device.deviceId, err);
+						return null;
+					}),
+				),
+			);
+		} catch (err) {
+			console.warn("[sidebar] remote refresh failed", err);
+		} finally {
+			if (button.isConnected) {
+				button.disabled = false;
+				button.classList.remove("sidebar-group-btn-busy");
+			}
+		}
 	}
 
 	/** One controlled device: its row, and its open sessions when unfolded. */
@@ -659,7 +701,7 @@ export class Sidebar {
 		return row;
 	}
 
-	/** Pairing always starts on the machine that wants control, so this row —
+	/** Connecting always starts on the machine that wants control, so this row —
 	 *  and only this row — names the devices seen on the network but not ours. */
 	private renderPairRow(peers: RemoteStateDTO["peers"]): HTMLElement {
 		const row = el("div", "sidebar-item sidebar-peer sidebar-peer-pair");
