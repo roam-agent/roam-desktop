@@ -32,8 +32,7 @@ export const remoteMessages = {
 	// ---- settings pane: discovery ------------------------------------------------
 	"remote.nearby": "Nearby devices",
 	"remote.nearbyEmpty": "No other Roam desktop is beaconing on this network.",
-	"remote.nearbyFoot":
-		"This list is discovery only — pairing is always started by the other machine, which asks, waits for your approval here, and receives a token. A device on another subnet never beacons.",
+	"remote.nearbyFoot": "Pairing runs both ways: Pair asks that machine to let this one control it, and the approval card appears there; when it asks you, the card appears here. A device on another subnet never beacons.",
 	"remote.rescan": "Rescan",
 	"remote.scanning": "Scanning…",
 	"remote.forget": "Forget",
@@ -43,7 +42,9 @@ export const remoteMessages = {
 	"remote.tagPaired": "paired",
 	"remote.tagNotPaired": "not paired",
 	"remote.tagBlocked": "blocked",
-	"remote.pairingStartsThere": "pairing starts there",
+	"remote.pair": "Pair",
+	"remote.pairing": "Pairing…",
+	"remote.pairTitle": "Ask {device} to let this Mac control it",
 	"remote.blockedSub": "still beaconing · requests refused with 403",
 	"remote.seenAgo": "seen {when}",
 	"remote.unblock": "Unblock",

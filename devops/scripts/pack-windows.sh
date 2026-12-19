@@ -115,6 +115,22 @@ ditto -x -k "$CACHE_DIR/$ELECTRON_ZIP" "$APP_DIR"
 rm -f "$APP_DIR/resources/default_app.asar"
 mv "$APP_DIR/electron.exe" "$APP_DIR/$EXE_NAME.exe"
 
+# 3b. Rename is not enough for Windows: it names a program from its PE
+#     VERSIONINFO block, so a renamed electron.exe still calls itself "Electron"
+#     by "GitHub, Inc." — in the file's properties and, more visibly, in the
+#     Windows Defender Firewall prompt the first time the app opens its
+#     remote-control ports. Stamp the launcher with the app's own identity and
+#     icon; the script reads the result back and fails the pack if it did not
+#     take, so an installer can never ship with Electron's branding again.
+# The firewall prompt and the exe's Properties → Details show this, not $APP_NAME:
+# the app is called Roam in shortcuts and the install folder, "Roam Desktop" to people.
+case "$APP_NAME" in *Desktop*) EXE_DESCRIPTION="$APP_NAME" ;; *) EXE_DESCRIPTION="Roam Desktop" ;; esac
+if [ -n "$DEV_SUFFIX" ]; then EXE_DESCRIPTION="$EXE_DESCRIPTION (dev)"; fi
+echo "[pack-win] branding $EXE_NAME.exe as '$EXE_DESCRIPTION'…"
+node devops/scripts/win-brand-exe.mjs \
+	--exe "$APP_DIR/$EXE_NAME.exe" --name "$APP_NAME" --description "$EXE_DESCRIPTION" \
+	--company "Roam" --version "$MSI_VERSION" --icon "$ROOT/assets/icon.ico" --original "$EXE_NAME.exe"
+
 # 4. App payload: package.json, dist/, and production-only node_modules
 #    resolved for the Windows target (see header note on --os/--cpu).
 APP_RES="$APP_DIR/resources/app"

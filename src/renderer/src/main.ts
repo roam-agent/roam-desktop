@@ -23,6 +23,7 @@ import { NewChatForm, type NewChatContext } from "./new-chat.ts";
 import { t, tn } from "../../shared/i18n/index.ts";
 import { Palette, type PaletteRow } from "./palette.ts";
 import { MessageSearch } from "./message-search.ts";
+import { requestPair } from "./remote-pair.ts";
 import { Rail } from "./rail.ts";
 import { clampSidebarWidth, Sidebar } from "./sidebar.ts";
 import { isRemoteTab, store, type TabState } from "./store.ts";
@@ -970,32 +971,9 @@ function init(): void {
 
 	// Pairing is started here (this is the machine that wants control) and the
 	// other side shows the approval. The request waits up to 3 minutes there.
-	let pairingBusy = false;
 	sidebar.onPair = (deviceId) => {
-		if (pairingBusy) return;
-		pairingBusy = true;
 		const name = store.remoteState?.peers.find((peer) => peer.deviceId === deviceId)?.name ?? t("remote.device");
-		void window.pi
-			.remotePair(deviceId)
-			.then((result) => {
-				if (result.status === "approved") {
-					const count = result.device?.tabs.length ?? 0;
-					dialogs.notify(t("remote.pairApproved", { device: name, count }), "ok", 5000);
-					return;
-				}
-				if (result.status === "cancelled") return;
-				const text: Record<string, string> = {
-					denied: t("remote.pairDenied", { device: name }),
-					blocked: t("remote.pairBlocked", { device: name }),
-					timeout: t("remote.pairTimeout", { device: name }),
-					unreachable: t("remote.pairUnreachable", { device: name }),
-				};
-				dialogs.notify(text[result.status] ?? t("remote.pairDenied", { device: name }), result.status === "timeout" ? "info" : "error", 6000);
-			})
-			.catch((err) => dialogs.notify(t("app.sendFailed", { message: errText(err) }), "error"))
-			.finally(() => {
-				pairingBusy = false;
-			});
+		requestPair(deviceId, name);
 	};
 
 	// Blank launch state: the centered new-chat form replaces chat + composer

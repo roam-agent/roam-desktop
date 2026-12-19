@@ -1,12 +1,16 @@
 /**
- * Settings → Remote: the pane that makes this machine *controllable*.
+ * Settings → Remote: this machine as a *target*, and the door to every other one.
  *
- * The pane is deliberately one-sided. This is the target: it decides whether the
- * API listens, who holds a token, who is blocked, and what happened. Pairing is
- * never started from here — the other machine asks, the approval card appears in
- * the main window, and a token is minted only if the user clicks Allow. So the
- * list below is discovery only: a row says "paired" / "not paired" / "blocked"
- * and offers exactly the two verbs that keep it that way (Forget, Unblock).
+ * Most of the pane is one-sided on purpose. This is the machine that decides
+ * whether the API listens, who holds a token, who is blocked, and what happened —
+ * a request made *here* for a token shows its approval card on the other machine,
+ * and a token is minted only if that person clicks Allow.
+ *
+ * The nearby list therefore has both verbs: **Pair** asks a device we have just
+ * discovered to let this Mac control it (the card appears there), and a device that
+ * already holds a token can be forgotten. Blocked devices can be unblocked. Either
+ * machine may start pairing — a network where only one side can hear beacons is
+ * exactly why discovery answers by unicast.
  *
  * Every value is painted from the pushed `RemoteStateDTO`; nothing here holds a
  * secret. A token is shown by its id prefix, never its body — main hashes it.
@@ -16,6 +20,7 @@ import type { RemoteAuditDTO, RemotePeerDTO, RemoteStateDTO } from "../../shared
 import { onLocaleChange, t } from "../../shared/i18n/index.ts";
 import { icon } from "./icons.ts";
 import { installFocusTrap, notify } from "./dialogs.ts";
+import { requestPair } from "./remote-pair.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
 	const node = document.createElement(tag);
@@ -249,11 +254,29 @@ export function buildRemotePane(): HTMLElement {
 				name.append(tag(peer));
 				main.append(name);
 				const bits = [peer.address, peer.os, remoteSeen(peer)];
-				if (peer.state === "discovered") bits.push(t("remote.pairingStartsThere"));
 				main.append(el("div", "remote-row-sub", bits.filter(Boolean).join(" · ")));
 				node.append(main);
 				const acts = el("div", "remote-row-acts");
-				if (peer.state === "paired") {
+				if (peer.state === "discovered") {
+					// The other machine still decides: this only sends the request, and its
+					// approval card appears there with its own 3-minute budget.
+					const pair = btn(t("remote.pair"));
+					pair.title = t("remote.pairTitle", { device: peer.name });
+					pair.addEventListener("click", () => {
+						const request = requestPair(peer.deviceId, peer.name);
+						if (!request) return;
+						pair.disabled = true;
+						pair.textContent = t("remote.pairing");
+						void request.finally(() => {
+							// The pushed state may repaint this row out of existence, so only
+							// touch the button if it is still in the document.
+							if (!pair.isConnected) return;
+							pair.disabled = false;
+							pair.textContent = t("remote.pair");
+						});
+					});
+					acts.append(pair);
+				} else if (peer.state === "paired") {
 					const forget = btn(t("remote.forget"), "sx-btn-quiet");
 					forget.title = t("remote.forgetTitle", { device: peer.name });
 					forget.addEventListener("click", () => {
@@ -261,7 +284,7 @@ export function buildRemotePane(): HTMLElement {
 							.then((yes) => {
 								if (!yes) return;
 								run(window.pi.remoteRevoke(peer.deviceId), t("remote.title"));
-								notify(t("remote.forgotten"), "ok", 3000);
+								notify(t("remote.forgotten", { device: peer.name }), "ok", 3000);
 							});
 					});
 					acts.append(forget);

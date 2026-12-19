@@ -44,6 +44,8 @@ export interface DiscoveredPeer {
 	version?: string;
 	/** Epoch ms of the last beacon from this device. */
 	seenAt: number;
+	/** Source port that beacon came from — where a unicast beacon reaches it. */
+	viaPort?: number;
 }
 
 export interface DiscoveryOptions {
@@ -78,6 +80,8 @@ export interface DiscoveryOptions {
 
 const DEFAULT_INTERVAL_MS = 5_000;
 const DEFAULT_EXPIRY_MS = 15_000;
+/** At most one spontaneous unicast reply per peer per this window, ms. */
+const REPLY_MIN_GAP_MS = 30_000;
 
 export interface LanInterface {
 	address: string;
@@ -125,7 +129,7 @@ export function broadcastTargets(interfaces: LanInterface[] = lanInterfaces()): 
 }
 
 /** Parse a datagram; `null` for anything that is not a Roam desktop beacon. */
-export function parseBeacon(raw: string, address: string, now = Date.now()): DiscoveredPeer | null {
+export function parseBeacon(raw: string, address: string, now = Date.now(), viaPort?: number): DiscoveredPeer | null {
 	let data: unknown;
 	try {
 		data = JSON.parse(raw);
@@ -148,6 +152,7 @@ export function parseBeacon(raw: string, address: string, now = Date.now()): Dis
 		app: "roam-desktop",
 		version: typeof beacon.version === "string" ? beacon.version : undefined,
 		seenAt: now,
+		...(viaPort ? { viaPort } : {}),
 	};
 }
 
@@ -167,6 +172,9 @@ export class Discovery {
 	private readonly expiryMs: number;
 	private readonly announcePort: number;
 	private lastError = "";
+	/** Last time each peer address was answered by unicast, so a chatty peer or a
+	 *  flapping interface cannot turn the reply path into a storm. */
+	private readonly replied = new Map<string, number>();
 
 	constructor(private readonly opts: DiscoveryOptions) {
 		this.intervalMs = opts.intervalMs ?? DEFAULT_INTERVAL_MS;
@@ -213,12 +221,19 @@ export class Discovery {
 		});
 
 		socket.on("message", (msg, rinfo) => {
-			const peer = parseBeacon(msg.toString("utf8"), rinfo.address);
+			const peer = parseBeacon(msg.toString("utf8"), rinfo.address, Date.now(), rinfo.port);
 			if (!peer) return;
 			const self = this.opts.beacon();
 			if (self && self.deviceId === peer.deviceId) return; // our own beacon looped back
+			const isNew = !this.peers.has(peer.deviceId);
 			this.peers.set(peer.deviceId, peer);
 			this.opts.onPeers(this.list());
+			// Answer straight away the first time a peer is heard, by unicast. Broadcast
+			// does not travel both ways on every network — an access point can filter it,
+			// and a host can be deaf to it while still being heard — so the side that
+			// *can* hear must be the side that reaches back. Without this a one-way
+			// broadcast leaves one machine permanently invisible to the other.
+			if (isNew) this.replyTo(peer);
 		});
 
 		try {
@@ -251,7 +266,12 @@ export class Discovery {
 		return true;
 	}
 
-	/** Announce once — on bind, and on every Rescan click. */
+	/** Announce once — on bind, on every Rescan click, and every interval.
+	 *
+	 * Two paths on purpose: the broadcast targets, which reach peers we have not
+	 * heard from yet, and a unicast to every peer we *have* heard from, which gets
+	 * through networks (and hosts) that drop or never deliver broadcast. The second
+	 * path is what makes discovery converge when one side is deaf to broadcast. */
 	announce(): void {
 		const socket = this.socket;
 		const beacon = this.opts.beacon();
@@ -265,6 +285,30 @@ export class Discovery {
 			} catch {
 				// see above
 			}
+		}
+		for (const peer of this.peers.values()) this.sendUnicast(peer.address, peer.viaPort ?? this.announcePort, payload);
+	}
+
+	/** Answer a peer that just appeared, at the address and port its beacon came from. */
+	private replyTo(peer: DiscoveredPeer): void {
+		const beacon = this.opts.beacon();
+		const socket = this.socket;
+		if (!socket || !beacon) return;
+		const key = `${peer.address}:${peer.viaPort ?? this.announcePort}`;
+		const now = Date.now();
+		const last = this.replied.get(key) ?? 0;
+		if (now - last < REPLY_MIN_GAP_MS) return;
+		this.replied.set(key, now);
+		this.sendUnicast(peer.address, peer.viaPort ?? this.announcePort, Buffer.from(JSON.stringify(beacon), "utf8"));
+	}
+
+	private sendUnicast(address: string, port: number, payload: Buffer): void {
+		const socket = this.socket;
+		if (!socket) return;
+		try {
+			socket.send(payload, 0, payload.length, port, address, () => {});
+		} catch {
+			// A peer that moved or dropped off is not an error worth reporting.
 		}
 	}
 
@@ -283,6 +327,7 @@ export class Discovery {
 	/** Forget everything heard so far (Rescan clears before re-announcing). */
 	clear(): void {
 		this.peers.clear();
+		this.replied.clear();
 		this.opts.onPeers([]);
 	}
 
