@@ -59,8 +59,8 @@ export interface RemoteHost {
 	onRemoteTabsChanged(listener: () => void): () => void;
 	prompt(tabId: string, text: string): Promise<unknown>;
 	abort(tabId: string): Promise<unknown>;
-	/** `open_session` on this machine: ensures the "Remote control" cowork tab. */
-	remoteControlPrompt(text: string): Promise<{ tabId: string }>;
+	/** `roam -p` on this machine: runs the prompt silently, with no tab. */
+	remoteControlPrompt(text: string): Promise<void>;
 }
 
 export interface RemoteServiceDeps {
@@ -364,19 +364,22 @@ export class RemoteService {
 		await this.client.abort(entry.deviceId, entry.remoteTabId);
 	}
 
-	/** `roam -p` on another machine: it runs the prompt in a cowork tab of its own. */
-	async promptDevice(deviceId: string, text: string): Promise<{ tabId: string } | null> {
-		const result = await this.client.promptDevice(deviceId, text);
+	/** `roam -p` on another machine: it runs the prompt silently, with no tab of
+	 *  its own, so `true` means the target accepted it. The attempt is audited
+	 *  either way — a refused prompt is still something this machine asked for. */
+	async promptDevice(deviceId: string, text: string): Promise<boolean> {
 		const device = this.client.device(deviceId);
-		this.audit({
-			kind: "prompt_device",
-			deviceId,
-			deviceName: device?.name ?? deviceId,
-			detail: text.slice(0, 80),
-			inbound: false,
-		});
-		if (result) void this.refreshDevice(deviceId);
-		return result;
+		try {
+			return await this.client.promptDevice(deviceId, text);
+		} finally {
+			this.audit({
+				kind: "prompt_device",
+				deviceId,
+				deviceName: device?.name ?? deviceId,
+				detail: text.slice(0, 80),
+				inbound: false,
+			});
+		}
 	}
 
 	// ---- discovery beacons -------------------------------------------------
@@ -482,7 +485,7 @@ export class RemoteService {
 			},
 			abort: (tabId) => this.deps.host.abort(tabId).then(() => undefined),
 			promptDevice: async (text, from) => {
-				const result = await this.deps.host.remoteControlPrompt(text);
+				await this.deps.host.remoteControlPrompt(text);
 				this.audit({
 					kind: "prompt_device",
 					deviceId: this.tokenDeviceId(from),
@@ -490,7 +493,6 @@ export class RemoteService {
 					detail: text.slice(0, 80),
 					inbound: true,
 				});
-				return result;
 			},
 			tokens: () => this.store.readTokens(),
 			saveTokens: (tokens) => this.store.writeTokens(tokens),

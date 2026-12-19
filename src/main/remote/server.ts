@@ -5,8 +5,9 @@
  * give me a token, which tabs are open, what is in one of them, let me watch
  * one, and let me type into one. It cannot create tabs here, cannot read files,
  * and cannot reach anything outside these routes. The one exception is
- * deliberate: `POST /v1/prompt` with no tab id is the `roam -p` shape, and it
- * works by *this* machine opening its own tab through the tool it already has.
+ * deliberate: `POST /v1/prompt` with no tab id is the `roam -p` shape — this
+ * machine runs it headless, in a workspace of its own, with no tab of its own
+ * opening in the window.
  *
  * Access rules, in the order they are applied:
  *
@@ -89,10 +90,11 @@ export interface RemoteServerDeps {
 	prompt(tabId: string, text: string, from: string): Promise<void>;
 	abort(tabId: string): Promise<void>;
 	/**
-	 * The `roam -p` shape: make sure a tab exists for remote prompts and type
-	 * into it. Returns the tab that ran it.
+	 * The `roam -p` shape: run a prompt with no tab named. This machine does the
+	 * work silently — no tab, no window chrome — and accepts the prompt as soon
+	 * as the run starts.
 	 */
-	promptDevice(text: string, from: string): Promise<{ tabId: string }>;
+	promptDevice(text: string, from: string): Promise<void>;
 	tokens(): TokenRecord[];
 	saveTokens(tokens: TokenRecord[]): void;
 	blocked(): BlockedRecord[];
@@ -612,8 +614,8 @@ export class RemoteServer {
 			this.reply(res, 400, { error: "bad_request", detail: "text is required" });
 			return;
 		}
-		const { tabId } = await this.deps.promptDevice(text, token.name || token.deviceId);
-		this.reply(res, 202, { ok: true, tabId });
+		await this.deps.promptDevice(text, token.name || token.deviceId);
+		this.reply(res, 202, { ok: true });
 	}
 
 	private handleEvents(res: ServerResponse, token: TokenRecord, tabId: string): void {

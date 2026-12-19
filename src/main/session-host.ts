@@ -239,9 +239,12 @@ export class SessionHost {
 	/** Told when a tab appears, vanishes or starts/stops working, so peer rows
 	 *  and remote tab lists can be refreshed without polling the whole host. */
 	private remoteTabsListeners = new Set<() => void>();
-	/** The tab that runs device-level remote prompts (`POST /v1/prompt`); created
-	 *  on demand and reused until the user closes it. */
-	private remoteControlTabId: string | null = null;
+	/** Where device-level remote prompts (`POST /v1/prompt`) run: a headless
+	 *  session in a cowork workspace, created on the first one and reused. It is
+	 *  deliberately NOT a tab — the target does the work silently. */
+	private silentRun: { cwd: string; runtime: AgentSessionRuntime } | null = null;
+	/** A start in flight, so two prompts at once cannot mint two runtimes. */
+	private silentRunStarting: Promise<AgentSessionRuntime> | null = null;
 	/** `open_session` requests parked until the window answers (see
 	 *  requestOpenSession); the key is the requestId we minted. */
 	private openSessionWaiters = new Map<string, (ack: OpenSessionAckDTO) => void>();
@@ -752,19 +755,93 @@ export class SessionHost {
 	}
 
 	/**
-	 * Run a device-level remote prompt. There is no default project, so this is
-	 * always a cowork tab: `POST /v1/prompt` is the `roam -p` shape and the far
-	 * side must not start a session in some folder of its own choosing.
+	 * Run a device-level remote prompt (`POST /v1/prompt`): the target does the
+	 * work and nothing appears in its window. No tab is created — a controller
+	 * asking for something must not open a session on someone else's screen. The
+	 * run happens headless in a cowork workspace of its own (there is no default
+	 * project, and the far side must not pick a folder), with the transcript
+	 * stamped `interactive: false` so the sidebar history stays user history.
 	 */
-	async remoteControlPrompt(text: string): Promise<{ tabId: string }> {
-		if (this.remoteControlTabId !== null && this.tabs.has(this.remoteControlTabId)) {
-			await this.prompt(this.remoteControlTabId, text);
-			return { tabId: this.remoteControlTabId };
+	async remoteControlPrompt(text: string): Promise<void> {
+		const runtime = await this.ensureSilentRun();
+		await this.promptSilently(runtime, text);
+	}
+
+	/** The silent runtime, created once per app run so device prompts share one
+	 *  context the way a `roam -p` loop in one folder would. */
+	private async ensureSilentRun(): Promise<AgentSessionRuntime> {
+		if (this.silentRun) return this.silentRun.runtime;
+		this.silentRunStarting ??= this.startSilentRun().finally(() => {
+			this.silentRunStarting = null;
+		});
+		return this.silentRunStarting;
+	}
+
+	private async startSilentRun(): Promise<AgentSessionRuntime> {
+		const cwd = createCoworkFolder();
+		// A workspace minted for this run remembers no profile, so the app default
+		// decides which agent dir (auth, packages, settings) it reads.
+		const profileName = this.profiles.list().default ?? null;
+		const { agentDir } = this.profiles.resolveAgentDir(profileName);
+		const permission: PermissionModeState = { mode: this.defaultPermissionMode() };
+		let runtime: AgentSessionRuntime;
+		try {
+			runtime = await createPlusAgentSessionRuntime({
+				cwd,
+				agentDir,
+				// Headless: no `ui` handlers, so no dialog can be asked of a window
+				// that has no tab to show it in — and `interactive: false` is the
+				// header marker history surfaces filter on.
+				interactive: false,
+				excludeTools: ["subagent"],
+				extensionFactories: [
+					createPermissionsExtension({ state: permission }),
+					...(createMcpExtension
+						? [createMcpExtension({ loadConfig: () => listMcpServers({ agentDir, cwd }) })]
+						: []),
+				],
+				onError: (error) => console.error(`[remote] silent run: ${error.error}`),
+			});
+		} catch (err) {
+			console.error(`[remote] could not start the silent run: ${(err as Error).stack ?? err}`);
+			throw err;
+		} finally {
+			// `interactive` is process-global in the SDK (the factory writes the
+			// default every session header falls back to), so the silent run flips
+			// it off for everyone. Every tab in this app is user history — put it
+			// back the moment the silent runtime exists.
+			sdk.setDefaultSessionInteractive(true);
 		}
-		const ack = await this.requestOpenSession("", { kind: "cowork", prompt: text });
-		if (!ack.ok || !ack.tabId) throw new Error(ack.error ?? "the Roam window did not open a tab.");
-		this.remoteControlTabId = ack.tabId;
-		return { tabId: ack.tabId };
+		this.silentRun = { cwd, runtime };
+		return runtime;
+	}
+
+	/** One prompt into the silent session. The run outlives the request — nobody
+	 *  here is watching it — so this resolves as soon as the SDK accepts the
+	 *  prompt; only a rejection that beats acceptance (no model/auth, compaction
+	 *  in flight) is the caller's error. Same fire-and-forget shape as the SDK's
+	 *  own rpc host. */
+	private async promptSilently(runtime: AgentSessionRuntime, text: string): Promise<void> {
+		let accepted!: () => void;
+		const started = new Promise<void>((resolve) => {
+			accepted = resolve;
+		});
+		const attempt = runtime.session.prompt(text, {
+			streamingBehavior: "followUp",
+			preflightResult: () => accepted(),
+		});
+		await Promise.race([
+			started,
+			attempt.then(
+				() => undefined,
+				(error: unknown) => {
+					throw error;
+				},
+			),
+		]);
+		attempt.catch((error: unknown) => {
+			console.error(`[remote] silent run failed: ${error instanceof Error ? error.message : String(error)}`);
+		});
 	}
 
 	/**
@@ -1457,5 +1534,17 @@ export class SessionHost {
 			await this.destroyTab(tab);
 		}
 		this.tabs.clear();
+		// A start that is still in flight would otherwise land after the sweep and
+		// leave one runtime nobody disposes.
+		if (this.silentRunStarting) await this.silentRunStarting.catch(() => undefined);
+		const silent = this.silentRun;
+		this.silentRun = null;
+		if (silent) {
+			try {
+				await silent.runtime.dispose();
+			} catch (err) {
+				console.warn("[session-host] error disposing the silent remote run", err);
+			}
+		}
 	}
 }

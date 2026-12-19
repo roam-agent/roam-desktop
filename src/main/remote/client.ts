@@ -293,17 +293,19 @@ export class RemoteClient {
 		return result.ok;
 	}
 
-	/** The `roam -p` shape: the far side decides which tab runs it. */
-	async promptDevice(deviceId: string, text: string): Promise<{ tabId: string } | null> {
+	/** The `roam -p` shape: the far side runs it, silently, and has no tab to
+	 *  name. `true` means the prompt was accepted; a refusal on that side is an
+	 *  error the caller can show (`false` only means "no such device here"). */
+	async promptDevice(deviceId: string, text: string): Promise<boolean> {
 		const device = this.device(deviceId);
-		if (!device) return null;
-		const result = await this.request<{ tabId?: string }>(device, "/v1/prompt", {
+		if (!device) return false;
+		const result = await this.request(device, "/v1/prompt", {
 			method: "POST",
 			body: { text },
 			timeoutMs: 60_000,
 		});
-		if (!result.ok) return null;
-		return { tabId: typeof result.body.tabId === "string" ? result.body.tabId : "" };
+		if (!result.ok) throw new Error(result.detail);
+		return true;
 	}
 
 	/**

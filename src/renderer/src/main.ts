@@ -952,8 +952,9 @@ function init(): void {
 	// ---- Remote group (sidebar.ts) -----------------------------------------
 	sidebar.onOpenRemote = (device, remoteTab) => void openRemoteTab(device.deviceId, device.name, remoteTab.remoteTabId, remoteTab.title);
 
-	// `roam -p`: one prompt, answered by the machine itself. No tab is named, so
-	// that side opens (or reuses) a cowork session and runs it there.
+	// `roam -p`: one prompt, answered by the machine itself. No tab is named and
+	// none opens over there — the target runs it silently, so all this side gets
+	// back is whether it accepted the prompt.
 	sidebar.onPromptDevice = (device) => {
 		void dialogs
 			.promptLocal(t("remote.sendPrompt"), "", t("remote.sendPromptSub", { device: device.name }))
@@ -961,7 +962,14 @@ function init(): void {
 				const prompt = text?.trim();
 				if (!prompt) return;
 				try {
-					await window.pi.remotePromptDevice(device.deviceId, prompt);
+					const ok = await window.pi.remotePromptDevice(device.deviceId, prompt);
+					if (!ok) {
+						dialogs.notify(
+							t("app.sendFailed", { message: t("remote.pairUnreachable", { device: device.name }) }),
+							"error",
+						);
+						return;
+					}
 					dialogs.notify(t("remote.promptSent", { device: device.name }), "ok", 5000);
 				} catch (err) {
 					dialogs.notify(t("app.sendFailed", { message: errText(err) }), "error");

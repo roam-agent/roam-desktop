@@ -1569,11 +1569,11 @@ export interface PiApi {
 	remotePrompt(tabId: string, text: string): Promise<void>;
 	remoteAbort(tabId: string): Promise<void>;
 	/**
-	 * `roam -p` semantics on another machine: the target ensures a cowork tab of
-	 * its own, prompts it and resolves that tab's id here. The target's agent
-	 * then does whatever the prompt says with its own `open_session` tool.
+	 * `roam -p` semantics on another machine: the target runs the prompt
+	 * silently — headless, in a workspace of its own, with no tab opened in its
+	 * window. `true` means it accepted the prompt.
 	 */
-	remotePromptDevice(deviceId: string, text: string): Promise<{ tabId: string } | null>;
+	remotePromptDevice(deviceId: string, text: string): Promise<boolean>;
 	onMenuAction(cb: (action: MenuActionDTO) => void): () => void;
 	onAuthPrompt(cb: (prompt: AuthPromptDTO) => void): () => void;
 	/** The SDK resolved a prompt out-of-band (e.g. OAuth callback beat manual code). */
