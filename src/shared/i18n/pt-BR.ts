@@ -123,6 +123,7 @@ export const ptBR: Catalog = {
 	"filetree.loading": "Carregando…",
 	"filetree.emptyFolder": "Pasta vazia",
 	"filetree.foot": "Clique duplo mostra no Finder · clique direito abre ações",
+	"filetree.footRemote": "Em {device} · clique direito para ações",
 	"filetree.attachFile": "Anexar arquivo ao prompt",
 	"filetree.attachFolder": "Anexar pasta ao prompt",
 	"filetree.addedTitle": "Adicionado ao prompt",
@@ -886,7 +887,7 @@ export const ptBR: Catalog = {
 	"remote.pairBusy": "{device} já tem uma solicitação aberta — aprove ou recuse lá.",
 	"remote.tabChip": "Sessão controlada em {device}",
 	"remote.closeTab": "Fechar esta aba — a sessão em {device} continua rodando",
-	"remote.banner": "{device} — o prompt e a parada são seus; retroceder, bifurcar, arquivos e exportar ficam naquela máquina.",
+	"remote.banner": "{device} — prompts e parada são seus; arquivos, /cd e /export respondem de lá. Retroceder e bifurcar ficam naquela máquina.",
 	"remote.bannerLink": "Conexão…",
 	"remote.streamedFrom": "transmitido de {device}",
 	"remote.placeholder": "Prompt para a sessão de {device}…",
@@ -899,6 +900,10 @@ export const ptBR: Catalog = {
 	"remote.promptSent": "Entregue a {device} — roda lá como roam -p.",
 	"remote.noTarget": "Nenhum dispositivo acessível agora.",
 	"remote.localOnly": "Esta aba é uma sessão em {device} — essa ação fica lá.",
+	"remote.cloned": "Clonado em {device} — a nova aba fica lá, não aqui.",
+	"remote.cdTitle": "Mudar a pasta da sessão de {device}",
+	"remote.cdDone": "Essa sessão agora trabalha em {path}",
+	"remote.cdFailed": "Não foi possível mudar de pasta: {error}",
 	"remote.noCommands": "A máquina de destino lista os próprios comandos; aqui só se enviam prompts.",
 // ---- plurais ----
 	// O português distingue singular e plural, então cada entrada leva `one` e `other`;

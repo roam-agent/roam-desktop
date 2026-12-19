@@ -122,6 +122,7 @@ export const de: Catalog = {
 	"filetree.loading": "Wird geladen…",
 	"filetree.emptyFolder": "Leerer Ordner",
 	"filetree.foot": "Doppelklick zum Anzeigen · Rechtsklick für Aktionen",
+	"filetree.footRemote": "Auf {device} · Rechtsklick für Aktionen",
 	"filetree.attachFile": "Datei an den Prompt anhängen",
 	"filetree.attachFolder": "Ordner an den Prompt anhängen",
 	"filetree.addedTitle": "Zum Prompt hinzugefügt",
@@ -885,7 +886,7 @@ export const de: Catalog = {
 	"remote.pairBusy": "{device} hat bereits eine offene Anfrage — dort bestätigen oder ablehnen.",
 	"remote.tabChip": "Gesteuerte Sitzung auf {device}",
 	"remote.closeTab": "Diesen Tab schließen — die Sitzung auf {device} läuft weiter",
-	"remote.banner": "{device} — Prompt und Stopp liegen bei dir; Zurückspulen, Forken, Dateien und Export bleiben auf jenem Rechner.",
+	"remote.banner": "{device} — Prompts und Stopp liegen bei dir; Dateien, /cd und /export werden von dort beantwortet. Zurückspulen und Forken bleiben auf jenem Rechner.",
 	"remote.bannerLink": "Verbindung…",
 	"remote.streamedFrom": "gestreamt von {device}",
 	"remote.placeholder": "Prompt an die Sitzung von {device}…",
@@ -898,6 +899,10 @@ export const de: Catalog = {
 	"remote.promptSent": "An {device} zugestellt — läuft dort wie roam -p.",
 	"remote.noTarget": "Gerade ist kein Gerät erreichbar.",
 	"remote.localOnly": "Dieser Tab ist eine Sitzung auf {device} — diese Aktion bleibt dort.",
+	"remote.cloned": "Auf {device} geklont — der neue Tab ist dort, nicht hier.",
+	"remote.cdTitle": "Sitzungsordner von {device} wechseln",
+	"remote.cdDone": "Diese Sitzung arbeitet jetzt in {path}",
+	"remote.cdFailed": "Ordnerwechsel fehlgeschlagen: {error}",
 	"remote.noCommands": "Die Gegenstelle listet ihre eigenen Befehle; hier gibt es nur Prompts.",
 	// ---- Pluralformen ----
 	// Das Deutsche unterscheidet Singular und Plural; `tn()` interpoliert {count}

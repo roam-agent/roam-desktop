@@ -4,7 +4,7 @@
  */
 
 import { existsSync, statSync } from "node:fs";
-import { mkdir, copyFile, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, copyFile, readFile, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -14,12 +14,13 @@ import type { MenuItemConstructorOptions, SaveDialogOptions } from "electron";
 import { isImagePath } from "../shared/attachments.ts";
 import { t } from "../shared/i18n/index.ts";
 import { isAppLanguage } from "../shared/i18n/locales.ts";
-import { IPC, type CommandDTO, type CompactionPatch, type DirEntryDTO, type ListDirResultDTO, type McpPatchScopeDTO, type McpTargetDTO, type OpenSessionAckDTO, type PackageLogEntryDTO, type PackageToolsSettingsDTO, type PermissionMode, type ProfileDTO, type SessionExportResultDTO, type SessionImportResultDTO, type TabKind, type ThemeMode } from "../shared/ipc-types.ts";
+import { IPC, type CommandDTO, type CompactionPatch, type ListDirResultDTO, type McpPatchScopeDTO, type McpTargetDTO, type OpenSessionAckDTO, type PackageLogEntryDTO, type PackageToolsSettingsDTO, type PermissionMode, type ProfileDTO, type SessionExportResultDTO, type SessionImportResultDTO, type TabKind, type ThemeMode } from "../shared/ipc-types.ts";
 import { LoginBridge } from "./auth-bridge.ts";
 import { openInNewTab } from "./browser-link.ts";
 import { DialogBridge } from "./dialogs.ts";
 import { attachDictation, openDictationSettings } from "./dictation.ts";
 import { EXTRA_BIN_DIRS, listAvailableEditors, openInEditor } from "./editor.ts";
+import { listDirIn } from "./list-dir.ts";
 import { applyAppLanguage, currentLocale, resolveAppLocale } from "./locale.ts";
 import { buildApplicationMenu, setFileTreeMenuEnabled } from "./menu.ts";
 import { McpStore } from "./mcp.ts";
@@ -60,7 +61,6 @@ const MAX_PREVIEW_IMAGE_BYTES = 10 * 1024 * 1024;
 // can join the path-reference attachment pipeline; keep the inbox generous but
 // bounded so a misdropped video can't fill the disk.
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
-const MAX_LIST_DIR_ENTRIES = 60;
 const IMAGE_MIME_BY_EXT: Record<string, string> = {
 	png: "image/png",
 	jpg: "image/jpeg",
@@ -486,76 +486,6 @@ function broadcastProfilesChanged(): void {
 // store changes only need a renderer broadcast.
 profileStore.onChanged = broadcastProfilesChanged;
 
-/**
- * One-segment directory listing rooted at `cwd`, prefix-filtered *before* the
- * cap so "keep typing to narrow" can surface entries beyond it. Typed traversal
- * ("@../") is honored: the resolved dir may sit outside `cwd`, and relBase then
- * carries the ".." segments back to the caller. A type-ahead UI treats
- * vanished/locked dirs as "no suggestions", so errors resolve to an empty
- * listing. Shared by the tab-scoped @-menu (`listDir`) and the startup card,
- * which has no session yet and passes its own folder as `cwd` (`listDirAt`).
- */
-async function listDirIn(cwd: string, subpath: string, prefixRaw?: string): Promise<ListDirResultDTO> {
-	const empty: ListDirResultDTO = { entries: [], truncated: false };
-	if (typeof cwd !== "string" || !cwd) return empty;
-	const rawSubpath = typeof subpath === "string" ? subpath : "";
-	// "~" is the home directory, not a folder named "~": "@~" and "@~/x" browse from
-	// there, like the TUI's @-mention does.
-	const tilde = rawSubpath === "~" || rawSubpath.startsWith("~/");
-	const base = tilde ? homedir() : cwd;
-	const resolved = tilde ? path.normalize(`${base}${rawSubpath.slice(1)}`) : path.resolve(cwd, rawSubpath);
-	let relBase: string;
-	try {
-		// A tilde listing keeps "~" in its paths so the composer splices them straight back
-		// into the token ("@~/Documents"); cwd listings stay cwd-relative ("../sibling").
-		// An absolute subpath ("/cd /Users/…") keeps its absolute form — a relative
-		// path back to the cwd would splice nonsense into the draft.
-		const absolute = !tilde && path.isAbsolute(rawSubpath);
-		const rel = absolute
-			? resolved.split(path.sep).join("/")
-			: path.relative(base, resolved).split(path.sep).join("/");
-		relBase = !tilde ? rel : rel ? `~/${rel}` : "~";
-		const dirents = await readdir(resolved, { withFileTypes: true });
-		const prefix = (typeof prefixRaw === "string" ? prefixRaw : "").toLowerCase();
-		// Directory prefix for every entry's relPath: empty for the cwd root, "/" at
-		// a filesystem root (so "@/" splices back as "@/Applications", not the
-		// cwd-relative "@Applications"), otherwise the cleaned base plus one "/".
-		const relPrefix = relBase === "/" ? "/" : relBase ? `${relBase.replace(/\/$/, "")}/` : "";
-		// Dotfiles stay hidden unless the user is explicitly typing them.
-		const wantHidden = prefix.startsWith(".");
-		const entries: DirEntryDTO[] = [];
-		for (const dirent of dirents) {
-			if (!wantHidden && dirent.name.startsWith(".")) continue;
-			if (prefix && !dirent.name.toLowerCase().startsWith(prefix)) continue;
-			let isDir = dirent.isDirectory();
-			if (!isDir && !dirent.isFile()) {
-				// Symlinks resolve to their target (a linked dir stays browsable);
-				// broken links and sockets/fifos/devices are skipped.
-				try {
-					const target = await stat(path.join(resolved, dirent.name));
-					isDir = target.isDirectory();
-					if (!isDir && !target.isFile()) continue;
-				} catch {
-					continue;
-				}
-			}
-			entries.push({
-				name: dirent.name,
-				// relPrefix already carries the separator (see above).
-				relPath: `${relPrefix}${dirent.name}`,
-				absPath: path.join(resolved, dirent.name),
-				isDir,
-			});
-		}
-		entries.sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) : a.isDir ? -1 : 1));
-		const truncated = entries.length > MAX_LIST_DIR_ENTRIES;
-		const visible = truncated ? entries.slice(0, MAX_LIST_DIR_ENTRIES) : entries;
-		return { entries: visible, truncated };
-	} catch {
-		return empty; // not a dir / permission / deleted mid-typing
-	}
-}
-
 function registerIpc(): void {
 	// ---- remote (LAN collaboration) ----
 	// The pane and the sidebar paint one snapshot, so every mutation answers
@@ -579,6 +509,14 @@ function registerIpc(): void {
 	ipcMain.handle(IPC.invoke.remotePrompt, (_e, tabId: string, text: string) => remoteService.promptTab(tabId, text));
 	ipcMain.handle(IPC.invoke.remoteAbort, (_e, tabId: string) => remoteService.abortTab(tabId));
 	ipcMain.handle(IPC.invoke.remotePromptDevice, (_e, deviceId: string, text: string) => remoteService.promptDevice(deviceId, text));
+	// The remote tab's own surroundings are asked of the machine that owns them —
+	// this process has no such folder or session to read locally.
+	ipcMain.handle(IPC.invoke.remoteListDir, (_e, tabId: string, subpath: string, prefix?: string) => remoteService.listDir(tabId, subpath, prefix));
+	ipcMain.handle(IPC.invoke.remoteSkills, (_e, tabId: string) => remoteService.skills(tabId));
+	ipcMain.handle(IPC.invoke.remoteRename, (_e, tabId: string, name: string) => remoteService.renameTab(tabId, name));
+	ipcMain.handle(IPC.invoke.remoteClone, (_e, tabId: string) => remoteService.cloneTab(tabId));
+	ipcMain.handle(IPC.invoke.remoteCd, (_e, tabId: string, dirPath: string) => remoteService.cdTab(tabId, dirPath));
+	ipcMain.handle(IPC.invoke.remoteExport, (_e, tabId: string, outputPath?: string) => remoteService.exportTab(tabId, outputPath));
 	// Profile mutations refresh the native menu + broadcast via profileStore.onChanged.
 	ipcMain.handle(IPC.invoke.panelApply, (_e, tabId: string, request: PanelApplyRequestDTO) => panelStore.apply(tabId, request));
 	ipcMain.handle(IPC.invoke.createTab, (_e, opts: { cwd?: string; profileName?: string | null; kind?: TabKind }) => sessionHost.createTab(opts));

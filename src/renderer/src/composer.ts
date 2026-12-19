@@ -47,6 +47,7 @@ import { commitAtCaret, DictationControl } from "./dictation.ts";
 import type { Dialogs } from "./dialogs.ts";
 import { icon } from "./icons.ts";
 import { formatTokens, isRemoteTab, store, type TabState } from "./store.ts";
+import { tabPort } from "./tab-port.ts";
 import { searchSvg } from "./message-search.ts";
 
 /** Renderer-side guard, kept in sync with the main-process inbox cap. */
@@ -289,8 +290,9 @@ export class Composer {
 		});
 		this.queueChip.hidden = true;
 		this.queueClearBtn = this.chipButton("✕", t("comp.queueClear"), () => {
-			const tabId = store.activeTabId;
-			if (tabId && !isRemoteTab(store.active)) void window.pi.clearQueue(tabId).catch((err) => this.showError(err));
+			// The queue lives in the host that runs the turn: a remote port has none
+			// here, so it resolves null and nothing is sent.
+			void tabPort(store.active)?.clearQueue().catch((err) => this.showError(err));
 		});
 		this.queueClearBtn.hidden = true;
 
@@ -302,22 +304,19 @@ export class Composer {
 			textarea: this.textarea,
 			// The @-picker is cwd-rooted (the shell lists, main guards traversal);
 			// listings/commands follow the active tab, so the closures read the store
-			// at call time and the caches are dropped on every tab switch.
-			// Files and host commands are the target machine's business: a remote tab
-			// gets no @-picker and only the composer's own builtin slashes, because a
-			// typed slash is sent over as prompt text and runs there.
-			listDir: (dir, filter) => {
-				const tabId = store.activeTabId;
-				if (!tabId || isRemoteTab(store.active)) return Promise.resolve({ entries: [], truncated: false });
-				return window.pi.listDir(tabId, dir, filter);
-			},
-			listCommands: () => {
-				const tabId = store.activeTabId;
-				if (!tabId || isRemoteTab(store.active)) return Promise.resolve([] as CommandDTO[]);
-				return window.pi.listCommands(tabId);
-			},
+			// at call time and the caches are dropped on every tab switch. Both come
+			// from the tab's port: a folder on this disk, or the folder of the machine
+			// that owns the session — the same shape either way.
+			listDir: (dir, filter) =>
+				tabPort(store.active)?.listDir(dir, filter) ?? Promise.resolve({ entries: [], truncated: false }),
+			listCommands: (): Promise<CommandDTO[]> =>
+				tabPort(store.active)?.listCommands() ?? Promise.resolve([] as CommandDTO[]),
 			builtinSlash: Composer.BUILTIN_SLASH,
-			onAttach: (entry) => this.addAttachment(entry.absPath, entry.isDir),
+			// The picker already spliced `@relPath` into the box; the chip is the
+			// local half, so only a port that can attach files adds it.
+			onAttach: (entry) => {
+				if (tabPort(store.active)?.canAttach) this.addAttachment(entry.absPath, entry.isDir);
+			},
 		});
 		this.attachButton.addEventListener("click", () => void this.pickFiles());
 		this.textarea.addEventListener("keydown", (e) => {
@@ -329,8 +328,7 @@ export class Composer {
 			if (this.handleHistoryKeydown(e)) return;
 			if (e.key === "Escape" && store.active?.streaming) {
 				e.preventDefault();
-				if (isRemoteTab(store.active)) void window.pi.remoteAbort(store.activeTabId);
-				else void window.pi.abort(store.activeTabId);
+				void tabPort(store.active)?.abort();
 				return;
 			}
 			if (e.key === "Escape" && store.activeTabId && store.hasRunningBash(store.activeTabId)) {
@@ -356,13 +354,8 @@ export class Composer {
 			}
 		});
 		this.button.addEventListener("click", () => {
-			if (store.active?.streaming) {
-				const tabId = store.activeTabId;
-				if (isRemoteTab(store.active)) void window.pi.remoteAbort(tabId);
-				else void window.pi.abort(tabId);
-			} else {
-				this.submit();
-			}
+			if (store.active?.streaming) void tabPort(store.active)?.abort();
+			else this.submit();
 		});
 
 		// Permission-mode dropdown: first chip of the meta band, left of the
@@ -661,10 +654,12 @@ export class Composer {
 	}
 
 	/**
-	 * A remote tab is prompt-only here: the session, its model, its permission
-	 * mode and its files belong to the machine that owns it. Anything that would
-	 * need a local session says so instead of firing an IPC call for a tab id
-	 * main has never heard of.
+	 * A remote tab is prompt-only here: its model, permission mode, compaction and
+	 * bash runs happen inside the session on the machine that owns it. Anything
+	 * that would need a local session says so instead of firing an IPC call for a
+	 * tab id main has never heard of. (Operations that have a remote
+	 * implementation — files, skills, rename, clone, /cd, /export — go through
+	 * TabPort and never reach this guard.)
 	 */
 	private refuseRemote(): boolean {
 		const tab = store.active;
@@ -892,8 +887,9 @@ export class Composer {
 			this.closeSkillsPopover = null;
 		};
 		const requestTab = tab.tabId;
-		void window.pi
-			.listSkills(requestTab)
+		// Skills are the session machine's own files: the port answers with what
+		// that machine would show in its own composer.
+		void (tabPort(tab)?.listSkills() ?? Promise.resolve([] as SkillDTO[]))
 			.then((skills) => {
 				if (!this.skillsPopover || store.activeTabId !== requestTab) return;
 				this.renderSkills(skills, popover);
@@ -956,7 +952,9 @@ export class Composer {
 		this.textarea.value = value.slice(0, caret) + gap + inline + value.slice(this.textarea.selectionEnd ?? caret);
 		const next = caret + gap.length + inline.length;
 		this.textarea.setSelectionRange(next, next);
-		this.addAttachment(entry.absPath, entry.isDir);
+		// Only a port that can attach files adds a chip; on a remote tab the mention
+		// alone tells the agent there which file is meant.
+		if (tabPort(store.active)?.canAttach) this.addAttachment(entry.absPath, entry.isDir);
 		this.textarea.focus();
 	}
 
@@ -1363,8 +1361,9 @@ export class Composer {
 		if (text === "/export" || text.startsWith("/export ")) {
 			const target = text.slice("/export".length).trim();
 			const tab = store.active;
-			if (this.refuseRemote()) return;
-			// Same gate as the ⋯ row: there is no transcript file to dump yet.
+			// Same gate as the ⋯ row: there is no transcript file to dump yet. (The
+			// write itself belongs to the tab's port, so a remote tab exports on the
+			// machine that holds the session.)
 			if (tab && tab.meta?.persisted !== true) {
 				this.dialogs.notify(t("comp.exportNeedsTranscript"), "info");
 				return;
@@ -1400,14 +1399,15 @@ export class Composer {
 				return;
 			}
 		}
-		// Attachments are files on *this* disk; a remote prompt arrives as text only.
-		const remote = isRemoteTab(store.active);
-		if (remote && (this.attachments.length > 0 || this.folderPaths.size > 0)) {
+		// Attachments are files on the local disk, so only a port that can attach
+		// accepts them; a remote prompt arrives on the target as text only.
+		const canAttach = tabPort(store.active)?.canAttach !== false;
+		if (!canAttach && (this.attachments.length > 0 || this.folderPaths.size > 0)) {
 			this.dialogs.notify(t("remote.attachmentsOff"), "info", 5000);
 			return;
 		}
-		const attachments = remote ? [] : this.attachments;
-		const mode = remote ? undefined : store.active?.streaming ? this.sendMode : undefined;
+		const attachments = canAttach ? this.attachments : [];
+		const mode = canAttach && store.active?.streaming ? this.sendMode : undefined;
 		this.textarea.value = "";
 		this.endHistoryWalk();
 		this.attachments = [];
@@ -1525,6 +1525,10 @@ export class Composer {
 		this.thinkingBtn.textContent = active?.meta ? `✦ ${active.meta.thinkingLevel}` : t("comp.thinkingChip");
 		this.thinkingBtn.disabled = !active;
 		this.skillsBtn.disabled = !active;
+		// A browsed file on this disk cannot ride a remote prompt (only text crosses
+		// the wire), so a port that cannot attach leaves the picker off; @ mentions
+		// and the Files panel still reach that machine's files by name.
+		this.attachButton.disabled = !active || !tabPort(active)?.canAttach;
 		if (active?.compacting) {
 			this.compactBtn.textContent = t("comp.abortCompact");
 			this.compactBtn.classList.add("composer-chip-danger");

@@ -1,13 +1,19 @@
 /**
  * The LAN HTTP API this machine serves to another Roam desktop.
  *
- * Scope: everything the controlling machine needs and nothing more — who am I,
- * give me a token, which tabs are open, what is in one of them, let me watch
- * one, and let me type into one. It cannot create tabs here, cannot read files,
- * and cannot reach anything outside these routes. The one exception is
- * deliberate: `POST /v1/prompt` with no tab id is the `roam -p` shape — this
- * machine runs it headless, in a workspace of its own, with no tab of its own
- * opening in the window.
+ * Scope: everything the controlling machine needs to *drive* a session here and
+ * nothing more — who am I, give me a token, which tabs are open, what is in one
+ * of them, let me watch one, let me type into one, and let me use the surfaces
+ * its own window would use on that tab: browse its folder, read its skills,
+ * rename it, clone it (to a sibling tab *on this machine*), move it with /cd,
+ * and export it to a file here. Every path is resolved against that tab's own
+ * working directory or an absolute path this machine reports back, so the
+ * controller never names a file on its own disk. It cannot create tabs from
+ * scratch, cannot read a file's contents, and cannot reach anything outside
+ * these routes. The one route that starts work without a tab is deliberate:
+ * `POST /v1/prompt` with no tab id is the `roam -p` shape — this machine runs
+ * it headless, in a workspace of its own, with no tab of its own opening in the
+ * window.
  *
  * Access rules, in the order they are applied:
  *
@@ -32,7 +38,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import type { ChatMessageDTO, SanitizedEvent } from "../../shared/ipc-types.ts";
+import type { ChatMessageDTO, ListDirResultDTO, SanitizedEvent, SkillDTO } from "../../shared/ipc-types.ts";
 import { mintToken, tokenMatches, type MintedToken } from "./identity.ts";
 import type { BlockedRecord, TokenRecord } from "./remote-store.ts";
 
@@ -90,6 +96,24 @@ export interface RemoteServerDeps {
 	prompt(tabId: string, text: string, from: string): Promise<void>;
 	abort(tabId: string): Promise<void>;
 	/**
+	 * One directory level of that tab's own folder — what its Files panel and its
+	 * `@` menu show. Relative subpaths are resolved here, against that folder, so
+	 * the controller never names a path on a disk it cannot see.
+	 */
+	listDir(tabId: string, subpath: string, prefix?: string): Promise<ListDirResultDTO>;
+	/** The skills that tab's session sees (they are installed on this machine). */
+	skills(tabId: string): Promise<SkillDTO[]>;
+	/** Rename that session (the sidebar here says the same name). */
+	rename(tabId: string, name: string): Promise<void>;
+	/** Fork that session to a sibling tab **on this machine**. */
+	clone(tabId: string): Promise<void>;
+	/** Move that tab to another folder here; resolves once it really moved. */
+	cd(tabId: string, dirPath: string): Promise<void>;
+	/** Write that session out to a file here; resolves the path written. */
+	exportSession(tabId: string, outputPath: string): Promise<string>;
+	/** Where an export lands when the controller names no path. */
+	defaultExportPath(tabId: string): Promise<string>;
+	/**
 	 * The `roam -p` shape: run a prompt with no tab named. This machine does the
 	 * work silently — no tab, no window chrome — and accepts the prompt as soon
 	 * as the run starts.
@@ -102,7 +126,7 @@ export interface RemoteServerDeps {
 	onPairRequest(ask: PairingAsk): void;
 	/** One line in the settings audit list. */
 	audit(entry: {
-		kind: "pair_request" | "pair_approved" | "pair_denied" | "pair_blocked" | "pair_timeout";
+		kind: "pair_request" | "pair_approved" | "pair_denied" | "pair_blocked" | "pair_timeout" | "tab_action";
 		deviceId: string;
 		deviceName: string;
 		detail?: string;
@@ -391,6 +415,70 @@ export class RemoteServer {
 				this.reply(res, 200, { ok: true });
 				return;
 			}
+			// The rest is the tab's own surroundings: its folder, its skills, its
+			// name, a clone of it, its folder again after /cd, and its export.
+			if (!known()) {
+				this.reply(res, 404, { error: "unknown_tab" });
+				return;
+			}
+			if (action === "files" && req.method === "GET") {
+				const listing = await this.deps.listDir(
+					tabId,
+					url.searchParams.get("path") ?? "",
+					url.searchParams.get("prefix") ?? "",
+				);
+				this.reply(res, 200, listing);
+				return;
+			}
+			if (action === "skills" && req.method === "GET") {
+				this.reply(res, 200, { skills: await this.deps.skills(tabId) });
+				return;
+			}
+			if (action === "rename" && req.method === "POST") {
+				const body = await this.readBody(req);
+				if (!body) {
+					this.reply(res, 413, { error: "bad_request" });
+					return;
+				}
+				const name = typeof body.name === "string" ? body.name.slice(0, 200) : null;
+				if (name === null) {
+					this.reply(res, 400, { error: "bad_request", detail: "name is required" });
+					return;
+				}
+				await this.act(res, tabId, token, "rename", () => this.deps.rename(tabId, name));
+				return;
+			}
+			if (action === "clone" && req.method === "POST") {
+				await this.act(res, tabId, token, "clone", () => this.deps.clone(tabId));
+				return;
+			}
+			if (action === "cd" && req.method === "POST") {
+				const body = await this.readBody(req);
+				if (!body) {
+					this.reply(res, 413, { error: "bad_request" });
+					return;
+				}
+				const dirPath = typeof body.path === "string" ? body.path.trim() : "";
+				if (dirPath === "") {
+					this.reply(res, 400, { error: "bad_request", detail: "path is required" });
+					return;
+				}
+				await this.act(res, tabId, token, "cd", async () => {
+					await this.deps.cd(tabId, dirPath);
+					// The folder it really ended up in, read back from this machine.
+					return { cwd: this.deps.listTabs().find((t) => t.tabId === tabId)?.cwd ?? "" };
+				});
+				return;
+			}
+			if (action === "export" && req.method === "POST") {
+				const body = (await this.readBody(req)) ?? {};
+				const asked = typeof body.path === "string" ? body.path.trim() : "";
+				await this.act(res, tabId, token, "export", async () => {
+					const target = asked !== "" ? asked : await this.deps.defaultExportPath(tabId);
+					return { path: await this.deps.exportSession(tabId, target) };
+				});
+				return;
+			}
 		}
 
 		this.reply(res, 404, { error: "not_found" });
@@ -601,6 +689,38 @@ export class RemoteServer {
 		}
 		await this.deps.prompt(tabId, text, token.name || token.deviceId);
 		this.reply(res, 202, { ok: true, tabId });
+	}
+
+	/**
+	 * Run one tab action and answer for it. A refusal from this machine (a cowork
+	 * tab cannot /cd, a session with no transcript cannot clone) carries its own
+	 * message back: the controller shows it, it does not invent one.
+	 */
+	private async act(
+		res: ServerResponse,
+		tabId: string,
+		token: TokenRecord,
+		kind: string,
+		run: () => Promise<Record<string, unknown> | void>,
+	): Promise<void> {
+		let result: Record<string, unknown> | void;
+		try {
+			result = await run();
+		} catch (err) {
+			this.reply(res, 409, {
+				error: "action_failed",
+				action: kind,
+				detail: err instanceof Error && err.message ? err.message : `${kind} failed`,
+			});
+			return;
+		}
+		this.deps.audit({
+			kind: "tab_action",
+			deviceId: token.deviceId,
+			deviceName: token.name || token.deviceId,
+			detail: `${kind} ${tabId}`,
+		});
+		this.reply(res, 200, { ok: true, ...(result ?? {}) });
 	}
 
 	private async handleDevicePrompt(req: IncomingMessage, res: ServerResponse, token: TokenRecord): Promise<void> {

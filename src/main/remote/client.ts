@@ -17,7 +17,7 @@
  *    through `onStatus` so the transcript row can show "reconnecting".
  */
 
-import type { ChatMessageDTO, RemoteTabDTO } from "../../shared/ipc-types.ts";
+import type { ChatMessageDTO, ListDirResultDTO, RemoteTabDTO, SkillDTO } from "../../shared/ipc-types.ts";
 import type { ControlRecord } from "./remote-store.ts";
 
 /** One tab as the target's `GET /v1/tabs` puts it on the wire. */
@@ -293,6 +293,94 @@ export class RemoteClient {
 		return result.ok;
 	}
 
+	// --- the tab's own surroundings, seen from here -------------------------
+
+	/**
+	 * One directory level of a tab's folder **on that machine** — the same shape
+	 * the local @-menu and Files panel get, so both surfaces paint it alike. An
+	 * unreadable folder is an empty listing there too.
+	 */
+	async listDir(deviceId: string, tabId: string, subpath: string, prefix = ""): Promise<ListDirResultDTO> {
+		const empty: ListDirResultDTO = { entries: [], truncated: false };
+		const device = this.device(deviceId);
+		if (!device) return empty;
+		const query = new URLSearchParams({ path: subpath, prefix });
+		const result = await this.request<ListDirResultDTO>(
+			device,
+			`/v1/tabs/${encodeURIComponent(tabId)}/files?${query.toString()}`,
+			{},
+		);
+		if (!result.ok) return empty;
+		return {
+			entries: Array.isArray(result.body.entries) ? result.body.entries : [],
+			truncated: result.body.truncated === true,
+		};
+	}
+
+	/** The skills installed over there, as that tab's session sees them. */
+	async skills(deviceId: string, tabId: string): Promise<SkillDTO[]> {
+		const device = this.device(deviceId);
+		if (!device) return [];
+		const result = await this.request<{ skills?: SkillDTO[] }>(
+			device,
+			`/v1/tabs/${encodeURIComponent(tabId)}/skills`,
+			{},
+		);
+		if (!result.ok) return [];
+		return Array.isArray(result.body.skills) ? result.body.skills : [];
+	}
+
+	/** Rename that session there (this machine's sidebar says the same name). */
+	async rename(deviceId: string, tabId: string, name: string): Promise<void> {
+		await this.tabAction(deviceId, tabId, "rename", { name });
+	}
+
+	/** Fork that session to a sibling tab **on that machine**. */
+	async clone(deviceId: string, tabId: string): Promise<void> {
+		await this.tabAction(deviceId, tabId, "clone");
+	}
+
+	/** Move that tab to another folder there; resolves the folder it moved to. */
+	async cd(deviceId: string, tabId: string, dirPath: string): Promise<string> {
+		const body = await this.tabAction<{ cwd?: unknown }>(deviceId, tabId, "cd", { path: dirPath });
+		return typeof body.cwd === "string" ? body.cwd : "";
+	}
+
+	/** Write that session out over there; resolves the path written there. */
+	async exportSession(deviceId: string, tabId: string, outputPath = ""): Promise<string> {
+		const body = await this.tabAction<{ path?: unknown }>(
+			deviceId,
+			tabId,
+			"export",
+			outputPath === "" ? {} : { path: outputPath },
+		);
+		return typeof body.path === "string" ? body.path : "";
+	}
+
+	/**
+	 * One action on one tab there. A refusal is that machine's own message (a
+	 * cowork tab cannot `/cd`, a session with no transcript cannot clone), thrown
+	 * so the caller can show it verbatim instead of inventing a reason.
+	 */
+	private async tabAction<T = Record<string, unknown>>(
+		deviceId: string,
+		tabId: string,
+		action: string,
+		body: Record<string, unknown> = {},
+	): Promise<T> {
+		const device = this.device(deviceId);
+		if (!device) throw new Error("That device is not paired with this one any more.");
+		// `/cd` and `/export` do real work over there (a fork, a file write), so they
+		// get a longer ceiling than the prompt route.
+		const result = await this.request<T>(device, `/v1/tabs/${encodeURIComponent(tabId)}/${action}`, {
+			method: "POST",
+			body,
+			timeoutMs: 120_000,
+		});
+		if (!result.ok) throw new Error(result.detail);
+		return result.body;
+	}
+
 	/** The `roam -p` shape: the far side runs it, silently, and has no tab to
 	 *  name. `true` means the prompt was accepted; a refusal on that side is an
 	 *  error the caller can show (`false` only means "no such device here"). */
@@ -437,7 +525,15 @@ export class RemoteClient {
 				// this very request). Drop it here too, so the sidebar stops
 				// advertising a machine nothing can reach any more.
 				if (response.status === 401 && !opts.open) this.forget((target as ControlRecord).deviceId);
-				const detail = typeof (body as { error?: unknown }).error === "string" ? String((body as { error?: string }).error) : `HTTP ${response.status}`;
+				// Prefer the far side's own sentence ("a cowork tab cannot change
+				// folders") over its error code: every caller shows this string.
+				const said = (body as { detail?: unknown }).detail;
+				const detail =
+					typeof said === "string" && said !== ""
+						? said
+						: typeof (body as { error?: unknown }).error === "string"
+							? String((body as { error?: string }).error)
+							: `HTTP ${response.status}`;
 				return { ok: false, httpStatus: response.status, detail };
 			}
 			return { ok: true, body, httpStatus: response.status };

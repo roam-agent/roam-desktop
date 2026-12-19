@@ -917,7 +917,8 @@ export interface RemoteAuditDTO {
 		| "token_revoked"
 		| "pair_sent"
 		| "prompt_tab"
-		| "prompt_device";
+		| "prompt_device"
+		| "tab_action";
 	deviceId: string;
 	deviceName: string;
 	/** Free-form tail (a tab title, the refusal reason) — English, not localized. */
@@ -988,6 +989,13 @@ export interface RemoteTabRefDTO {
 	 *  naming it even after the device drops off the network). */
 	deviceName: string;
 	remoteTabId: string;
+	/**
+	 * The tab's folder **on that machine** — what its Files panel shows, what the
+	 * `@` menu and `/cd` resolve against, and nothing this machine can open. It is
+	 * not `SessionMetaDTO.cwd`, which stays empty for a remote tab so no local
+	 * path resolver ever picks up a path from another computer.
+	 */
+	cwd?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -1140,6 +1148,14 @@ export const IPC = {
 		remotePromptDevice: "remote:promptDevice",
 		/** Re-poll one device's open tabs. */
 		remoteRefreshTabs: "remote:refreshTabs",
+		/** The far tab's own folder, its skills, and the actions that change it
+		 *  *there*: rename, clone (a sibling on that machine), /cd, export. */
+		remoteListDir: "remote:listDir",
+		remoteSkills: "remote:skills",
+		remoteRename: "remote:rename",
+		remoteClone: "remote:clone",
+		remoteCd: "remote:cd",
+		remoteExport: "remote:export",
 	},
 	push: {
 		sessionEvent: "session:event",
@@ -1574,6 +1590,21 @@ export interface PiApi {
 	 * window. `true` means it accepted the prompt.
 	 */
 	remotePromptDevice(deviceId: string, text: string): Promise<boolean>;
+	/**
+	 * The far tab's own surroundings. Every one of these is a request to the
+	 * machine that owns the session: this window has no folder to list, no
+	 * session to rename and no file to write, so there is nothing local to try
+	 * first and nothing to fall back to.
+	 */
+	remoteListDir(tabId: string, subpath: string, prefix?: string): Promise<ListDirResultDTO>;
+	remoteSkills(tabId: string): Promise<SkillDTO[]>;
+	remoteRename(tabId: string, name: string): Promise<void>;
+	/** Clone where the session lives: the fork is a tab on that machine only. */
+	remoteClone(tabId: string): Promise<void>;
+	/** `/cd` there; resolves the folder the session moved to. */
+	remoteCd(tabId: string, dirPath: string): Promise<string>;
+	/** Export there (a default path when none is given); resolves that path. */
+	remoteExport(tabId: string, outputPath?: string): Promise<string>;
 	onMenuAction(cb: (action: MenuActionDTO) => void): () => void;
 	onAuthPrompt(cb: (prompt: AuthPromptDTO) => void): () => void;
 	/** The SDK resolved a prompt out-of-band (e.g. OAuth callback beat manual code). */

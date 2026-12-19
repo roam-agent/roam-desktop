@@ -1,15 +1,18 @@
 /**
  * FileTree: the right-hand panel showing the active tab's CWD as a lazy,
  * expandable file tree — the mirror of the left-hand history sidebar.
- * One directory level is fetched at a time through the same fs:listDir IPC
- * as the composer's @-menu (it clamps listings to the tab's cwd, resolves
+ * One directory level is fetched at a time through the same listing the
+ * composer's @-menu uses (it clamps listings to the tab's cwd, resolves
  * symlinked dirs, and caps huge listings), so no new main-process surface is
  * needed. The header keeps one control (» collapse); the row context menu owns
  * "Reveal in Finder", and the tree re-lists itself when the agent touches
  * files. ⌘/Ctrl+⌥/Alt+B (View → Toggle File Tree) collapses the panel to a
  * floating chip, like the history sidebar's ⌘B. The tree re-syncs when the active tab or its cwd
  * changes (tab switch, /cd, resume) and debounce-refreshes on chat activity
- * so files the agent creates/edited show up.
+ * so files the agent creates/edited show up. A remote tab browses the folder on
+ * the machine that owns the session — same panel, same shapes; the port decides
+ * where the listing comes from and whether a Finder hand-off exists at all
+ * (that path names a file on another computer).
  */
 
 import { onLocaleChange, t } from "../../shared/i18n/index.ts";
@@ -19,6 +22,7 @@ import { isRtl } from "./i18n-boot.ts";
 import { icon } from "./icons.ts";
 import { openPopupMenu } from "./model-picker.ts";
 import { store } from "./store.ts";
+import { tabPort } from "./tab-port.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
 	const node = document.createElement(tag);
@@ -88,14 +92,12 @@ export class FileTree {
 
 	private loading = false;
 	/**
-	 * The panel may not be shown at all, and the reason is one of two: the active
-	 * tab is a cowork one, whose cwd is a workspace the app minted
-	 * (`~/.roam-desktop/cowork/…`) rather than a folder the user picked, or it is a
-	 * remote one, whose folder is on the other machine and cannot be listed here.
-	 * Browsing either would offer attachments out of a directory this window does
-	 * not own, so the panel folds itself away and the rail button goes flat;
-	 * `hidden` still means "no tab", and the difference is what `isBlocked()`
-	 * reports.
+	 * The panel may not be shown at all: the active tab is a cowork one, whose cwd
+	 * is a workspace the app minted (`~/.roam-desktop/cowork/…`) rather than a
+	 * folder the user picked, so browsing it would offer attachments out of a
+	 * directory nobody chose. The panel folds itself away and the rail button goes
+	 * flat; `hidden` still means "no tab", and the difference is what
+	 * `isBlocked()` reports.
 	 */
 	private blocked = false;
 	/** Bumped on every refresh; renders from a stale pass are dropped. */
@@ -161,7 +163,7 @@ export class FileTree {
 		this.setCollapsed(!this.collapsed, true);
 	}
 
-	/** True while the active tab has no folder to browse here (cowork, remote) —
+	/** True while the active tab has no folder to browse here (cowork) —
 	 *  the panel is unavailable, not just folded, so the rail disables its button
 	 *  instead of un-lighting it. */
 	isBlocked(): boolean {
@@ -201,9 +203,8 @@ export class FileTree {
 	 *  With no tab open the panel hides entirely (not the folded chip). */
 	sync(): void {
 		const tab = store.active;
-		// A folder has to be local to be browsed: cowork tabs have none the user
-		// picked, and a remote tab's lives on the far machine.
-		const blocked = tab?.kind === "cowork" || tab?.kind === "remote";
+		// A cowork workspace is one the app minted, not a folder the user picked.
+		const blocked = tab?.kind === "cowork";
 		if (!tab || blocked) {
 			if (!this.hidden || this.blocked !== blocked) {
 				this.hidden = true;
@@ -222,7 +223,9 @@ export class FileTree {
 		}
 		this.hidden = false; // a tab exists: the chip may come back, per `collapsed`
 		this.blocked = false;
-		const key = `${tab.tabId}\n${tab.cwd}`;
+		// A remote tab's folder lives in `remote.cwd` and /cd over there re-pushes
+		// the row — which is exactly this key changing. The port answers for both.
+		const key = `${tab.tabId}\n${tabPort(tab)?.cwd ?? ""}`;
 		if (key === this.lastKey) return;
 		this.lastKey = key;
 		// relPaths are only valid within one cwd — drop all cached listings.
@@ -245,7 +248,8 @@ export class FileTree {
 	async refresh(): Promise<void> {
 		if (this.hidden) return;
 		const tab = store.active;
-		if (!tab) {
+		const port = tabPort(tab);
+		if (!tab || !port) {
 			this.children.clear();
 			this.truncated.clear();
 			this.render();
@@ -254,12 +258,14 @@ export class FileTree {
 		const seq = ++this.loadSeq;
 		this.loading = true;
 		this.render();
-		// Re-list the root plus every expanded directory in one pass.
+		// Re-list the root plus every expanded directory in one pass. The port is
+		// the only place that knows whether that listing is a folder on this disk or
+		// one the machine that owns the session answered for.
 		const dirs = ["", ...this.expanded];
 		const results = await Promise.all(
 			dirs.map((rel) =>
-				window.pi
-					.listDir(tab.tabId, rel)
+				port
+					.listDir(rel)
 					.then((r) => ({ rel, entries: r.entries, truncated: r.truncated }))
 					.catch(() => ({ rel, entries: [] as DirEntryDTO[], truncated: false })),
 			),
@@ -356,13 +362,17 @@ export class FileTree {
 		// push the panel's right edge out, and it already lives in the tab tooltip
 		// and this row's title. Display only, like the prototype's `.ctx-cwd`.
 		const cowork = tab?.kind === "cowork";
+		// The folder line names the folder the *port* speaks of: this machine's cwd
+		// for a local tab, the target's for a remote one — the same path its
+		// listing, its @ menu and its /cd all use.
+		const folder = tabPort(tab)?.cwd ?? "";
 		const cwdLabel = el("div", "filetree-cwd");
 		cwdLabel.append(icon(cowork ? "sparkle" : "folder-open", "sm"));
-		cwdLabel.append(el("span", "filetree-cwd-name", tab ? (cowork ? t("filetree.coworkWorkspace") : baseName(tab.cwd)) : ""));
+		cwdLabel.append(el("span", "filetree-cwd-name", tab ? (cowork ? t("filetree.coworkWorkspace") : baseName(folder) || folder) : ""));
 		// The tooltip carries the path for a project tab. A cowork tab's workspace
 		// name is a timestamp (`20261216-143355-k3f9`) — showing it is noise on top
 		// of noise, so the row states what the folder is instead of where it is.
-		cwdLabel.title = tab ? (cowork ? t("filetree.coworkTip") : tab.cwd) : "";
+		cwdLabel.title = tab ? (cowork ? t("filetree.coworkTip") : folder) : "";
 		if (cowork) cwdLabel.classList.add("cowork");
 		this.root.append(cwdLabel);
 
@@ -389,7 +399,13 @@ export class FileTree {
 		list.scrollTop = prevScroll;
 		// Foot: the two gestures that are not obvious from a row's shape. The
 		// panel is too narrow for a hint row per state, so this one line holds.
-		this.root.append(el("div", "filetree-foot", t("filetree.foot")));
+		// A remote port reveals nothing — the folder is on the other machine — so
+		// its foot names that machine instead of promising a Finder hand-off.
+		const port = tabPort(tab);
+		const foot = port?.localFiles
+			? t("filetree.foot")
+			: t("filetree.footRemote", { device: port?.deviceName ?? "" });
+		this.root.append(el("div", "filetree-foot", foot));
 		this.stateListener?.();
 	}
 
@@ -416,7 +432,11 @@ export class FileTree {
 		row.title = entry.relPath;
 
 		// Right-click row menu (the prototype's): hand the row to the prompt,
-		// reveal it, or copy its path — files and folders alike.
+		// reveal it, or copy its path — files and folders alike. A port that cannot
+		// reach this disk by path (a remote tab) leaves the Reveal row out: the
+		// other two still make sense over the wire (the mention travels with the
+		// prompt, the path is copied verbatim).
+		const port = tabPort(store.active);
 		row.addEventListener("contextmenu", (event) => {
 			event.preventDefault();
 			this.markSelected(entry.relPath);
@@ -433,11 +453,15 @@ export class FileTree {
 							notify(t("filetree.addedTitle"), entry.name);
 						},
 					},
-					{
-						icon: "folder",
-						label: t("filetree.reveal"),
-						onSelect: () => void window.pi.revealPath(entry.absPath),
-					},
+					...(port?.localFiles
+						? [
+								{
+									icon: "folder",
+									label: t("filetree.reveal"),
+									onSelect: () => void port.reveal(entry.absPath),
+								},
+							]
+						: []),
 					{ separator: true },
 					{
 						icon: "copy",
@@ -489,7 +513,9 @@ export class FileTree {
 			this.selected = entry.relPath;
 			this.render();
 		});
-		row.addEventListener("dblclick", () => void window.pi.revealPath(entry.absPath));
+		// The finder hand-off is the one gesture a port without local files cannot
+		// answer: the click still selects, and the panel's foot says so.
+		if (port?.localFiles) row.addEventListener("dblclick", () => void port.reveal(entry.absPath));
 		return row;
 	}
 

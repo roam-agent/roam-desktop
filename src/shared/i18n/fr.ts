@@ -122,6 +122,7 @@ export const fr: Catalog = {
 	"filetree.loading": "Chargement…",
 	"filetree.emptyFolder": "Dossier vide",
 	"filetree.foot": "Double-clic pour révéler · clic droit pour les actions",
+	"filetree.footRemote": "Sur {device} · clic droit pour les actions",
 	"filetree.attachFile": "Joindre le fichier au prompt",
 	"filetree.attachFolder": "Joindre le dossier au prompt",
 	"filetree.addedTitle": "Ajouté au prompt",
@@ -885,7 +886,7 @@ export const fr: Catalog = {
 	"remote.pairBusy": "{device} a déjà une demande en attente — acceptez-la ou refusez-la là-bas.",
 	"remote.tabChip": "Session contrôlée sur {device}",
 	"remote.closeTab": "Fermer cet onglet — la session sur {device} continue de tourner",
-	"remote.banner": "{device} — le prompt et l'arrêt sont à vous ; rembobiner, forker, fichiers et export restent sur cette machine.",
+	"remote.banner": "{device} — les prompts et l'arrêt sont à vous ; ses fichiers, /cd et /export répondent depuis là-bas. Le retour arrière et le fork restent sur cette machine.",
 	"remote.bannerLink": "Connexion…",
 	"remote.streamedFrom": "diffusé depuis {device}",
 	"remote.placeholder": "Écrire à la session de {device}…",
@@ -898,6 +899,10 @@ export const fr: Catalog = {
 	"remote.promptSent": "Livré à {device} — s'y exécute comme roam -p.",
 	"remote.noTarget": "Aucun appareil joignable pour l'instant.",
 	"remote.localOnly": "Cet onglet est une session sur {device} — cette action reste là-bas.",
+	"remote.cloned": "Cloné sur {device} — le nouvel onglet est là-bas, pas ici.",
+	"remote.cdTitle": "Changer le dossier de session de {device}",
+	"remote.cdDone": "Cette session travaille maintenant dans {path}",
+	"remote.cdFailed": "Impossible de changer de dossier : {error}",
 	"remote.noCommands": "La machine cible liste ses propres commandes ; ici, on n'envoie que des prompts.",
 	// ---- pluriels ----
 	// Le français distingue singulier et pluriel (`one` couvre aussi 0) ; `tn()`

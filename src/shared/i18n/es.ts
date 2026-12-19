@@ -123,6 +123,7 @@ export const es: Catalog = {
 	"filetree.loading": "Cargando…",
 	"filetree.emptyFolder": "Carpeta vacía",
 	"filetree.foot": "Doble clic muestra en Finder · clic derecho abre acciones",
+	"filetree.footRemote": "En {device} · clic derecho para acciones",
 	"filetree.attachFile": "Adjuntar archivo al prompt",
 	"filetree.attachFolder": "Adjuntar carpeta al prompt",
 	"filetree.addedTitle": "Añadido al prompt",
@@ -886,7 +887,7 @@ export const es: Catalog = {
 	"remote.pairBusy": "{device} ya tiene una solicitud abierta — apruébala o recházala allí.",
 	"remote.tabChip": "Sesión controlada en {device}",
 	"remote.closeTab": "Cerrar esta pestaña: la sesión en {device} sigue en ejecución",
-	"remote.banner": "{device} — el prompt y la parada son tuyos; retroceder, bifurcar, archivos y exportar se quedan en esa máquina.",
+	"remote.banner": "{device} — los prompts y la parada son tuyos; sus archivos, /cd y /export responden desde allí. Retroceder y bifurcar se quedan en esa máquina.",
 	"remote.bannerLink": "Conexión…",
 	"remote.streamedFrom": "transmitido desde {device}",
 	"remote.placeholder": "Prompt para la sesión de {device}…",
@@ -899,6 +900,10 @@ export const es: Catalog = {
 	"remote.promptSent": "Entregado a {device}: se ejecuta allí como roam -p.",
 	"remote.noTarget": "Ahora mismo no hay ningún dispositivo accesible.",
 	"remote.localOnly": "Esta pestaña es una sesión en {device}: esa acción se queda allí.",
+	"remote.cloned": "Clonado en {device} — la nueva pestaña está allí, no aquí.",
+	"remote.cdTitle": "Cambiar la carpeta de la sesión de {device}",
+	"remote.cdDone": "Esa sesión ahora trabaja en {path}",
+	"remote.cdFailed": "No se pudo cambiar de carpeta: {error}",
 	"remote.noCommands": "El equipo de destino lista sus propios comandos; aquí solo se envían prompts.",
 // ---- plurales ----
 	// El español distingue singular y plural, así que cada entrada lleva `one` y `other`;

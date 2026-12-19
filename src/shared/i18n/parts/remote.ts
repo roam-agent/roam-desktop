@@ -123,7 +123,7 @@ export const remoteMessages = {
 	"remote.tabChip": "Controlled session on {device}",
 	"remote.closeTab": "Close this tab — the session on {device} keeps running",
 	"remote.banner":
-		"{device} — prompt and stop are yours; rewind, fork, files and export stay on that machine.",
+		"{device} — prompts and stop are yours; its files, /cd and /export answer from there. Rewind and fork stay on that machine.",
 	"remote.bannerLink": "Connection…",
 	"remote.streamedFrom": "streamed from {device}",
 	"remote.placeholder": "Prompt {device}'s session…",
@@ -136,6 +136,10 @@ export const remoteMessages = {
 	"remote.promptSent": "Delivered to {device} — it runs there silently; no tab opens.",
 	"remote.noTarget": "No device is reachable right now.",
 	"remote.localOnly": "This tab is a session on {device} — that action stays there.",
+	"remote.cloned": "Cloned on {device} — the new tab is there, not here.",
+	"remote.cdTitle": "Change {device}'s session folder",
+	"remote.cdDone": "That session now works in {path}",
+	"remote.cdFailed": "Could not change folder: {error}",
 	"remote.noCommands": "The target machine lists its own commands; the composer is prompt-only here.",
 } as const;
 

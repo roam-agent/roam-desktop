@@ -468,6 +468,34 @@ class Store {
 	 *  paint the same object (a partial update could show a revoked token). */
 	applyRemoteState(state: RemoteStateDTO): void {
 		this.remoteState = state;
+		// A remote tab mirrors the row the target reports for it: renaming there,
+		// or /cd-ing there, has to land here without a re-attach. Nothing local
+		// owns those values, so this is a copy, not a merge.
+		for (const tab of this.tabs.values()) {
+			if (!isRemoteTab(tab)) continue;
+			const row = state.devices
+				.find((device) => device.deviceId === tab.remote.deviceId)
+				?.tabs.find((entry) => entry.remoteTabId === tab.remote.remoteTabId);
+			if (!row) continue;
+			let metaChanged = false;
+			if (row.cwd !== (tab.remote.cwd ?? "")) {
+				tab.remote = { ...tab.remote, cwd: row.cwd };
+				metaChanged = true;
+			}
+			if (row.title !== (tab.sessionName ?? "")) {
+				tab.sessionName = row.title;
+				metaChanged = true;
+			}
+			// The target's dot is this tab's dot: it is the only machine running.
+			if (row.running !== tab.streaming) {
+				tab.streaming = row.running;
+				metaChanged = true;
+			}
+			if (metaChanged) {
+				this.emit({ type: "meta", tabId: tab.tabId });
+				this.emit({ type: "tabs" });
+			}
+		}
 		this.emit({ type: "remote" });
 	}
 

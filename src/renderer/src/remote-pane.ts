@@ -472,7 +472,7 @@ function auditLine(entry: RemoteAuditDTO): HTMLElement {
 	const stamp = `${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}:${String(time.getSeconds()).padStart(2, "0")}`;
 	node.append(el("span", "remote-audit-t", stamp));
 	const kind = entry.kind;
-	const ok = kind === "pair_approved" || kind === "prompt_tab" || kind === "prompt_device" || kind === "pair_sent";
+	const ok = kind === "pair_approved" || kind === "prompt_tab" || kind === "prompt_device" || kind === "pair_sent" || kind === "tab_action";
 	const bad = kind === "pair_denied" || kind === "pair_blocked" || kind === "token_revoked" || kind === "pair_timeout";
 	node.append(el("span", `remote-audit-a${ok ? " ok" : bad ? " err" : ""}`, AUDIT_LABELS[kind]));
 	node.append(el("span", "remote-audit-n", entry.deviceName));
@@ -492,4 +492,5 @@ const AUDIT_LABELS: Record<RemoteAuditDTO["kind"], string> = {
 	pair_sent: "asked",
 	prompt_tab: "prompt",
 	prompt_device: "prompt",
+	tab_action: "acted",
 };

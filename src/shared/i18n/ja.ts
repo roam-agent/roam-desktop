@@ -131,6 +131,7 @@ export const ja: Catalog = {
 	"filetree.loading": "読み込み中…",
 	"filetree.emptyFolder": "空のフォルダー",
 	"filetree.foot": "ダブルクリックで表示 · 右クリックで操作",
+	"filetree.footRemote": "{device} 上 · 右クリックで操作",
 	"filetree.attachFile": "ファイルをプロンプトに添付",
 	"filetree.attachFolder": "フォルダーをプロンプトに添付",
 	"filetree.addedTitle": "プロンプトに追加しました",
@@ -916,7 +917,7 @@ export const ja: Catalog = {
 	"remote.pairBusy": "{device} には既に保留中のリクエストがあります — そちらで承認または拒否してください。",
 	"remote.tabChip": "{device} 上の操作対象セッション",
 	"remote.closeTab": "このタブを閉じる — {device} 上のセッションは実行を続けます",
-	"remote.banner": "{device} — プロンプトと停止はあなたの操作です。巻き戻し、フォーク、ファイル、エクスポートは相手のマシンに残ります。",
+	"remote.banner": "{device} — プロンプトと停止はこちら、ファイル・/cd・/export はあちらが応えます。巻き戻しとフォークはそのマシンに残ります。",
 	"remote.bannerLink": "接続…",
 	"remote.streamedFrom": "{device} からストリーミング",
 	"remote.placeholder": "{device} のセッションにプロンプト…",
@@ -929,6 +930,10 @@ export const ja: Catalog = {
 	"remote.promptSent": "{device} に届きました — あちらで roam -p のように実行されます。",
 	"remote.noTarget": "現在到達できるデバイスがありません。",
 	"remote.localOnly": "このタブは {device} 上のセッションです — その操作はあちら側にとどまります。",
+	"remote.cloned": "{device} で複製しました — 新しいタブはあちら側にあります。",
+	"remote.cdTitle": "{device} のセッションフォルダーを変更",
+	"remote.cdDone": "このセッションは {path} で作業します",
+	"remote.cdFailed": "フォルダーを変更できませんでした: {error}",
 	"remote.noCommands": "コマンド一覧は接続先のマシンが持ちます。ここはプロンプト専用です。",
 
 	// ---- 複数形 --------------------------------------------------------------------

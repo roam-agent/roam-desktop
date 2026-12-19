@@ -130,6 +130,7 @@ export const ko: Catalog = {
 	"filetree.loading": "불러오는 중…",
 	"filetree.emptyFolder": "빈 폴더",
 	"filetree.foot": "두 번 클릭해 미리보기 · 오른쪽 클릭으로 작업",
+	"filetree.footRemote": "{device} 에 있음 · 오른쪽 클릭으로 작업",
 	"filetree.attachFile": "파일을 프롬프트에 첨부",
 	"filetree.attachFolder": "폴더를 프롬프트에 첨부",
 	"filetree.addedTitle": "프롬프트에 추가했습니다",
@@ -990,7 +991,7 @@ export const ko: Catalog = {
 	"remote.pairBusy": "{device}에 이미 대기 중인 요청이 있습니다 — 그곳에서 승인하거나 거절하세요.",
 	"remote.tabChip": "{device}의 제어 중인 세션",
 	"remote.closeTab": "이 탭 닫기 — {device}의 세션은 계속 실행됩니다",
-	"remote.banner": "{device} — 프롬프트와 중지는 당신 몫입니다. 되감기, 포크, 파일, 내보내기는 그 기기에 남습니다.",
+	"remote.banner": "{device} — 프롬프트와 중지는 이쪽, 파일·/cd·/export는 그쪽이 응답합니다. 되감기와 포크는 그 기기에 남습니다.",
 	"remote.bannerLink": "연결…",
 	"remote.streamedFrom": "{device}에서 스트리밍",
 	"remote.placeholder": "{device}의 세션에 프롬프트…",
@@ -1003,6 +1004,10 @@ export const ko: Catalog = {
 	"remote.promptSent": "{device}에 전달됨 — 그곳에서 roam -p처럼 실행됩니다.",
 	"remote.noTarget": "지금 연결할 수 있는 기기가 없습니다.",
 	"remote.localOnly": "이 탭은 {device}의 세션입니다 — 해당 작업은 그쪽에서만 가능합니다.",
+	"remote.cloned": "{device}에서 복제했습니다 — 새 탭은 그쪽에 있습니다.",
+	"remote.cdTitle": "{device}의 세션 폴더 변경",
+	"remote.cdDone": "이 세션은 이제 {path}에서 작업합니다",
+	"remote.cdFailed": "폴더를 변경할 수 없습니다: {error}",
 	"remote.noCommands": "명령 목록은 대상 기기가 제공합니다. 여기서는 프롬프트만 보낼 수 있습니다.",
 
 	// ---- 복수형 --------------------------------------------------------------------

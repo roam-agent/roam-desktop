@@ -125,6 +125,7 @@ export const shellMessages = {
 	"filetree.loading": "Loading…",
 	"filetree.emptyFolder": "Empty folder",
 	"filetree.foot": "Double-click reveals · right-click for actions",
+	"filetree.footRemote": "On {device} · right-click for actions",
 	"filetree.attachFile": "Attach file to prompt",
 	"filetree.attachFolder": "Attach folder to prompt",
 	"filetree.addedTitle": "Added to prompt",

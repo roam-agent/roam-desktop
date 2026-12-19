@@ -124,6 +124,7 @@ export const hi: Catalog = {
 	"filetree.loading": "लोड हो रहा है…",
 	"filetree.emptyFolder": "खाली फ़ोल्डर",
 	"filetree.foot": "डबल-क्लिक खोलता है · क्रियाओं के लिए राइट-क्लिक",
+	"filetree.footRemote": "{device} पर · क्रियाओं के लिए राइट-क्लिक",
 	"filetree.attachFile": "फ़ाइल प्रॉम्प्ट से जोड़ें",
 	"filetree.attachFolder": "फ़ोल्डर प्रॉम्प्ट से जोड़ें",
 	"filetree.addedTitle": "प्रॉम्प्ट में जोड़ा गया",
@@ -887,7 +888,7 @@ export const hi: Catalog = {
 	"remote.pairBusy": "{device} पर पहले से एक अनुरोध खुला है — वहाँ स्वीकार या अस्वीकार करें।",
 	"remote.tabChip": "{device} पर नियंत्रित सेशन",
 	"remote.closeTab": "यह टैब बंद करें — {device} का सेशन चलता रहेगा",
-	"remote.banner": "{device} — प्रॉम्प्ट और रोकना आपके हाथ में; रीवाइंड, फ़ोर्क, फ़ाइलें और एक्सपोर्ट उसी मशीन पर रहते हैं।",
+	"remote.banner": "{device} — प्रॉम्प्ट और रोक आपके पास; उसकी फ़ाइलें, /cd और /export वहीं से उत्तर देते हैं। रीवाइंड और फ़ोर्क उस मशीन पर रहते हैं।",
 	"remote.bannerLink": "कनेक्शन…",
 	"remote.streamedFrom": "{device} से स्ट्रीम",
 	"remote.placeholder": "{device} के सेशन को प्रॉम्प्ट…",
@@ -900,6 +901,10 @@ export const hi: Catalog = {
 	"remote.promptSent": "{device} को पहुँचाया — वहाँ roam -p की तरह चलता है।",
 	"remote.noTarget": "अभी कोई डिवाइस उपलब्ध नहीं है।",
 	"remote.localOnly": "यह टैब {device} पर एक सत्र है — वह क्रिया वहीं रहती है।",
+	"remote.cloned": "{device} पर क्लोन किया — नया टैब वहाँ है, यहाँ नहीं।",
+	"remote.cdTitle": "{device} का सत्र फ़ोल्डर बदलें",
+	"remote.cdDone": "यह सत्र अब {path} में काम करता है",
+	"remote.cdFailed": "फ़ोल्डर नहीं बदल सका: {error}",
 	"remote.noCommands": "लक्ष्य मशीन अपने कमांड स्वयं सूचीबद्ध करती है; यहाँ केवल प्रॉम्प्ट भेजे जाते हैं।",
 // ---- Plurals ----
 	// Hindi selects `one`/`other`; `tn()` interpolates {count} the same way as English.

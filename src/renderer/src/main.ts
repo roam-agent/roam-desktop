@@ -27,6 +27,7 @@ import { requestPair } from "./remote-pair.ts";
 import { Rail } from "./rail.ts";
 import { clampSidebarWidth, Sidebar } from "./sidebar.ts";
 import { isRemoteTab, store, type TabState } from "./store.ts";
+import { bindTabPortPrompt, tabPort } from "./tab-port.ts";
 import { TabsBar } from "./tabs.ts";
 import { installTooltip } from "./tooltip.ts";
 import { installInlineCodeCopy, installSelectionCopy, setCodeBaseDir } from "./markdown.ts";
@@ -676,33 +677,67 @@ async function pickMessageTarget(tab: TabState, intent: MessagePickerIntent): Pr
 
 const tabActions: TabActions = {
 	rename(tab: TabState): void {
-		if (refuseRemote(tab)) return;
+		// The name is a property of whichever machine holds the session: the port
+		// writes it there and that machine's own snapshot brings the label back.
+		const port = tabPort(tab);
+		if (!port) return;
 		void (async () => {
 			const name = await dialogs.promptLocal(t("app.sessionName"), tab.meta?.sessionName ?? "", t("app.sessionNamePlaceholder"));
 			if (name === undefined) return;
 			try {
-				await window.pi.renameSession(tab.tabId, name);
+				await port.rename(name);
 			} catch (err) {
 				dialogs.notify(t("app.renameFailed", { error: errText(err) }), "error");
 			}
 		})();
 	},
 	clone(tab: TabState): void {
-		if (refuseRemote(tab)) return;
-		void runCapability(tab.tabId, t("app.actClone"), () => window.pi.clone(tab.tabId));
+		// One path, two meanings: a local clone replaces this tab's session with the
+		// fork, so the port hands back the snapshot to apply; a remote fork is a new
+		// tab **on that machine** — it never crosses the wire, so the confirmation
+		// names where it landed instead of switching this window to it.
+		const port = tabPort(tab);
+		if (!port) return;
+		void (async () => {
+			try {
+				const snapshot = await port.clone();
+				if (snapshot) {
+					applyCapability(tab.tabId, snapshot, t("app.actClone"));
+					return;
+				}
+				dialogs.notify(t("remote.cloned", { device: port.deviceName }), "ok", 6000);
+			} catch (err) {
+				dialogs.notify(t("app.actionFailed", { action: t("app.actClone"), error: errText(err) }), "error");
+			}
+		})();
 	},
 	changeFolder(tab: TabState): void {
-		if (refuseRemote(tab)) return;
 		// The workspace is the point of a cowork tab, and the host refuses /cd there
 		// anyway; asking for a folder first would only throw away the user's pick.
 		if (tab.kind === "cowork") {
 			dialogs.notify(t("app.noFolderCowork"), "info", 5000);
 			return;
 		}
+		const port = tabPort(tab);
+		if (!port) return;
 		void (async () => {
-			const dir = await window.pi.pickDirectory();
+			// A local port opens the native folder panel; a remote one has no panel to
+			// show (no such dialog can browse that disk), so it asks for a typed path
+			// instead. Either way the port answers with the folder to move to.
+			const dir = await port.chooseFolder();
 			if (!dir) return;
-			await runCapability(tab.tabId, t("app.actChangeFolder"), () => window.pi.cd(tab.tabId, dir));
+			try {
+				const change = await port.cd(dir);
+				// Only this machine gets a snapshot to apply: a remote /cd replaces the
+				// session over there and its own push brings the new cwd and title back.
+				if (change.apply) {
+					applyCapability(tab.tabId, change.apply, t("app.actChangeFolder"));
+					return;
+				}
+				dialogs.notify(t("remote.cdDone", { path: change.reached }), "ok", 5000);
+			} catch (err) {
+				dialogs.notify(t("remote.cdFailed", { error: errText(err) }), "error");
+			}
 		})();
 	},
 	forkMessage(tab: TabState): void {
@@ -746,15 +781,20 @@ const tabActions: TabActions = {
 		})();
 	},
 	createAgentsMd(tab: TabState): void {
-		if (refuseRemote(tab)) return;
+		// `/init` is a prompt, so a remote tab runs it over there like any other.
 		store.setActive(tab.tabId);
-		void sendPrompt("/init");
+		void sendPrompt("/init", [], undefined, tab.tabId);
 	},
 	exportSession(tab: TabState, outputPath?: string): void {
-		if (refuseRemote(tab)) return;
+		// Both ports write the archive on the machine that holds the transcript and
+		// report the path they wrote: here that path is a file this app just made,
+		// over there it is a file on that disk (nothing is chosen here — no dialog
+		// can browse it — so the target picks its own default export path).
+		const port = tabPort(tab);
+		if (!port) return;
 		void (async () => {
 			try {
-				const result = await window.pi.exportSession(tab.tabId, outputPath);
+				const result = await port.exportSession(outputPath);
 				if (result.cancelled) return;
 				if (result.error) {
 					dialogs.notify(t("app.exportFailed", { error: result.error }), "error");
@@ -890,6 +930,9 @@ function init(): void {
 	};
 	const chatView = new ChatView($("#chat"));
 	dialogs = new Dialogs($("#modal-root"), () => store.activeTabId);
+	// The tab ports ask the user for a folder when the session's own machine has no
+	// panel this window can show (a remote /cd names a path over there).
+	bindTabPortPrompt((title, prefill, placeholder) => dialogs.promptLocal(title, prefill, placeholder));
 	const composer = new Composer($("#composer"), (text, attachments, mode) => void sendPrompt(text, attachments, mode), dialogs);
 	composer.setActions(tabActions);
 	composer.onPickProfile(switchProfile);
@@ -924,10 +967,10 @@ function init(): void {
 			{ group: t("palette.groupSession"), icon: "export", label: t("palette.exportSession"), sub: "/export", run: () => tab && tabActions.exportSession(tab) },
 			{ group: t("palette.groupSession"), icon: "import", label: t("palette.loadSession"), run: () => void loadSession() },
 			{ group: t("palette.groupView"), icon: "panel", label: t("palette.toggleHistory"), kbd: "⌘B", run: () => sidebar.toggle() },
-			// Same rule as /cd next to it: the Files panel browses the tab's folder, and
-			// only a project tab has one here — a cowork tab's is minted, a remote tab's
-			// is on the far machine — so the row is absent rather than dead.
-			...(tab?.kind === "cowork" || tab?.kind === "remote"
+			// Only a cowork tab has no folder to show: its workspace is minted and the
+			// kind is the point of it. A remote tab's Files panel browses the folder on
+			// the machine that owns the session, so the row stays.
+			...(tab?.kind === "cowork"
 				? []
 				: [{ group: t("palette.groupView"), icon: "panel", label: t("palette.toggleFiles"), kbd: "⌘⌥B", run: () => fileTree.toggle() }]),
 			{ group: t("palette.groupView"), icon: "dot", label: t("palette.toggleBlocks"), kbd: "⌘⇧H", run: () => composer.toggleBlocks() },

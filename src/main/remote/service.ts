@@ -26,6 +26,7 @@
 import type {
 	ChatMessageDTO,
 	EnsureResult,
+	ListDirResultDTO,
 	RemoteAuditDTO,
 	RemoteKnownDeviceDTO,
 	RemotePairResultDTO,
@@ -35,6 +36,7 @@ import type {
 	RemoteTabDTO,
 	SanitizedEvent,
 	SessionMetaDTO,
+	SkillDTO,
 } from "../../shared/ipc-types.ts";
 import { IPC } from "../../shared/ipc-types.ts";
 import { RemoteClient, type PairOutcome, type PeerInfo, type StreamEvent } from "./client.ts";
@@ -59,6 +61,17 @@ export interface RemoteHost {
 	onRemoteTabsChanged(listener: () => void): () => void;
 	prompt(tabId: string, text: string): Promise<unknown>;
 	abort(tabId: string): Promise<unknown>;
+	/** One directory level of that tab's folder **on this machine** — what a
+	 *  controlling window's Files panel and `@` menu paint. */
+	listDir(tabId: string, subpath: string, prefix?: string): Promise<ListDirResultDTO>;
+	/** The skills that tab's session sees (installed on this machine). */
+	listSkills(tabId: string): Promise<SkillDTO[]>;
+	renameSession(tabId: string, name: string): Promise<void>;
+	/** Fork to a sibling tab here — a clone never crosses machines. */
+	clone(tabId: string): Promise<unknown>;
+	cd(tabId: string, dirPath: string): Promise<unknown>;
+	exportSession(tabId: string, outputPath: string): Promise<string>;
+	defaultSessionExportPath(tabId: string): Promise<string>;
 	/** `roam -p` on this machine: runs the prompt silently, with no tab. */
 	remoteControlPrompt(text: string): Promise<void>;
 }
@@ -364,6 +377,61 @@ export class RemoteService {
 		await this.client.abort(entry.deviceId, entry.remoteTabId);
 	}
 
+	// ---- that tab's own surroundings, asked of the machine that owns them ----
+
+	/**
+	 * One directory level of a remote tab's folder. Everything here names the
+	 * *remote* tab: this machine holds no folder to list and no session to change,
+	 * so each call is a request over the wire and the answer is painted as-is.
+	 */
+	async listDir(tabId: string, subpath: string, prefix = ""): Promise<ListDirResultDTO> {
+		const entry = this.attached.get(tabId);
+		if (!entry) return { entries: [], truncated: false };
+		return this.client.listDir(entry.deviceId, entry.remoteTabId, subpath, prefix);
+	}
+
+	async skills(tabId: string): Promise<SkillDTO[]> {
+		const entry = this.attached.get(tabId);
+		if (!entry) return [];
+		return this.client.skills(entry.deviceId, entry.remoteTabId);
+	}
+
+	/** Rename the session where it lives, then re-read that device's tab list so
+	 *  this window's tab and sidebar row show the new name. */
+	async renameTab(tabId: string, name: string): Promise<void> {
+		const entry = this.require(tabId);
+		await this.client.rename(entry.deviceId, entry.remoteTabId, name);
+		void this.refreshDevice(entry.deviceId);
+	}
+
+	/** Clone on the target only: the fork is a tab on **that** machine and this
+	 *  window merely learns about it on the next tab poll. */
+	async cloneTab(tabId: string): Promise<void> {
+		const entry = this.require(tabId);
+		await this.client.clone(entry.deviceId, entry.remoteTabId);
+		await this.refreshDevice(entry.deviceId);
+	}
+
+	/** `/cd` where the session lives; resolves the folder it moved to there. */
+	async cdTab(tabId: string, dirPath: string): Promise<string> {
+		const entry = this.require(tabId);
+		const cwd = await this.client.cd(entry.deviceId, entry.remoteTabId, dirPath);
+		await this.refreshDevice(entry.deviceId);
+		return cwd;
+	}
+
+	/** Write the session out on the machine that owns it; resolves that path. */
+	async exportTab(tabId: string, outputPath?: string): Promise<string> {
+		const entry = this.require(tabId);
+		return this.client.exportSession(entry.deviceId, entry.remoteTabId, outputPath ?? "");
+	}
+
+	private require(tabId: string): Attached {
+		const entry = this.attached.get(tabId);
+		if (!entry) throw new Error("This tab is not attached to a remote device.");
+		return entry;
+	}
+
 	/** `roam -p` on another machine: it runs the prompt silently, with no tab of
 	 *  its own, so `true` means the target accepted it. The attempt is audited
 	 *  either way — a refused prompt is still something this machine asked for. */
@@ -484,6 +552,16 @@ export class RemoteService {
 				});
 			},
 			abort: (tabId) => this.deps.host.abort(tabId).then(() => undefined),
+			// The tab's own surroundings, answered from this machine's filesystem and
+			// this machine's sessions. Paths are resolved by the host against that
+			// tab's live folder, so a controller cannot name a file it cannot see.
+			listDir: (tabId, subpath, prefix) => this.deps.host.listDir(tabId, subpath, prefix),
+			skills: (tabId) => this.deps.host.listSkills(tabId),
+			rename: (tabId, name) => this.deps.host.renameSession(tabId, name),
+			clone: (tabId) => this.deps.host.clone(tabId).then(() => undefined),
+			cd: (tabId, dirPath) => this.deps.host.cd(tabId, dirPath).then(() => undefined),
+			exportSession: (tabId, outputPath) => this.deps.host.exportSession(tabId, outputPath),
+			defaultExportPath: (tabId) => this.deps.host.defaultSessionExportPath(tabId),
 			promptDevice: async (text, from) => {
 				await this.deps.host.remoteControlPrompt(text);
 				this.audit({
@@ -679,8 +757,9 @@ export class RemoteService {
 
 	private remoteMeta(deviceId: string, deviceName: string, remoteTabId: string, known?: RemoteTabDTO): SessionMetaDTO {
 		return {
-			// A remote tab has no local folder: the cwd field is empty and every
-			// folder-shaped affordance is gated off `kind === "remote"`.
+			// A remote tab has no *local* folder: `cwd` stays empty so nothing that
+			// resolves a path here reads it. The far folder travels in `remote.cwd`,
+			// which only the surfaces that speak to that machine use.
 			cwd: "",
 			kind: "remote",
 			sessionId: `${deviceId}:${remoteTabId}`,
@@ -692,7 +771,7 @@ export class RemoteService {
 			availableThinkingLevels: [],
 			persisted: false,
 			permissionMode: "auto",
-			remote: { deviceId, deviceName, remoteTabId },
+			remote: { deviceId, deviceName, remoteTabId, cwd: known?.cwd ?? "" },
 		};
 	}
 

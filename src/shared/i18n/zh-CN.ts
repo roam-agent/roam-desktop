@@ -129,6 +129,7 @@ export const zhCN: Catalog = {
 	"filetree.loading": "载入中…",
 	"filetree.emptyFolder": "空文件夹",
 	"filetree.foot": "双击查看 · 右键打开操作",
+	"filetree.footRemote": "在 {device} 上 · 右键打开操作",
 	"filetree.attachFile": "把文件附加到提示词",
 	"filetree.attachFolder": "把文件夹附加到提示词",
 	"filetree.addedTitle": "已添加到提示词",
@@ -910,7 +911,7 @@ export const zhCN: Catalog = {
 	"remote.pairBusy": "{device} 已有一个待处理的请求——请在那台设备上批准或拒绝。",
 	"remote.tabChip": "{device} 上受控的会话",
 	"remote.closeTab": "关闭这个标签页 — {device} 上的会话会继续运行",
-	"remote.banner": "{device} — 提示和停止由你操作；回退、分叉、文件和导出都留在那台机器上。",
+	"remote.banner": "{device} — 提示与停止由你操作；文件、/cd 与 /export 由那台机器回应。回溯与分叉仍留在那台机器上。",
 	"remote.bannerLink": "连接…",
 	"remote.streamedFrom": "来自 {device} 的实时流",
 	"remote.placeholder": "向 {device} 的会话发提示…",
@@ -923,6 +924,10 @@ export const zhCN: Catalog = {
 	"remote.promptSent": "已投递给 {device} — 在那里像 roam -p 一样执行。",
 	"remote.noTarget": "当前没有可达的设备。",
 	"remote.localOnly": "此标签页是 {device} 上的会话 —— 该操作只能在那边进行。",
+	"remote.cloned": "已在 {device} 上克隆——新会话在那台机器，不在这里。",
+	"remote.cdTitle": "更改 {device} 的会话目录",
+	"remote.cdDone": "该会话现在的工作目录是 {path}",
+	"remote.cdFailed": "无法切换目录：{error}",
 	"remote.noCommands": "命令列表由目标机器提供，这里只能发送提示词。",
 
 	// ---- 复数形式 ------------------------------------------------------------------

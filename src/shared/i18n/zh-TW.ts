@@ -129,6 +129,7 @@ export const zhTW: Catalog = {
 	"filetree.loading": "載入中…",
 	"filetree.emptyFolder": "空資料夾",
 	"filetree.foot": "雙擊檢視 · 右鍵開啟操作",
+	"filetree.footRemote": "在 {device} 上 · 右鍵開啟操作",
 	"filetree.attachFile": "把檔案附加到提示詞",
 	"filetree.attachFolder": "把資料夾附加到提示詞",
 	"filetree.addedTitle": "已新增到提示詞",
@@ -910,7 +911,7 @@ export const zhTW: Catalog = {
 	"remote.pairBusy": "{device} 已有一個待處理的要求——請在那台裝置上核准或拒絕。",
 	"remote.tabChip": "{device} 上受控的會話",
 	"remote.closeTab": "關閉這個分頁 — {device} 上的會話會繼續執行",
-	"remote.banner": "{device} — 提示與停止由你操作；回溯、分叉、檔案與匯出都留在那台機器上。",
+	"remote.banner": "{device} — 提示與停止由你操作；檔案、/cd 與 /export 由那台機器回應。回溯與分叉仍留在那台機器上。",
 	"remote.bannerLink": "連線…",
 	"remote.streamedFrom": "串流自 {device}",
 	"remote.placeholder": "對 {device} 的會話送出提示…",
@@ -923,6 +924,10 @@ export const zhTW: Catalog = {
 	"remote.promptSent": "已投遞給 {device} — 在那裡像 roam -p 一樣執行。",
 	"remote.noTarget": "目前沒有可達的裝置。",
 	"remote.localOnly": "此分頁是 {device} 上的工作階段 —— 該操作只能在對方進行。",
+	"remote.cloned": "已在 {device} 上複製——新分頁在那台機器，不在這裡。",
+	"remote.cdTitle": "變更 {device} 的會話目錄",
+	"remote.cdDone": "該會話現在的工作目錄是 {path}",
+	"remote.cdFailed": "無法切換目錄：{error}",
 	"remote.noCommands": "指令清單由目標機器提供，這裡只能送出提示詞。",
 
 	// ---- 複數形式 ------------------------------------------------------------------

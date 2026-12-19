@@ -125,6 +125,7 @@ export const ar: Catalog = {
 	"filetree.loading": "يُحمّل…",
 	"filetree.emptyFolder": "مجلد فارغ",
 	"filetree.foot": "انقر مرتين للكشف · انقر بالزر الأيمن للإجراءات",
+	"filetree.footRemote": "على {device} · انقر بالزر الأيمن للإجراءات",
 	"filetree.attachFile": "أرفق الملف بالطلب",
 	"filetree.attachFolder": "أرفق المجلد بالطلب",
 	"filetree.addedTitle": "أُضيف إلى الطلب",
@@ -888,7 +889,7 @@ export const ar: Catalog = {
 	"remote.pairBusy": "لدى {device} طلب مفتوح بالفعل — وافق عليه أو ارفضه هناك.",
 	"remote.tabChip": "جلسة مُتحكَّم بها على {device}",
 	"remote.closeTab": "إغلاق هذا التبويب — الجلسة على {device} تبقى عاملة",
-	"remote.banner": "{device} — المطالبة والإيقاف لك؛ التراجع والتفرّع والملفات والتصدير تبقى على ذلك الجهاز.",
+	"remote.banner": "{device} — الإرسال والإيقاف لك؛ ملفاته و/cd و/export يجيب عنها هناك. التراجع والتفرّع يبقيان على تلك الآلة.",
 	"remote.bannerLink": "الاتصال…",
 	"remote.streamedFrom": "يُبث من {device}",
 	"remote.placeholder": "أرسل مطالبة إلى جلسة {device}…",
@@ -901,6 +902,10 @@ export const ar: Catalog = {
 	"remote.promptSent": "سُلّمت إلى {device} — تُنفَّذ هناك مثل roam -p.",
 	"remote.noTarget": "لا يوجد جهاز يمكن الوصول إليه الآن.",
 	"remote.localOnly": "هذا التبويب جلسة على {device} — هذا الإجراء يبقى هناك.",
+	"remote.cloned": "تم الاستنساخ على {device} — التبويب الجديد هناك وليس هنا.",
+	"remote.cdTitle": "تغيير مجلد جلسة {device}",
+	"remote.cdDone": "تعمل هذه الجلسة الآن في {path}",
+	"remote.cdFailed": "تعذّر تغيير المجلد: {error}",
 	"remote.noCommands": "الجهاز الهدف يعرض أوامره الخاصة؛ محرّر النص هنا للرسائل فقط.",
 // ---- Plurals ----
 	// Arabic selects six forms; `tn()` interpolates {count} the same way as English.

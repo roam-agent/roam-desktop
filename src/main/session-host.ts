@@ -20,6 +20,7 @@ import { createImagePreviewTool } from "./image-tool.ts";
 import { createOpenSessionTool } from "./self-tool.ts";
 import { createCoworkFolder, isCoworkPath } from "./cowork.ts";
 import { onLiveBranch } from "./fork-targets.ts";
+import { listDirIn } from "./list-dir.ts";
 import { relocateSessionFile, removeSessionCopies } from "./session-store.ts";
 import type { AgentSession, AgentSessionEvent, InlineExtension, PermissionModeState, AgentSessionRuntime, SessionInfo, SettingsManager, SlashCommandInfo } from "@roam-agent/roam-sdk";
 import { composePromptText } from "../shared/attachments.ts";
@@ -34,6 +35,7 @@ import {
 	type CompactionSettingsDTO,
 	type EnsureResult,
 	type ForkTargetDTO,
+	type ListDirResultDTO,
 	type LocalTabKind,
 	type ImportedSessionDTO,
 	type ModelRefDTO,
@@ -322,6 +324,12 @@ export class SessionHost {
 	/** The tab's working directory (updated on resume and /cd) — the @-menu root. */
 	cwdFor(tabId: string): string {
 		return this.getTab(tabId).cwd;
+	}
+
+	/** One directory level of this tab's folder. The remote server answers its
+	 *  controlling window with the same listing the local @-menu uses. */
+	async listDir(tabId: string, subpath: string, prefix?: string): Promise<ListDirResultDTO> {
+		return listDirIn(this.cwdFor(tabId), subpath, prefix);
 	}
 
 	/** Live runtime of a tab; throws when it has not been created yet. */
