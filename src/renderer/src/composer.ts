@@ -46,7 +46,7 @@ import { Completion, paperclipSvg } from "./completion.ts";
 import { commitAtCaret, DictationControl } from "./dictation.ts";
 import type { Dialogs } from "./dialogs.ts";
 import { icon } from "./icons.ts";
-import { formatTokens, store, type TabState } from "./store.ts";
+import { formatTokens, isRemoteTab, store, type TabState } from "./store.ts";
 import { searchSvg } from "./message-search.ts";
 
 /** Renderer-side guard, kept in sync with the main-process inbox cap. */
@@ -290,7 +290,7 @@ export class Composer {
 		this.queueChip.hidden = true;
 		this.queueClearBtn = this.chipButton("✕", t("comp.queueClear"), () => {
 			const tabId = store.activeTabId;
-			if (tabId) void window.pi.clearQueue(tabId).catch((err) => this.showError(err));
+			if (tabId && !isRemoteTab(store.active)) void window.pi.clearQueue(tabId).catch((err) => this.showError(err));
 		});
 		this.queueClearBtn.hidden = true;
 
@@ -303,14 +303,17 @@ export class Composer {
 			// The @-picker is cwd-rooted (the shell lists, main guards traversal);
 			// listings/commands follow the active tab, so the closures read the store
 			// at call time and the caches are dropped on every tab switch.
+			// Files and host commands are the target machine's business: a remote tab
+			// gets no @-picker and only the composer's own builtin slashes, because a
+			// typed slash is sent over as prompt text and runs there.
 			listDir: (dir, filter) => {
 				const tabId = store.activeTabId;
-				if (!tabId) return Promise.resolve({ entries: [], truncated: false });
+				if (!tabId || isRemoteTab(store.active)) return Promise.resolve({ entries: [], truncated: false });
 				return window.pi.listDir(tabId, dir, filter);
 			},
 			listCommands: () => {
 				const tabId = store.activeTabId;
-				if (!tabId) return Promise.resolve([] as CommandDTO[]);
+				if (!tabId || isRemoteTab(store.active)) return Promise.resolve([] as CommandDTO[]);
 				return window.pi.listCommands(tabId);
 			},
 			builtinSlash: Composer.BUILTIN_SLASH,
@@ -326,7 +329,8 @@ export class Composer {
 			if (this.handleHistoryKeydown(e)) return;
 			if (e.key === "Escape" && store.active?.streaming) {
 				e.preventDefault();
-				void window.pi.abort(store.activeTabId);
+				if (isRemoteTab(store.active)) void window.pi.remoteAbort(store.activeTabId);
+				else void window.pi.abort(store.activeTabId);
 				return;
 			}
 			if (e.key === "Escape" && store.activeTabId && store.hasRunningBash(store.activeTabId)) {
@@ -354,7 +358,8 @@ export class Composer {
 		this.button.addEventListener("click", () => {
 			if (store.active?.streaming) {
 				const tabId = store.activeTabId;
-				void window.pi.abort(tabId);
+				if (isRemoteTab(store.active)) void window.pi.remoteAbort(tabId);
+				else void window.pi.abort(tabId);
 			} else {
 				this.submit();
 			}
@@ -634,6 +639,9 @@ export class Composer {
 	private applyPermissionMode(mode: PermissionMode): void {
 		const tab = store.active;
 		if (!tab) return;
+		// The mode is a property of the session's own machine, which runs every turn
+		// under it; the chip here only mirrors what that machine reports.
+		if (this.refuseRemote()) return;
 		void window.pi
 			.setPermissionMode(tab.tabId, mode)
 			.then((applied) => store.applyPermissionMode(tab.tabId, applied))
@@ -650,6 +658,19 @@ export class Composer {
 
 	private showError(err: unknown): void {
 		this.dialogs.notify(`Error: ${String((err as Error).message ?? err)}`, "error");
+	}
+
+	/**
+	 * A remote tab is prompt-only here: the session, its model, its permission
+	 * mode and its files belong to the machine that owns it. Anything that would
+	 * need a local session says so instead of firing an IPC call for a tab id
+	 * main has never heard of.
+	 */
+	private refuseRemote(): boolean {
+		const tab = store.active;
+		if (!isRemoteTab(tab)) return false;
+		this.dialogs.notify(t("remote.localOnly", { device: tab.remote.deviceName }), "info", 5000);
+		return true;
 	}
 
 	/**
@@ -748,6 +769,9 @@ export class Composer {
 	private async pickModel(): Promise<void> {
 		const tab = store.active;
 		if (!tab) return;
+		// Model and thinking level are read from the profile that lives over there;
+		// switching them from here would silently be a no-op on the wrong machine.
+		if (this.refuseRemote()) return;
 		const menu = this.openChipMenu(this.modelBtn, 288);
 		const loading = this.chipLabel(t("comp.modelsLoading"));
 		menu.append(this.chipHead(t("model.available")), loading);
@@ -796,6 +820,7 @@ export class Composer {
 
 	private async chooseModel(tab: TabState, ref: string): Promise<void> {
 		this.closeChipMenu();
+		if (this.refuseRemote()) return;
 		try {
 			const applied = await window.pi.setModel(tab.tabId, ref);
 			this.dialogs.notify(`Model: ${applied || "(none)"}`, "info");
@@ -834,6 +859,7 @@ export class Composer {
 
 	private async chooseThinking(tab: TabState, level: string): Promise<void> {
 		this.closeChipMenu();
+		if (this.refuseRemote()) return;
 		try {
 			await window.pi.setThinkingLevel(tab.tabId, level);
 		} catch (err) {
@@ -975,6 +1001,8 @@ export class Composer {
 	private async runCompact(instructions?: string): Promise<void> {
 		const tab = store.active;
 		if (!tab) return;
+		// Compaction happens inside the owning session and is triggered there.
+		if (this.refuseRemote()) return;
 		if (tab.compacting) {
 			await window.pi.abortCompaction(tab.tabId);
 			return;
@@ -1335,6 +1363,7 @@ export class Composer {
 		if (text === "/export" || text.startsWith("/export ")) {
 			const target = text.slice("/export".length).trim();
 			const tab = store.active;
+			if (this.refuseRemote()) return;
 			// Same gate as the ⋯ row: there is no transcript file to dump yet.
 			if (tab && tab.meta?.persisted !== true) {
 				this.dialogs.notify(t("comp.exportNeedsTranscript"), "info");
@@ -1371,8 +1400,14 @@ export class Composer {
 				return;
 			}
 		}
-		const attachments = this.attachments;
-		const mode = store.active?.streaming ? this.sendMode : undefined;
+		// Attachments are files on *this* disk; a remote prompt arrives as text only.
+		const remote = isRemoteTab(store.active);
+		if (remote && (this.attachments.length > 0 || this.folderPaths.size > 0)) {
+			this.dialogs.notify(t("remote.attachmentsOff"), "info", 5000);
+			return;
+		}
+		const attachments = remote ? [] : this.attachments;
+		const mode = remote ? undefined : store.active?.streaming ? this.sendMode : undefined;
 		this.textarea.value = "";
 		this.endHistoryWalk();
 		this.attachments = [];
@@ -1389,6 +1424,10 @@ export class Composer {
 	 * the command + output into the transcript itself (deferred while streaming).
 	 */
 	private async runBash(tabId: string, command: string, excludeFromContext: boolean): Promise<void> {
+		if (isRemoteTab(store.tabs.get(tabId))) {
+			this.refuseRemote();
+			return;
+		}
 		const requestId = crypto.randomUUID();
 		store.beginBash(tabId, requestId, command, excludeFromContext);
 		try {

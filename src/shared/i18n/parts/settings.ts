@@ -14,6 +14,7 @@ export const settingsMessages = {
 	"set.settingsLiveIn": "Settings live in",
 	"set.group.general": "General",
 	"set.group.sessions": "Sessions",
+	"set.group.network": "Network",
 	"set.group.extensions": "Extensions",
 	"set.group.about": "About",
 
@@ -33,6 +34,8 @@ export const settingsMessages = {
 	"set.paneSub.editors": "Where the editor chord sends the draft.",
 	"set.pane.shortcuts": "Shortcuts",
 	"set.paneSub.shortcuts": "Every chord the window listens for.",
+	"set.pane.remote": "Remote",
+	"set.paneSub.remote": "Let other Roam Desktops on this network control this one — with a token you grant here.",
 	"set.pane.mcp": "MCP",
 	"set.paneSub.mcp": "Model Context Protocol servers available to every session.",
 	"set.pane.packages": "Packages",

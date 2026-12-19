@@ -17,6 +17,7 @@ import type { WebContents } from "electron";
 import "./sdk-shim.ts";
 import { createHtmlDiagramTool } from "./diagram-tool.ts";
 import { createImagePreviewTool } from "./image-tool.ts";
+import { createOpenSessionTool } from "./self-tool.ts";
 import { createCoworkFolder, isCoworkPath } from "./cowork.ts";
 import { onLiveBranch } from "./fork-targets.ts";
 import { relocateSessionFile, removeSessionCopies } from "./session-store.ts";
@@ -24,6 +25,7 @@ import type { AgentSession, AgentSessionEvent, InlineExtension, PermissionModeSt
 import { composePromptText } from "../shared/attachments.ts";
 import {
 	IPC,
+	type ChatMessageDTO,
 	type CommandDTO,
 	type PermissionMode,
 	type BashResultDTO,
@@ -32,10 +34,14 @@ import {
 	type CompactionSettingsDTO,
 	type EnsureResult,
 	type ForkTargetDTO,
+	type LocalTabKind,
 	type ImportedSessionDTO,
 	type ModelRefDTO,
+	type OpenSessionAckDTO,
+	type OpenSessionRequestDTO,
 	type PromptResultDTO,
 	type QueueDTO,
+	type SanitizedEvent,
 	type SessionListItemDTO,
 	type SessionMetaDTO,
 	type SkillDTO,
@@ -201,6 +207,21 @@ function toSessionListItem(info: SessionInfo): SessionListItemDTO {
 }
 
 /** Listing wiring from the app shell (session-list.ts owns the mechanics). */
+/**
+ * A tab as another Roam desktop sees it (main/remote/server.ts). Deliberately
+ * smaller than the local meta: no profile, no agent dir, no session file — a
+ * controller needs the title and whether it is working, nothing more.
+ */
+export interface HostTabInfo {
+	tabId: string;
+	title: string;
+	cwd: string;
+	kind: LocalTabKind;
+	/** Streaming or compacting: the row's dot and the remote tab's spinner. */
+	running: boolean;
+}
+
+/** Listing wiring from the app shell (session-list.ts owns the mechanics). */
 export interface SessionListOptions {
 	/** Cache file for the last finished listing; omit for memory-only (tests). */
 	cacheFile?: string | null;
@@ -212,6 +233,18 @@ export interface SessionListOptions {
 
 export class SessionHost {
 	private tabs = new Map<string, TabHandle>();
+	/** Remote subscribers per tab (main/remote/service.ts): sanitized events, as
+	 *  the window gets them, fanned out to other machines that may watch. */
+	private remoteEventListeners = new Map<string, Set<(event: SanitizedEvent) => void>>();
+	/** Told when a tab appears, vanishes or starts/stops working, so peer rows
+	 *  and remote tab lists can be refreshed without polling the whole host. */
+	private remoteTabsListeners = new Set<() => void>();
+	/** The tab that runs device-level remote prompts (`POST /v1/prompt`); created
+	 *  on demand and reused until the user closes it. */
+	private remoteControlTabId: string | null = null;
+	/** `open_session` requests parked until the window answers (see
+	 *  requestOpenSession); the key is the requestId we minted. */
+	private openSessionWaiters = new Map<string, (ack: OpenSessionAckDTO) => void>();
 	/** Sidebar rows: cache-first, one store sweep at a time (session-list.ts). */
 	private readonly sessionListCache: SessionListCache;
 	private readonly sessionListSource: SessionListSource;
@@ -273,6 +306,7 @@ export class SessionHost {
 			permission,
 			compactionWaiters: [],
 		});
+		this.notifyRemoteTabs();
 		return { tabId, cwd, profileName, permissionMode: permission.mode, kind: isCoworkPath(cwd) ? "cowork" : "project" };
 	}
 
@@ -365,7 +399,13 @@ export class SessionHost {
 				// factories load first). See diagram-tool.ts. preview_image is a
 				// desktop-only addition on the same wiring: inline image figures
 				// (see image-tool.ts).
-				customTools: [createHtmlDiagramTool(), createImagePreviewTool()],
+				customTools: [
+					createHtmlDiagramTool(),
+					createImagePreviewTool(),
+					// The app itself as a tool: the agent opens new session tabs in this
+					// window instead of driving the UI by computer-use (self-tool.ts).
+					createOpenSessionTool((request) => this.requestOpenSession(tabId, request)),
+				],
 				// Permission gate: reads (and the /permissions command writes) the
 				// tab's live mode holder; host-side switches push meta back.
 				extensionFactories: [
@@ -557,7 +597,19 @@ export class SessionHost {
 	private onSessionEvent(tab: TabHandle, event: AgentSessionEvent): void {
 		const raw = event as unknown as Record<string, unknown>;
 		const sanitized = sanitizeEvent(raw);
-		if (sanitized) this.push(tab.tabId, sanitized);
+		if (sanitized) {
+			this.push(tab.tabId, sanitized);
+			const listeners = this.remoteEventListeners.get(tab.tabId);
+			if (listeners) {
+				for (const listener of [...listeners]) {
+					try {
+						listener(sanitized);
+					} catch {
+						// A dead subscriber must not break the tab's own event stream.
+					}
+				}
+			}
+		}
 
 		// Meta-relevant events: usage/model/thinking/name/persisted flip. Run-
 		// progress events (message_start/message_end) also refresh: the context
@@ -572,6 +624,9 @@ export class SessionHost {
 			case "message_start":
 			case "message_end":
 				this.refreshMeta(tab);
+				// Title and busy-ness ride the same events (a first prompt renames
+				// the session, a run start/stop flips the dot).
+				this.notifyRemoteTabs();
 				break;
 			case "compaction_end":
 				// The SDK clears its compaction flag *before* emitting this event, so
@@ -596,6 +651,7 @@ export class SessionHost {
 		const streaming = tab.runtime?.session.isStreaming ?? false;
 		if (streaming !== tab.lastStreaming) {
 			tab.lastStreaming = streaming;
+			this.notifyRemoteTabs();
 			const webContents = this.getWebContents(tab.tabId);
 			if (webContents && !webContents.isDestroyed()) {
 				webContents.send(IPC.push.sessionStatus, { tabId: tab.tabId, isStreaming: streaming });
@@ -609,6 +665,148 @@ export class SessionHost {
 			webContents.send(IPC.push.sessionEvent, { tabId, event });
 		}
 	}
+
+	// ---- remote control (main/remote/) --------------------------------------
+
+	/** Tabs as another Roam desktop sees them — title, folder, kind, busy. */
+	openTabs(): HostTabInfo[] {
+		const out: HostTabInfo[] = [];
+		for (const tab of this.tabs.values()) {
+			out.push({
+				tabId: tab.tabId,
+				title: this.titleOf(tab),
+				cwd: tab.runtime?.cwd ?? tab.cwd,
+				kind: isCoworkPath(tab.cwd) ? "cowork" : "project",
+				running: this.runningOf(tab),
+			});
+		}
+		return out;
+	}
+
+	/** One tab's title: the renamed session, else its first prompt, else the folder. */
+	private titleOf(tab: TabHandle): string {
+		const session = tab.runtime?.session;
+		const named = session?.sessionName?.trim() ?? "";
+		if (named !== "") return named;
+		if (session) {
+			for (const message of sanitizeBranchSnapshot(session.sessionManager.getBranch())) {
+				if (message.role !== "user") continue;
+				const text = typeof message.content === "string" ? message.content : "";
+				const flat = text.replace(/\s+/g, " ").trim();
+				if (flat !== "") return flat.length > 80 ? `${flat.slice(0, 79)}…` : flat;
+			}
+		}
+		const folder = tab.cwd.split(/[\\/]/).filter((p) => p !== "").pop() ?? tab.cwd;
+		return folder;
+	}
+
+	private runningOf(tab: TabHandle): boolean {
+		const session = tab.runtime?.session;
+		return (session?.isStreaming ?? false) || (session?.isCompacting ?? false);
+	}
+
+	hasTab(tabId: string): boolean {
+		return this.tabs.has(tabId);
+	}
+
+	/**
+	 * A tab's transcript for a remote controller. `null` means "no such tab"; a
+	 * tab that exists but has not built its session yet is simply empty.
+	 */
+	snapshotOf(tabId: string): ChatMessageDTO[] | null {
+		const tab = this.tabs.get(tabId);
+		if (!tab) return null;
+		if (!tab.runtime) return [];
+		return sanitizeBranchSnapshot(tab.runtime.session.sessionManager.getBranch());
+	}
+
+	/** Fan a tab's sanitized events out to remote subscribers. */
+	onRemoteEvent(tabId: string, listener: (event: SanitizedEvent) => void): () => void {
+		const set = this.remoteEventListeners.get(tabId) ?? new Set<(event: SanitizedEvent) => void>();
+		set.add(listener);
+		this.remoteEventListeners.set(tabId, set);
+		return () => {
+			const current = this.remoteEventListeners.get(tabId);
+			if (!current) return;
+			current.delete(listener);
+			if (current.size === 0) this.remoteEventListeners.delete(tabId);
+		};
+	}
+
+	onRemoteTabsChanged(listener: () => void): () => void {
+		this.remoteTabsListeners.add(listener);
+		return () => {
+			this.remoteTabsListeners.delete(listener);
+		};
+	}
+
+	/** Coalesced "the tab list or its busy dots may have moved" signal. */
+	private notifyRemoteTabs(): void {
+		for (const listener of [...this.remoteTabsListeners]) {
+			try {
+				listener();
+			} catch {
+				// A stale listener must not break the tab that triggered it.
+			}
+		}
+	}
+
+	/**
+	 * Run a device-level remote prompt. There is no default project, so this is
+	 * always a cowork tab: `POST /v1/prompt` is the `roam -p` shape and the far
+	 * side must not start a session in some folder of its own choosing.
+	 */
+	async remoteControlPrompt(text: string): Promise<{ tabId: string }> {
+		if (this.remoteControlTabId !== null && this.tabs.has(this.remoteControlTabId)) {
+			await this.prompt(this.remoteControlTabId, text);
+			return { tabId: this.remoteControlTabId };
+		}
+		const ack = await this.requestOpenSession("", { kind: "cowork", prompt: text });
+		if (!ack.ok || !ack.tabId) throw new Error(ack.error ?? "the Roam window did not open a tab.");
+		this.remoteControlTabId = ack.tabId;
+		return { tabId: ack.tabId };
+	}
+
+	/**
+	 * The `open_session` tool's path out: push the intent to the window and
+	 * resolve with its answer. The renderer owns tab creation (profile
+	 * resolution, ensureSession, the first prompt), so main can only ask.
+	 *
+	 * Bounded: the tool call that is waiting must not outlive a window that
+	 * will never answer (a dead/hung renderer would otherwise park the agent's
+	 * turn on this promise forever).
+	 */
+	requestOpenSession(tabId: string, req: Omit<OpenSessionRequestDTO, "requestId">): Promise<OpenSessionAckDTO> {
+		const webContents = this.getWebContents(tabId);
+		if (!webContents || webContents.isDestroyed()) {
+			return Promise.reject(new Error("the Roam window is not available."));
+		}
+		const requestId = randomUUID();
+		return new Promise<OpenSessionAckDTO>((resolve, reject) => {
+			const timer = setTimeout(() => {
+				this.openSessionWaiters.delete(requestId);
+				reject(new Error("the Roam window did not answer the open-tab request."));
+			}, SessionHost.openSessionAckMs);
+			this.openSessionWaiters.set(requestId, (ack) => {
+				clearTimeout(timer);
+				resolve(ack);
+			});
+			webContents.send(IPC.push.openSession, { requestId, ...req } satisfies OpenSessionRequestDTO);
+		});
+	}
+
+	/** The window's answer to requestOpenSession (IPC.invoke.openSessionAck). */
+	resolveOpenSession(ack: OpenSessionAckDTO): void {
+		const waiter = this.openSessionWaiters.get(ack.requestId);
+		if (!waiter) return;
+		this.openSessionWaiters.delete(ack.requestId);
+		waiter(ack);
+	}
+
+	/** How long an `open_session` call waits for the window (tab + session
+	 *  creation is fast; a prompt is acked before it lands, so no model run
+	 *  rides on this). */
+	private static readonly openSessionAckMs = 30_000;
 
 	/**
 	 * Send a user prompt. Resolves with what the session actually did with it: the
@@ -1098,6 +1296,9 @@ export class SessionHost {
 		this.dialogs.cancelForTab(tabId);
 		const sessionFile = tab.runtime?.session.sessionFile;
 		await this.destroyTab(tab);
+		// A controller loses that tab at its next request; the local list is what
+		// the peer rows follow, so refresh them here rather than on a timer.
+		this.notifyRemoteTabs();
 		return sessionFile ? { sessionFile } : {};
 	}
 

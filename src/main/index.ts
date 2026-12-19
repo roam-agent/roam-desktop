@@ -14,7 +14,7 @@ import type { MenuItemConstructorOptions, SaveDialogOptions } from "electron";
 import { isImagePath } from "../shared/attachments.ts";
 import { t } from "../shared/i18n/index.ts";
 import { isAppLanguage } from "../shared/i18n/locales.ts";
-import { IPC, type CommandDTO, type CompactionPatch, type DirEntryDTO, type ListDirResultDTO, type McpPatchScopeDTO, type McpTargetDTO, type PackageLogEntryDTO, type PackageToolsSettingsDTO, type PermissionMode, type ProfileDTO, type SessionExportResultDTO, type SessionImportResultDTO, type TabKind, type ThemeMode } from "../shared/ipc-types.ts";
+import { IPC, type CommandDTO, type CompactionPatch, type DirEntryDTO, type ListDirResultDTO, type McpPatchScopeDTO, type McpTargetDTO, type OpenSessionAckDTO, type PackageLogEntryDTO, type PackageToolsSettingsDTO, type PermissionMode, type ProfileDTO, type SessionExportResultDTO, type SessionImportResultDTO, type TabKind, type ThemeMode } from "../shared/ipc-types.ts";
 import { LoginBridge } from "./auth-bridge.ts";
 import { openInNewTab } from "./browser-link.ts";
 import { DialogBridge } from "./dialogs.ts";
@@ -26,6 +26,7 @@ import { McpStore } from "./mcp.ts";
 import { PanelStore } from "./panels.ts";
 import type { PanelApplyRequestDTO } from "../shared/panels.ts";
 import { ProfileStore } from "./profiles.ts";
+import { RemoteService } from "./remote/service.ts";
 import { PackageStore } from "./packages.ts";
 import { AppSettings } from "./settings.ts";
 import { SessionHost } from "./session-host.ts";
@@ -194,6 +195,27 @@ const sessionHost: SessionHost = new SessionHost(webContentsForTab, dialogBridge
 	publishSearch: (query, rows, final) => {
 		if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.push.sessionsSearch, query, rows, final);
 	},
+});
+
+// Remote (LAN). One object owns the beacon, the token server and this
+// machine's control of peers. It starts with the app so a device holding a
+// token can reconnect after a restart — but nothing it serves answers without
+// that token, and the master switch takes it all down again.
+const remoteService = new RemoteService({
+	host: sessionHost,
+	version: app.getVersion(),
+	send: (channel, payload) => {
+		if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+	},
+	settings: () => ({
+		remoteEnabled: settings.remoteEnabled,
+		remoteName: settings.remoteName,
+		remotePort: settings.remotePort,
+		remoteDiscoverPort: settings.remoteDiscoverPort,
+	}),
+	applySettings: (patch) => settings.applyRemoteSettings(patch),
+	saveSettings: () => void settings.save(),
+	log: (line) => console.warn(`[main] ${line}`),
 });
 
 // Provider-login prompts are driven by the Settings window (login is only
@@ -535,6 +557,28 @@ async function listDirIn(cwd: string, subpath: string, prefixRaw?: string): Prom
 }
 
 function registerIpc(): void {
+	// ---- remote (LAN collaboration) ----
+	// The pane and the sidebar paint one snapshot, so every mutation answers
+	// with the state it produced rather than an ack the renderer must re-read.
+	ipcMain.handle(IPC.invoke.remoteState, () => remoteService.state());
+	ipcMain.handle(IPC.invoke.remoteSetEnabled, (_e, enabled: boolean) => remoteService.setEnabled(enabled));
+	ipcMain.handle(IPC.invoke.remoteSetName, (_e, name: string) => remoteService.setName(name));
+	ipcMain.handle(IPC.invoke.remoteSetPorts, (_e, port: number, discoverPort: number) => remoteService.setPorts(port, discoverPort));
+	ipcMain.handle(IPC.invoke.remoteRescan, () => remoteService.rescan());
+	ipcMain.handle(IPC.invoke.remoteAnswerPairing, (_e, pairingId: string, answer: "once" | "remember" | "deny" | "block") => remoteService.answerPairing(pairingId, answer));
+	ipcMain.handle(IPC.invoke.remoteRevoke, (_e, deviceId: string) => remoteService.revoke(deviceId));
+	ipcMain.handle(IPC.invoke.remoteRevokeAll, () => remoteService.revokeAll());
+	ipcMain.handle(IPC.invoke.remoteUnblock, (_e, deviceId: string) => remoteService.unblock(deviceId));
+	ipcMain.handle(IPC.invoke.remotePair, (_e, deviceId: string) => remoteService.pair(deviceId));
+	ipcMain.handle(IPC.invoke.remoteForgetDevice, (_e, deviceId: string) => remoteService.forgetDevice(deviceId));
+	ipcMain.handle(IPC.invoke.remoteRefreshTabs, (_e, deviceId: string) => remoteService.refreshTabs(deviceId));
+	// A remote tab is renderer-only: attach replays the far branch and opens the
+	// event stream under this window's tab id, but no SessionHost tab appears.
+	ipcMain.handle(IPC.invoke.remoteAttach, (_e, tabId: string, deviceId: string, remoteTabId: string) => remoteService.attach(tabId, deviceId, remoteTabId));
+	ipcMain.handle(IPC.invoke.remoteDetach, (_e, tabId: string) => remoteService.detach(tabId));
+	ipcMain.handle(IPC.invoke.remotePrompt, (_e, tabId: string, text: string) => remoteService.promptTab(tabId, text));
+	ipcMain.handle(IPC.invoke.remoteAbort, (_e, tabId: string) => remoteService.abortTab(tabId));
+	ipcMain.handle(IPC.invoke.remotePromptDevice, (_e, deviceId: string, text: string) => remoteService.promptDevice(deviceId, text));
 	// Profile mutations refresh the native menu + broadcast via profileStore.onChanged.
 	ipcMain.handle(IPC.invoke.panelApply, (_e, tabId: string, request: PanelApplyRequestDTO) => panelStore.apply(tabId, request));
 	ipcMain.handle(IPC.invoke.createTab, (_e, opts: { cwd?: string; profileName?: string | null; kind?: TabKind }) => sessionHost.createTab(opts));
@@ -961,6 +1005,12 @@ function registerIpc(): void {
 		loginBridge.respond(requestId, value);
 	});
 
+	// The `open_session` tool's round trip: the window reports the tab it opened
+	// (or why it could not), and the host resolves the promise the tool holds.
+	ipcMain.on(IPC.invoke.openSessionAck, (_e, ack: OpenSessionAckDTO) => {
+		sessionHost.resolveOpenSession(ack);
+	});
+
 	// Packages (Settings → Packages pane). Mutations resolve to the fresh list.
 	ipcMain.handle(IPC.invoke.packagesList, () => packageStore.list());
 	ipcMain.handle(IPC.invoke.packagesInstall, (_e, source: string) => packageStore.install(source));
@@ -1044,6 +1094,9 @@ app.whenReady().then(() => {
 		if (icon) app.dock?.setIcon(icon);
 	}
 	createWindow();
+	// Listen and beacon after the window exists: a pair request that lands
+	// during launch has somewhere to draw its card.
+	void remoteService.start();
 	// A fresh machine (or a wiped profiles.json) has no profile, and a tab cannot
 	// start without one: open the setup rather than leave the user in a window
 	// whose Start button would only complain. Checked on every launch, because
@@ -1074,6 +1127,13 @@ app.on("before-quit", (e) => {
 	// app goes away, or the OS keeps a listening indicator alive after quit.
 	dictation.dispose();
 	void (async () => {
+		try {
+			// Close the beacon and the streams first: a peer must not see this
+			// machine answering while its sessions are being torn down.
+			await Promise.race([remoteService.stop(), new Promise((resolve) => setTimeout(resolve, 1500))]);
+		} catch (err) {
+			console.warn("[main] error stopping remote service", err);
+		}
 		try {
 			await Promise.race([sessionHost.disposeAll(), new Promise((resolve) => setTimeout(resolve, 5000))]);
 		} catch (err) {

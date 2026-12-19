@@ -19,6 +19,8 @@ import type {
 	QueueDTO,
 	SanitizedEvent,
 	SessionListItemDTO,
+	RemoteStateDTO,
+	RemoteTabRefDTO,
 	SessionMetaDTO,
 	TaskCompletionCardDTO,
 	TabDescriptor,
@@ -137,6 +139,10 @@ export interface TabState {
 	showBlocks: boolean;
 	/** Latest main-pushed session snapshot (model, usage, persisted...). */
 	meta?: SessionMetaDTO;
+	/** Set on a `kind: "remote"` tab: the machine and session it is attached
+	 *  to (mirror of `meta.remote`). Presence is the guard every local-only
+	 *  action checks — see `isRemoteTab`. */
+	remote?: RemoteTabRefDTO;
 	/** Queued messages while a turn is streaming. */
 	queue: QueueDTO;
 	/** Pending "undelivered" sweep after a queue_update (see scheduleDropCheck). */
@@ -163,6 +169,13 @@ export interface TabState {
 	draftFolders: string[];
 }
 
+/** A tab whose session lives on another machine: renderer-only — no
+ *  SessionHost tab exists for it, so every `window.pi.*(tabId)` call that would
+ *  touch a local session has to be skipped. */
+export function isRemoteTab(tab: TabState | undefined): tab is TabState & { remote: RemoteTabRefDTO } {
+	return Boolean(tab && tab.kind === "remote" && tab.remote);
+}
+
 /** A tab is *running* while a turn streams **or** its context is being
  *  compacted: both are work the user waits on, so every running indicator
  *  (tab dot, sidebar dot) keys on this — never on `streaming` alone. */
@@ -178,6 +191,7 @@ export type StoreEvent =
 	| { type: "status"; tabId: string } // streaming flag changed
 	| { type: "meta"; tabId: string } // meta/queue/compacting changed
 	| { type: "tasks"; tabId: string } // task list changed
+	| { type: "remote" } // LAN peers, devices or pending requests changed
 	| { type: "history" }; // sidebar refresh
 
 type Listener = (event: StoreEvent) => void;
@@ -347,6 +361,9 @@ class Store {
 	order: string[] = [];
 	activeTabId = "";
 	history: SessionListItemDTO[] = [];
+	/** The last pushed LAN snapshot (this device, peers, controlled devices,
+	 *  pending asks). Painted by the sidebar group and the Remote pane. */
+	remoteState?: RemoteStateDTO;
 	/** sessionId -> tabId for live sessions, to flag working ones in the sidebar. */
 	liveSessions = new Map<string, string>();
 
@@ -417,6 +434,80 @@ class Store {
 		this.emit({ type: "active" });
 	}
 
+	/** A remote tab: attached to a session on another machine. It is created
+	 *  here only — main never hears about it, so closing it drops nothing but
+	 *  this window's view. */
+	addRemoteTab(deviceId: string, deviceName: string, remoteTabId: string): TabState {
+		const existing = this.order
+			.map((id) => this.tabs.get(id))
+			.find((tab) => tab?.remote?.deviceId === deviceId && tab.remote.remoteTabId === remoteTabId);
+		if (existing) return existing;
+		const state = this.addTab({
+			tabId: `remote-${deviceId}-${remoteTabId}-${Date.now().toString(36)}`,
+			cwd: "",
+			profileName: null,
+			// A remote tab runs with the *target's* settings; the dropdown is
+			// read-only there, so this value is only a placeholder.
+			permissionMode: "auto",
+			kind: "remote",
+		});
+		state.remote = { deviceId, deviceName, remoteTabId };
+		return state;
+	}
+
+	/** The tab already showing that remote session, if any. */
+	remoteTabFor(deviceId: string, remoteTabId: string): TabState | undefined {
+		for (const id of this.order) {
+			const tab = this.tabs.get(id);
+			if (tab?.remote?.deviceId === deviceId && tab.remote.remoteTabId === remoteTabId) return tab;
+		}
+		return undefined;
+	}
+
+	/** Main-pushed LAN snapshot: whole-state, because the pane and the sidebar
+	 *  paint the same object (a partial update could show a revoked token). */
+	applyRemoteState(state: RemoteStateDTO): void {
+		this.remoteState = state;
+		this.emit({ type: "remote" });
+	}
+
+	/** A remote tab's replay (attach): the far transcript, no local session. */
+	applyRemoteEnsure(tabId: string, result: EnsureResult): void {
+		const tab = this.tabs.get(tabId);
+		if (!tab) return;
+		tab.ready = true;
+		this.setTabMeta(tab, result.meta);
+		tab.items = [];
+		tab.tools.clear();
+		tab.streamBlocks.clear();
+		tab.streamingToolCalls.clear();
+		for (const message of result.messages) {
+			tab.items.push(...messageToItems(message));
+		}
+		rebuildToolBlocks(tab);
+		this.emit({ type: "meta", tabId });
+		this.emit({ type: "chat", tabId });
+		this.emit({ type: "tabs" }); // label derives from the target's title
+	}
+
+	/**
+	 * A frame from a remote tab's event stream. Session events go through the
+	 * normal reducer; `remote_prompt` is the SSE-only notice that *another*
+	 * controller prompted this same tab, and it has no local echo to promote —
+	 * so it becomes a plain user row.
+	 */
+	applyRemoteEvent(tabId: string, event: unknown): void {
+		const tab = this.tabs.get(tabId);
+		if (!tab?.remote) return;
+		const extra = event as { type?: string; text?: string; from?: string };
+		if (extra.type === "remote_prompt" && typeof extra.text === "string") {
+			tab.items.push({ kind: "user", text: extra.text, ts: Date.now() });
+			this.emit({ type: "chat", tabId });
+			return;
+		}
+		this.applyEvent(tabId, event as SanitizedEvent);
+	}
+
 	applyEnsure(tab: TabState, result: EnsureResult): void {
 		tab.ready = true;
 		this.setTabMeta(tab, result.meta);
@@ -481,7 +572,11 @@ class Store {
 
 	private setTabMeta(tab: TabState, meta: SessionMetaDTO): void {
 		if (tab.sessionId && tab.sessionId !== meta.sessionId) this.liveSessions.delete(tab.sessionId);
-		this.liveSessions.set(meta.sessionId, tab.tabId);
+		// A remote session's id is namespaced (`device:tabId` here), but it is not
+		// one of this machine's live sessions — the sidebar's working dot must not
+		// claim a history row for it.
+		if (meta.kind !== "remote") this.liveSessions.set(meta.sessionId, tab.tabId);
+		tab.remote = meta.remote;
 		tab.meta = meta;
 		tab.sessionId = meta.sessionId;
 		tab.sessionName = meta.sessionName;

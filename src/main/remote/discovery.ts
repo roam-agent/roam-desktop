@@ -1,0 +1,304 @@
+/**
+ * LAN discovery: a UDP socket that both announces this machine and listens for
+ * the others, so nobody has to type an IP address.
+ *
+ * One socket does both jobs. It binds with `reuseAddr` (several Roam desktops on
+ * one host must be able to share a port — that is exactly what a two-instance
+ * debugging session needs), broadcasts a beacon every five seconds, and reports
+ * each beacon it hears. A peer that stops beaconing is forgotten after fifteen
+ * seconds: three missed rounds, long enough for a Wi-Fi hiccup, short enough
+ * that a closed app leaves the list.
+ *
+ * The beacon deliberately carries no secret. It is a public "I am here" on a
+ * LAN, and the port it names is the only thing a peer can act on — everything
+ * that matters is behind the HTTP token check.
+ */
+
+import { createSocket, type Socket } from "node:dgram";
+import { networkInterfaces } from "node:os";
+
+/** Beacon payload. Anyone on the LAN can read this, so it holds no secret. */
+export interface Beacon {
+	/** Marker + version, so another product on the port is ignored. */
+	app: "roam-desktop";
+	v: 1;
+	deviceId: string;
+	name: string;
+	host: string;
+	os: string;
+	/** The HTTP port that device serves its API on. */
+	port: number;
+	/** Application version, for the pane's subtitle. */
+	version?: string;
+}
+
+/** One live peer, as discovery saw it. */
+export interface DiscoveredPeer {
+	deviceId: string;
+	name: string;
+	host: string;
+	os: string;
+	address: string;
+	port: number;
+	app?: string;
+	version?: string;
+	/** Epoch ms of the last beacon from this device. */
+	seenAt: number;
+}
+
+export interface DiscoveryOptions {
+	/** UDP port to listen on (default 47827). */
+	discoverPort: number;
+	/**
+	 * Port beacons are *sent* to; defaults to `discoverPort`.
+	 *
+	 * Separate because two sockets bound to one UDP port do not both receive
+	 * broadcasts — the kernel picks one — so a second instance on the same host
+	 * listens on the shared port and announces somewhere it can be heard. It is
+	 * also what makes the wire observable in the harness.
+	 */
+	announcePort?: number;
+	/** What this machine announces; `null` stops beaconing (master switch off). */
+	beacon(): Beacon | null;
+	/**
+	 * Addresses to beacon to; defaults to the LAN broadcast addresses.
+	 *
+	 * Overridable for hosts where broadcast is unavailable (a firewall, a Wi-Fi
+	 * driver that drops local broadcast, a container bridge) and for the harness,
+	 * which has to observe the datagram on the loopback interface.
+	 */
+	announceTargets?(): string[];
+	/** Called for each new/refreshed peer and whenever one ages out. */
+	onPeers(peers: DiscoveredPeer[]): void;
+	/** How often to announce, ms. */
+	intervalMs?: number;
+	/** Silence after which a peer is dropped, ms. */
+	expiryMs?: number;
+}
+
+const DEFAULT_INTERVAL_MS = 5_000;
+const DEFAULT_EXPIRY_MS = 15_000;
+
+export interface LanInterface {
+	address: string;
+	netmask: string;
+}
+
+/** Non-loopback IPv4 interfaces — the only ones a beacon can leave through. */
+export function lanInterfaces(): LanInterface[] {
+	const out: LanInterface[] = [];
+	for (const entries of Object.values(networkInterfaces())) {
+		for (const entry of entries ?? []) {
+			if (entry.family !== "IPv4" || entry.internal) continue;
+			out.push({ address: entry.address, netmask: entry.netmask });
+		}
+	}
+	return out;
+}
+
+/**
+ * The directed broadcast of an interface (`192.168.31.106/24` → `192.168.31.255`).
+ * This matters more than it looks: plain `255.255.255.255` is not usable on
+ * every host — on macOS it can come straight back as `EHOSTUNREACH` — while the
+ * subnet's own broadcast address always leaves through the right interface.
+ */
+export function directedBroadcast(address: string, netmask: string): string {
+	const ip = address.split(".").map(Number);
+	const mask = netmask.split(".").map(Number);
+	if (ip.length !== 4 || mask.length !== 4) return "";
+	if (ip.some((n) => !Number.isInteger(n)) || mask.some((n) => !Number.isInteger(n))) return "";
+	const host = ip.map((octet, i) => (octet & mask[i]!) | (~mask[i]! & 0xff));
+	if (host.some((n) => n < 0 || n > 255)) return "";
+	return host.join(".");
+}
+
+/** Every address a beacon should go to, most specific first. */
+export function broadcastTargets(interfaces: LanInterface[] = lanInterfaces()): string[] {
+	const targets = new Set<string>();
+	for (const iface of interfaces) {
+		const directed = directedBroadcast(iface.address, iface.netmask);
+		if (directed !== "") targets.add(directed);
+	}
+	// Last resort for networks whose mask could not be read.
+	targets.add("255.255.255.255");
+	return [...targets];
+}
+
+/** Parse a datagram; `null` for anything that is not a Roam desktop beacon. */
+export function parseBeacon(raw: string, address: string, now = Date.now()): DiscoveredPeer | null {
+	let data: unknown;
+	try {
+		data = JSON.parse(raw);
+	} catch {
+		return null;
+	}
+	if (typeof data !== "object" || data === null) return null;
+	const beacon = data as Partial<Beacon>;
+	if (beacon.app !== "roam-desktop" || beacon.v !== 1) return null;
+	const port = beacon.port;
+	if (typeof beacon.deviceId !== "string" || beacon.deviceId === "") return null;
+	if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+	return {
+		deviceId: beacon.deviceId,
+		name: typeof beacon.name === "string" && beacon.name !== "" ? beacon.name : beacon.deviceId,
+		host: typeof beacon.host === "string" && beacon.host !== "" ? beacon.host : address,
+		os: typeof beacon.os === "string" ? beacon.os : "",
+		address,
+		port,
+		app: "roam-desktop",
+		version: typeof beacon.version === "string" ? beacon.version : undefined,
+		seenAt: now,
+	};
+}
+
+/** Socket errors that mean the socket itself is unusable, not that a packet died. */
+const FATAL_CODES = new Set(["EADDRINUSE", "EACCES", "EADDRNOTAVAIL", "EAFNOSUPPORT"]);
+
+/**
+ * The announcer + listener. One per process; `start()`/`stop()` are idempotent
+ * so the Settings switch can toggle it freely.
+ */
+export class Discovery {
+	private socket: Socket | null = null;
+	private announceTimer: NodeJS.Timeout | null = null;
+	private sweepTimer: NodeJS.Timeout | null = null;
+	private readonly peers = new Map<string, DiscoveredPeer>();
+	private readonly intervalMs: number;
+	private readonly expiryMs: number;
+	private readonly announcePort: number;
+	private lastError = "";
+
+	constructor(private readonly opts: DiscoveryOptions) {
+		this.intervalMs = opts.intervalMs ?? DEFAULT_INTERVAL_MS;
+		this.expiryMs = opts.expiryMs ?? DEFAULT_EXPIRY_MS;
+		this.announcePort = opts.announcePort ?? opts.discoverPort;
+	}
+
+	/** Peers heard from inside the expiry window, freshest first. */
+	list(): DiscoveredPeer[] {
+		return [...this.peers.values()].sort((a, b) => b.seenAt - a.seenAt);
+	}
+
+	/** Last socket error — a taken port, or no usable interface. */
+	error(): string {
+		return this.lastError;
+	}
+
+	get running(): boolean {
+		return this.socket !== null;
+	}
+
+	/**
+	 * Bind, join broadcast, start announcing. A bind failure is recorded and
+	 * swallowed: discovery is a convenience, and a machine that cannot broadcast
+	 * can still be reached by address.
+	 */
+	start(): boolean {
+		if (this.socket) return true;
+		const socket = createSocket({ type: "udp4", reuseAddr: true });
+		this.socket = socket;
+		this.lastError = "";
+
+		socket.on("error", (err: NodeJS.ErrnoException) => {
+			this.lastError = err.message;
+			if (!FATAL_CODES.has(err.code ?? "")) {
+				// `recvmsg EHOSTUNREACH` and friends arrive when one interface has no
+				// route — a VPN came up, Wi-Fi dozed off, or the kernel refused a
+				// broadcast. Tearing the socket down over that would blind discovery
+				// for the whole session, so only an unusable socket is closed.
+				return;
+			}
+			console.warn("[remote] discovery socket unusable:", err.message);
+			this.stop();
+		});
+
+		socket.on("message", (msg, rinfo) => {
+			const peer = parseBeacon(msg.toString("utf8"), rinfo.address);
+			if (!peer) return;
+			const self = this.opts.beacon();
+			if (self && self.deviceId === peer.deviceId) return; // our own beacon looped back
+			this.peers.set(peer.deviceId, peer);
+			this.opts.onPeers(this.list());
+		});
+
+		try {
+			socket.bind(this.opts.discoverPort, () => {
+				try {
+					socket.setBroadcast(true);
+				} catch (err) {
+					this.lastError = err instanceof Error ? err.message : String(err);
+				}
+				for (const iface of lanInterfaces()) {
+					try {
+						socket.addMembership("255.255.255.255", iface.address);
+					} catch {
+						// Already joined, or the kernel will not multicast on this one.
+					}
+				}
+				this.announce();
+			});
+		} catch (err) {
+			this.lastError = err instanceof Error ? err.message : String(err);
+			this.stop();
+			return false;
+		}
+
+		this.announceTimer = setInterval(() => this.announce(), this.intervalMs);
+		this.sweepTimer = setInterval(() => this.sweep(), this.intervalMs);
+		// Timers must not hold the process open at quit.
+		this.announceTimer.unref?.();
+		this.sweepTimer.unref?.();
+		return true;
+	}
+
+	/** Announce once — on bind, and on every Rescan click. */
+	announce(): void {
+		const socket = this.socket;
+		const beacon = this.opts.beacon();
+		if (!socket || !beacon) return;
+		const payload = Buffer.from(JSON.stringify(beacon), "utf8");
+		for (const address of this.opts.announceTargets?.() ?? broadcastTargets()) {
+			try {
+				// A per-target failure (no route on that interface) is expected and
+				// harmless — the beacon leaves through the interfaces that can carry it.
+				socket.send(payload, 0, payload.length, this.announcePort, address, () => {});
+			} catch {
+				// see above
+			}
+		}
+	}
+
+	/** Drop peers that went quiet, telling the observer only if something changed. */
+	sweep(now = Date.now()): void {
+		let changed = false;
+		for (const [id, peer] of this.peers) {
+			if (now - peer.seenAt > this.expiryMs) {
+				this.peers.delete(id);
+				changed = true;
+			}
+		}
+		if (changed) this.opts.onPeers(this.list());
+	}
+
+	/** Forget everything heard so far (Rescan clears before re-announcing). */
+	clear(): void {
+		this.peers.clear();
+		this.opts.onPeers([]);
+	}
+
+	stop(): void {
+		if (this.announceTimer) clearInterval(this.announceTimer);
+		if (this.sweepTimer) clearInterval(this.sweepTimer);
+		this.announceTimer = null;
+		this.sweepTimer = null;
+		const socket = this.socket;
+		this.socket = null;
+		if (socket) {
+			try {
+				socket.close();
+			} catch {
+				// already dead after an error
+			}
+		}
+	}
+}

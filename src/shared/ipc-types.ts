@@ -28,8 +28,18 @@ export interface TabDescriptor {
  * workspace Roam owns (`cowork`). The kind is derived from the cwd's location,
  * never stored: `isCoworkPath()` main-side is the single source of truth, so a
  * resumed, forked or imported cowork transcript comes back as cowork.
+ *
+ * `remote` is the third shape and it is **renderer-only**: the tab shows a
+ * session that lives on another Roam desktop, so it never enters
+ * `SessionHost.tabs` and every local `window.pi.*(tabId)` call must skip it.
+ * Such a tab also has no cwd of its own — `SessionMetaDTO.remote` names the
+ * machine that does (see `RemoteTabRefDTO`).
  */
-export type TabKind = "project" | "cowork";
+export type TabKind = "project" | "cowork" | "remote";
+
+/** The kinds a tab can be *created* with — everything but `remote`, which is
+ *  minted by the renderer when it attaches to another machine's session. */
+export type LocalTabKind = Exclude<TabKind, "remote">;
 
 /** Tool-call permission mode, mirroring the SDK's roam-permissions modes. */
 export type PermissionMode = "bypass" | "acceptEdits" | "auto" | "plan";
@@ -194,6 +204,9 @@ export interface SessionMetaDTO {
 	persisted: boolean;
 	/** Tool-call permission mode of the tab (drives the composer dropdown). */
 	permissionMode: PermissionMode;
+	/** Set on a `kind: "remote"` tab: which machine and which session there.
+	 *  Its presence is the rule every local-only call gates on. */
+	remote?: RemoteTabRefDTO;
 }
 
 export interface EnsureResult {
@@ -219,6 +232,33 @@ export interface EnsureResult {
  */
 export interface TabCloseResult {
 	sessionFile?: string;
+}
+
+/**
+ * The `open_session` tool (main/self-tool.ts) asking the window to open a tab.
+ * Tab creation belongs to the renderer — it is the side that resolves a
+ * folder's remembered profile, applies the default permission mode and sends a
+ * first prompt — so main pushes the intent and waits for the ack below instead
+ * of minting a tab the window would not know how to paint.
+ */
+export interface OpenSessionRequestDTO {
+	requestId: string;
+	/** Folder the new session works in (ignored for a cowork tab). */
+	cwd?: string;
+	/** "cowork" mints a scratch workspace instead of using `cwd`. */
+	kind?: TabKind;
+	/** First message, sent once the tab exists (the tab then runs it). */
+	prompt?: string;
+}
+
+/** The window's answer to an OpenSessionRequestDTO: the tab, or why not. */
+export interface OpenSessionAckDTO {
+	requestId: string;
+	ok: boolean;
+	tabId?: string;
+	cwd?: string;
+	/** Model-facing reason the tab could not be opened (English, not localized). */
+	error?: string;
 }
 
 export interface CompactResultDTO {
@@ -797,6 +837,160 @@ export interface CompactionPatch {
 }
 
 // ---------------------------------------------------------------------------
+// Remote control (main/remote/*) — LAN discovery, pairing, remote tabs
+// ---------------------------------------------------------------------------
+
+/**
+ * One machine's own side of the feature (Settings › Remote, "This device").
+ * The listener starts with the app, so `enabled` is the master switch and
+ * `listening` reports whether the bind actually happened.
+ */
+export interface RemoteSelfDTO {
+	deviceId: string;
+	/** Effective name: the stored one, else the computer's name. */
+	name: string;
+	/** Computer name, shown next to the field as the fallback. */
+	host: string;
+	/** "macOS 15.2" / "Windows 11" — what the approval card on the peer shows. */
+	os: string;
+	port: number;
+	discoverPort: number;
+	/** The master switch: off means no listener and no beacon. */
+	enabled: boolean;
+	listening: boolean;
+	/** Why the bind failed, when it did (a port taken by another app). */
+	error?: string;
+	/** "roam://192.168.1.24:47826" as announced, or "" with no LAN address. */
+	address: string;
+}
+
+/** A device that beacons on this network, paired here, or blocked here. */
+export interface RemotePeerDTO {
+	deviceId: string;
+	name: string;
+	host: string;
+	os: string;
+	/** Epoch ms of the last beacon or request; 0 when it has not been seen
+	 *  since launch (a remembered token outlives the peer row). */
+	seenAt: number;
+	/** Address the beacon came from ("192.168.1.31"). */
+	address: string;
+	port: number;
+	/** `paired`/`blocked` are decided here and outlive discovery. */
+	state: "paired" | "discovered" | "blocked";
+	/** The token row this peer holds, so Revoke and Forget name one token. */
+	tokenId?: string;
+	grantedAt?: number;
+	/** `once` dies at first use; `remember` lives until revoked here. */
+	scope?: "once" | "remember";
+	/** True when this machine holds its own token for that peer — the peer is
+	 *  also a device in the sidebar's Remote group. */
+	controlling?: boolean;
+}
+
+/** One request waiting on a click here (drawn as the modal approval card). */
+export interface RemotePairingAskDTO {
+	pairingId: string;
+	deviceId: string;
+	name: string;
+	host: string;
+	os: string;
+	app?: string;
+	version?: string;
+	/** True when this device held a token before: the card says so. */
+	returning: boolean;
+	/** Epoch ms the request dies (3 minutes after it arrived). */
+	expiresAt: number;
+	/** Arrival order; the card shows the oldest. */
+	receivedAt: number;
+}
+
+/** One line of the pane's activity log (newest last, capped main-side). */
+export interface RemoteAuditDTO {
+	at: number;
+	kind:
+		| "pair_request"
+		| "pair_approved"
+		| "pair_denied"
+		| "pair_blocked"
+		| "pair_timeout"
+		| "token_revoked"
+		| "pair_sent"
+		| "prompt_tab"
+		| "prompt_device";
+	deviceId: string;
+	deviceName: string;
+	/** Free-form tail (a tab title, the refusal reason) — English, not localized. */
+	detail?: string;
+	/** False for a request made by this machine (an outgoing pair). */
+	inbound: boolean;
+}
+
+/** One open tab on a device this machine controls (a sidebar peer row). */
+export interface RemoteTabDTO {
+	/** The tab id on the *target* machine. */
+	remoteTabId: string;
+	/** Title the target shows (renamed session name, else the first prompt). */
+	title: string;
+	cwd: string;
+	kind: LocalTabKind;
+	/** Streaming or compacting there — the row's dot and the tab's spinner. */
+	running: boolean;
+	updatedAt?: number;
+	/** Open here in a tab already (the row is not offered again). */
+	open?: boolean;
+}
+
+/** A device this machine holds a token for — one Remote group in the sidebar. */
+export interface RemoteKnownDeviceDTO {
+	deviceId: string;
+	name: string;
+	host: string;
+	port: number;
+	/** Last address that answered ("192.168.1.31"). */
+	address: string;
+	/** False once a poll or the event stream fails; the group greys out. */
+	online: boolean;
+	tabs: RemoteTabDTO[];
+	/** Why the last contact failed ("token revoked" on a 401). */
+	error?: string;
+}
+
+/** Everything the Remote pane and the sidebar paint, pushed on every change. */
+export interface RemoteStateDTO {
+	self: RemoteSelfDTO;
+	/** Newest activity first. */
+	peers: RemotePeerDTO[];
+	/** Devices this machine controls, in grant order. */
+	devices: RemoteKnownDeviceDTO[];
+	/** Oldest first; the pane reverses it. */
+	audit: RemoteAuditDTO[];
+	/** Requests waiting for a click here, oldest first. */
+	pending: RemotePairingAskDTO[];
+}
+
+/** Outcome of an outgoing pairing request (the 3-minute approval wait). */
+export interface RemotePairResultDTO {
+	status: "approved" | "denied" | "timeout" | "blocked" | "unreachable" | "cancelled";
+	device?: RemoteKnownDeviceDTO;
+	/** Human-readable reason for the failures (English; the renderer localizes). */
+	error?: string;
+}
+
+/**
+ * What a `kind: "remote"` tab is attached to. Renderer-only: the tab lives in
+ * this window, the session lives on `deviceId`, and the target's own tab id is
+ * what every remote call names.
+ */
+export interface RemoteTabRefDTO {
+	deviceId: string;
+	/** Display name of that device, captured when the tab opened (the chip keeps
+	 *  naming it even after the device drops off the network). */
+	deviceName: string;
+	remoteTabId: string;
+}
+
+// ---------------------------------------------------------------------------
 // Channel names
 // ---------------------------------------------------------------------------
 
@@ -903,6 +1097,8 @@ export const IPC = {
 		mcpLogin: "mcp:login",
 		mcpLogout: "mcp:logout",
 		mcpCredentials: "mcp:credentials",
+		/** The window's answer to `push.openSession` (a renderer→main notice). */
+		openSessionAck: "session:openSessionAck",
 		/** Whether the OS recognizer is usable here (probes the helper, no prompt). */
 		dictationStatus: "dictation:status",
 		/** The languages the OS recognizer has, for the Settings picker. */
@@ -917,6 +1113,33 @@ export const IPC = {
 		dictationCancel: "dictation:cancel",
 		/** System Settings › Privacy, on the pane that can fix a denial. */
 		dictationSettings: "dictation:openSettings",
+		/** Everything the Remote pane paints: this device, peers, grants, audit. */
+		remoteState: "remote:state",
+		remoteSetEnabled: "remote:setEnabled",
+		remoteSetName: "remote:setName",
+		remoteSetPorts: "remote:setPorts",
+		/** Send a discovery probe now instead of waiting for the next beacon. */
+		remoteRescan: "remote:rescan",
+		/** Answer the approval card: `once` mints nothing durable, `remember` a token. */
+		remoteAnswerPairing: "remote:answerPairing",
+		/** Drop the token this machine minted for `deviceId` (Revoke and Forget). */
+		remoteRevoke: "remote:revoke",
+		remoteRevokeAll: "remote:revokeAll",
+		remoteUnblock: "remote:unblock",
+		/** Ask a peer to grant control (waits up to 3 minutes for its click). */
+		remotePair: "remote:pair",
+		/** Drop our own token for a device (the sidebar's Forget). */
+		remoteForgetDevice: "remote:forgetDevice",
+		/** Attach a renderer tab to one of that device's tabs; resolves the snapshot. */
+		remoteAttach: "remote:attach",
+		/** Detach a remote tab (closing it locally; the session there keeps running). */
+		remoteDetach: "remote:detach",
+		remotePrompt: "remote:prompt",
+		remoteAbort: "remote:abort",
+		/** `roam -p` semantics: the target runs the prompt in its own new tab. */
+		remotePromptDevice: "remote:promptDevice",
+		/** Re-poll one device's open tabs. */
+		remoteRefreshTabs: "remote:refreshTabs",
 	},
 	push: {
 		sessionEvent: "session:event",
@@ -948,8 +1171,12 @@ export const IPC = {
 		sessionsRows: "sessions:rows",
 		/** Search matches for one query: partial while the sweep runs, then final. */
 		sessionsSearch: "sessions:search",
+		/** The `open_session` tool asks the window to open a tab and answer it. */
+		openSession: "session:openSession",
 		/** One dictation session's live state (listening → transcribing → idle). */
 		dictationEvent: "dictation:event",
+		/** The Remote pane's whole state: peers, grants, pending asks, audit. */
+		remoteState: "remote:state",
 	},
 } as const;
 
@@ -963,7 +1190,11 @@ export interface PiApi {
 	 *  (keyhints.ts). Exposed as a plain value, not an IPC call, so hints
 	 *  built during component construction already know the OS. */
 	platform: string;
-	createTab(opts: { cwd?: string; profileName?: string | null; kind?: TabKind }): Promise<TabDescriptor>;
+	createTab(opts: { cwd?: string; profileName?: string | null; kind?: LocalTabKind }): Promise<TabDescriptor>;
+	/** The agent asked (through its `open_session` tool) for a tab; answer with
+	 *  `openSessionAck` or main keeps waiting. */
+	onOpenSessionRequest(cb: (req: OpenSessionRequestDTO) => void): () => void;
+	openSessionAck(ack: OpenSessionAckDTO): void;
 	/** Build the tab's runtime. `resumePath` opens that transcript; `opts.mode`
 	 *  says what happens to it: `fork` copies it into the tab's folder and leaves
 	 *  the original untouched, `relocate` moves it into the tab's folder (same
@@ -1286,6 +1517,63 @@ export interface PiApi {
 	/** Open System Settings on the Privacy pane that can undo a denial. */
 	openDictationSettings(which: "microphone" | "speech"): Promise<void>;
 	onDictationEvent(cb: (event: DictationEventDTO) => void): () => void;
+	// ---- remote control (main/remote/*) ----
+	/**
+	 * This device's side of the LAN feature plus every peer, grant, pending ask
+	 * and audit line — one snapshot, because the pane and the sidebar paint the
+	 * same state and a half-applied update would show a token that is gone.
+	 */
+	remoteState(): Promise<RemoteStateDTO>;
+	/** Pushed on every change (a beacon arrived, a token was minted, a request
+	 *  is waiting). Same shape `remoteState()` resolves, never a partial. */
+	onRemoteState(cb: (state: RemoteStateDTO) => void): () => void;
+	/** The master switch: off tears the listener and the beacon down. */
+	remoteSetEnabled(enabled: boolean): Promise<RemoteStateDTO>;
+	/** Device name advertised to peers ("" restores the computer's name). */
+	remoteSetName(name: string): Promise<RemoteStateDTO>;
+	remoteSetPorts(port: number, discoverPort: number): Promise<RemoteStateDTO>;
+	/** Probe the network now instead of waiting for the next beacon. */
+	remoteRescan(): Promise<RemoteStateDTO>;
+	/**
+	 * Answer the modal approval card. `once` lets that one request through and
+	 * mints nothing; `remember` mints a token; `deny` refuses; `block` refuses
+	 * and makes every later request from that device a 403.
+	 */
+	remoteAnswerPairing(
+		pairingId: string,
+		answer: "once" | "remember" | "deny" | "block",
+	): Promise<RemoteStateDTO>;
+	/** Drop the token minted for `deviceId` (Revoke and Forget are the same act). */
+	remoteRevoke(deviceId: string): Promise<RemoteStateDTO>;
+	remoteRevokeAll(): Promise<RemoteStateDTO>;
+	remoteUnblock(deviceId: string): Promise<RemoteStateDTO>;
+	/**
+	 * Ask `deviceId` for control and wait for its answer (up to 3 minutes — the
+	 * target shows the card, this call holds the long poll). Resolves a status
+	 * rather than throwing: every failure is a state the sidebar paints.
+	 */
+	remotePair(deviceId: string): Promise<RemotePairResultDTO>;
+	/** Forget our own token for a device: its group leaves the sidebar. */
+	remoteForgetDevice(deviceId: string): Promise<RemoteStateDTO>;
+	/** Re-poll one device's open tabs; null when it cannot be reached. */
+	remoteRefreshTabs(deviceId: string): Promise<RemoteKnownDeviceDTO | null>;
+	/**
+	 * Attach the renderer's `tabId` to a session on another machine: main opens
+	 * the event stream, replays the branch as `tabId`'s transcript and resolves
+	 * the snapshot. The tab is renderer-only — nothing here touches SessionHost.
+	 */
+	remoteAttach(tabId: string, deviceId: string, remoteTabId: string): Promise<EnsureResult>;
+	/** Close this window's tab; the session on the other machine keeps running. */
+	remoteDetach(tabId: string): Promise<void>;
+	/** Prompt / stop a remote tab (never routed through `prompt`/`abort`). */
+	remotePrompt(tabId: string, text: string): Promise<void>;
+	remoteAbort(tabId: string): Promise<void>;
+	/**
+	 * `roam -p` semantics on another machine: the target ensures a cowork tab of
+	 * its own, prompts it and resolves that tab's id here. The target's agent
+	 * then does whatever the prompt says with its own `open_session` tool.
+	 */
+	remotePromptDevice(deviceId: string, text: string): Promise<{ tabId: string } | null>;
 	onMenuAction(cb: (action: MenuActionDTO) => void): () => void;
 	onAuthPrompt(cb: (prompt: AuthPromptDTO) => void): () => void;
 	/** The SDK resolved a prompt out-of-band (e.g. OAuth callback beat manual code). */

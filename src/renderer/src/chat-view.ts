@@ -15,7 +15,7 @@ import { renderMarkdownToHtml, enhanceCodeBlocks, escapeHtml } from "./markdown.
 import { notify } from "./dialogs.ts";
 import { renderPanelCard } from "./panel-view.ts";
 import { icon } from "./icons.ts";
-import { store, type ChatItem, type TabState, type ToolBlock } from "./store.ts";
+import { isRemoteTab, store, type ChatItem, type TabState, type ToolBlock } from "./store.ts";
 import { onLocaleChange, t } from "../../shared/i18n/index.ts";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
@@ -75,6 +75,8 @@ const TOOL_SYMBOLS: Record<string, string> = {
 	web_search: "search",
 	list: "list",
 	preview_image: "image",
+	// Opens a tab in this window — the + affordance is what the call amounts to.
+	open_session: "plus",
 };
 
 /** Chip tint families: read, grep, bash, edit, everything else. */
@@ -123,6 +125,9 @@ const TOOL_SUMMARY_ARG: Record<string, string[]> = {
 	glob: ["pattern"],
 	list: ["path"],
 	web_search: ["query"],
+	// The agent's own tab-opening tool: the first prompt is the sentence that
+	// says what the new session is for, so the row reads as that.
+	open_session: ["prompt", "cwd"],
 };
 
 function toolSummary(
@@ -534,6 +539,9 @@ function renderBashItem(
 		stop.title = t("chat.bashCancel");
 		stop.addEventListener("click", () => {
 			stop.disabled = true;
+			// Unreachable for a remote tab (its runs happen elsewhere), but a guard
+			// costs nothing and keeps every tab-id call honest.
+			if (isRemoteTab(tab)) return;
 			void window.pi.abortBash(tab.tabId).catch(() => {
 				/* abort of a finished command is a no-op */
 			});

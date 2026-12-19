@@ -3,6 +3,7 @@ import { composerMessages, composerMessagesPlurals } from "./parts/composer.ts";
 import { dialogMessages, dialogMessagesPlurals } from "./parts/dialogs.ts";
 import { mcpMessages, mcpMessagesPlurals } from "./parts/mcp.ts";
 import { packagesMessages, packagesMessagesPlurals } from "./parts/packages.ts";
+import { remoteMessages, remoteMessagesPlurals } from "./parts/remote.ts";
 import { settingsMessages, settingsMessagesPlurals } from "./parts/settings.ts";
 import { shellMessages, shellMessagesPlurals } from "./parts/shell.ts";
 import { transcriptMessages, transcriptMessagesPlurals } from "./parts/transcript.ts";
@@ -41,6 +42,7 @@ export const en = {
 	...settingsMessages,
 	...mcpMessages,
 	...packagesMessages,
+	...remoteMessages,
 	// ---- shared -----------------------------------------------------------------
 	"common.cancel": "Cancel",
 	"common.close": "Close",
@@ -182,6 +184,7 @@ export const enPlurals = {
 	...settingsMessagesPlurals,
 	...mcpMessagesPlurals,
 	...packagesMessagesPlurals,
+	...remoteMessagesPlurals,
 	"plural.messages": { one: "{count} message", other: "{count} messages" },
 	"plural.files": { one: "{count} file", other: "{count} files" },
 	"plural.sessions": { one: "{count} session", other: "{count} sessions" },

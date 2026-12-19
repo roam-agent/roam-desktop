@@ -34,6 +34,11 @@ const PERMISSION_MODES: PermissionMode[] = ["bypass", "acceptEdits", "auto", "pl
 /** How many sent prompts the blank session pane's ↑/↓ recall keeps. */
 const RECENT_PROMPTS_CAP = 50;
 
+/** Remote API port (TCP) and discovery beacon port (UDP) — see managed by
+ *  main/remote/service.ts; kept here because the settings own the defaults. */
+export const DEFAULT_REMOTE_PORT = 47826;
+export const DEFAULT_REMOTE_DISCOVER_PORT = 47827;
+
 const DEFAULT_PACKAGE_TOOLS: PackageToolsSettingsDTO = {
 	npm: { mode: "auto", path: "" },
 	git: { mode: "auto", path: "" },
@@ -77,6 +82,12 @@ function asNonEmptyString(value: unknown): string | undefined {
 	if (typeof value !== "string") return undefined;
 	const text = value.trim();
 	return text === "" ? undefined : text;
+}
+
+/** A TCP/UDP port a user typed: integers in 1024–65535 only. */
+function asPort(value: unknown): number | undefined {
+	if (typeof value !== "number" || !Number.isInteger(value)) return undefined;
+	return value >= 1024 && value <= 65535 ? value : undefined;
 }
 
 /** Pinned-session ids: strings only, duplicates dropped, order preserved. */
@@ -165,11 +176,20 @@ export class AppSettings {
 	 * actually speaks, see `main/locale.ts`.
 	 */
 	private _language: AppLanguage = "system";
+	/**
+	 * Remote (LAN collaboration) settings. The server is on by default — it
+	 * exposes nothing without a granted token — and the ports are the fixed
+	 * high numbers the protocol documents (TCP API, UDP discovery beacon).
+	 */
+	private _remoteEnabled = true;
+	private _remoteName = "";
+	private _remotePort = DEFAULT_REMOTE_PORT;
+	private _remoteDiscoverPort = DEFAULT_REMOTE_DISCOVER_PORT;
 
 	// Setters mark dirty; save() persists only the touched fields (per store)
 	// and clears the flags. load() writes the caches directly, so a fresh read
 	// is never re-persisted.
-	private dirty = { theme: false, editor: false, sidebarWidth: false, filetreeWidth: false, sidebarCollapsed: false, filetreeCollapsed: false, windowBounds: false, zoomFactor: false, defaultPermissionMode: false, packageTools: false, pinnedSessions: false, recentPrompts: false, dictationLocale: false, language: false };
+	private dirty = { theme: false, editor: false, sidebarWidth: false, filetreeWidth: false, sidebarCollapsed: false, filetreeCollapsed: false, windowBounds: false, zoomFactor: false, defaultPermissionMode: false, packageTools: false, pinnedSessions: false, recentPrompts: false, dictationLocale: false, language: false, remoteEnabled: false, remoteName: false, remotePort: false, remoteDiscoverPort: false };
 	private editorManager: SettingsManager | null = null;
 
 	get theme(): ThemeMode {
@@ -183,6 +203,58 @@ export class AppSettings {
 		if (value !== this._language) {
 			this._language = value;
 			this.dirty.language = true;
+		}
+	}
+
+	get remoteEnabled(): boolean {
+		return this._remoteEnabled;
+	}
+	set remoteEnabled(value: boolean) {
+		if (value !== this._remoteEnabled) {
+			this._remoteEnabled = value;
+			this.dirty.remoteEnabled = true;
+		}
+	}
+
+	/** Advertised device name; empty means "ask the OS" (see remote/service.ts). */
+	get remoteName(): string {
+		return this._remoteName;
+	}
+	set remoteName(value: string) {
+		if (value !== this._remoteName) {
+			this._remoteName = value;
+			this.dirty.remoteName = true;
+		}
+	}
+
+	/**
+	 * One write for the Remote pane: the keys it can change arrive together, and
+	 * each setter marks only what actually moved.
+	 */
+	applyRemoteSettings(patch: { enabled?: boolean; name?: string; port?: number; discoverPort?: number }): void {
+		if (patch.enabled !== undefined) this.remoteEnabled = patch.enabled;
+		if (patch.name !== undefined) this.remoteName = patch.name;
+		if (patch.port !== undefined) this.remotePort = patch.port;
+		if (patch.discoverPort !== undefined) this.remoteDiscoverPort = patch.discoverPort;
+	}
+
+	get remotePort(): number {
+		return this._remotePort;
+	}
+	set remotePort(value: number) {
+		if (value !== this._remotePort) {
+			this._remotePort = value;
+			this.dirty.remotePort = true;
+		}
+	}
+
+	get remoteDiscoverPort(): number {
+		return this._remoteDiscoverPort;
+	}
+	set remoteDiscoverPort(value: number) {
+		if (value !== this._remoteDiscoverPort) {
+			this._remoteDiscoverPort = value;
+			this.dirty.remoteDiscoverPort = true;
 		}
 	}
 	set theme(value: ThemeMode) {
@@ -367,6 +439,10 @@ export class AppSettings {
 		this._recentPrompts = (asStringList(block.recentPrompts) ?? this._recentPrompts).slice(-RECENT_PROMPTS_CAP);
 		this._dictationLocale = asNonEmptyString(block.dictationLocale) ?? this._dictationLocale;
 		this._language = isAppLanguage(block.desktopLanguage) ? block.desktopLanguage : this._language;
+		this._remoteEnabled = asBool(block.remoteEnabled) ?? this._remoteEnabled;
+		this._remoteName = typeof block.remoteName === "string" ? block.remoteName.trim() : this._remoteName;
+		this._remotePort = asPort(block.remotePort) ?? this._remotePort;
+		this._remoteDiscoverPort = asPort(block.remoteDiscoverPort) ?? this._remoteDiscoverPort;
 		// Raw persisted value — no $VISUAL/$EDITOR fallback: the picker is the
 		// only source, and openInEditor errors out when nothing is selected.
 		this._editor = this.editors().getExternalEditorSetting() ?? "";
@@ -389,6 +465,10 @@ export class AppSettings {
 		if (this.dirty.recentPrompts) patch.recentPrompts = this._recentPrompts;
 		if (this.dirty.dictationLocale) patch.dictationLocale = this._dictationLocale;
 		if (this.dirty.language) patch.desktopLanguage = this._language;
+		if (this.dirty.remoteEnabled) patch.remoteEnabled = this._remoteEnabled;
+		if (this.dirty.remoteName) patch.remoteName = this._remoteName;
+		if (this.dirty.remotePort) patch.remotePort = this._remotePort;
+		if (this.dirty.remoteDiscoverPort) patch.remoteDiscoverPort = this._remoteDiscoverPort;
 		if (Object.keys(patch).length > 0) {
 			// Sync + locked merge in the SDK store; a throw keeps the flags dirty
 			// so the next save retries.
@@ -406,6 +486,10 @@ export class AppSettings {
 			this.dirty.recentPrompts = false;
 			this.dirty.dictationLocale = false;
 			this.dirty.language = false;
+			this.dirty.remoteEnabled = false;
+			this.dirty.remoteName = false;
+			this.dirty.remotePort = false;
+			this.dirty.remoteDiscoverPort = false;
 		}
 		if (this.dirty.editor) {
 			this.dirty.editor = false;

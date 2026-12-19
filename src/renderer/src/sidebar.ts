@@ -11,8 +11,13 @@
  * live-tab-guarded in main.ts).
  */
 
-import { onLocaleChange, t } from "../../shared/i18n/index.ts";
-import type { SessionListItemDTO } from "../../shared/ipc-types.ts";
+import { onLocaleChange, t, tn } from "../../shared/i18n/index.ts";
+import type {
+	RemoteKnownDeviceDTO,
+	RemoteStateDTO,
+	RemoteTabDTO,
+	SessionListItemDTO,
+} from "../../shared/ipc-types.ts";
 import { isRtl } from "./i18n-boot.ts";
 import { icon } from "./icons.ts";
 import { openPopover, popHead, popRow, popSep } from "./menu-pop.ts";
@@ -80,6 +85,15 @@ export class Sidebar {
 	private rows: { el: HTMLElement; item: SessionListItemDTO }[] = [];
 	/** Keyboard-highlighted row index; -1 means the search box owns ↑/↓. */
 	private activeRow = -1;
+	/** Remote groups the user unfolded. Held outside the render so a re-render
+	 *  (every beacon, every tab event) does not fold a group under the pointer. */
+	private remoteOpen = new Set<string>();
+	/** Open a session that lives on another machine: main.ts owns the tab. */
+	onOpenRemote: ((device: RemoteKnownDeviceDTO, tab: RemoteTabDTO) => void) | undefined;
+	/** "Send a prompt…" on a device — `roam -p` semantics on the other machine. */
+	onPromptDevice: ((device: RemoteKnownDeviceDTO) => void) | undefined;
+	/** Outgoing pairing, started here because that machine is not ours. */
+	onPair: ((deviceId: string) => void) | undefined;
 
 	/** Pinned session ids: the Pinned group's contents, oldest pin first. */
 	setPinned(ids: string[]): void {
@@ -431,10 +445,23 @@ export class Sidebar {
 		if (store.history.length === 0) {
 			this.rows = [];
 			this.activeRow = -1;
-			this.content.replaceChildren(el("div", "sidebar-empty", this.query.trim() ? t("sidebar.noMatches") : t("sidebar.empty")));
+			// A machine with no local history still has remote peers to show: the
+			// empty hint goes under them, never instead of them.
+			const remoteOnly = this.renderRemote();
+			const list = el("div", "sidebar-list");
+			if (remoteOnly) list.append(remoteOnly);
+			list.append(
+				el("div", "sidebar-empty", this.query.trim() ? t("sidebar.noMatches") : t("sidebar.empty")),
+			);
+			this.content.replaceChildren(list);
+			list.scrollTop = scrollTop;
 			return;
 		}
 		const list = el("div", "sidebar-list");
+		// The Remote group comes before the history: a session on another machine
+		// is the thing the user just opened a window for (index.html's order).
+		const remote = this.renderRemote();
+		if (remote) list.append(remote);
 		// Visual order is also the keyboard walk's order (pinned group first).
 		const rows: { el: HTMLElement; item: SessionListItemDTO }[] = [];
 		const addRow = (item: SessionListItemDTO, pinned: boolean): void => {
@@ -464,6 +491,226 @@ export class Sidebar {
 		list.scrollTop = scrollTop;
 		this.rows = rows;
 		this.paintActiveRow(false);
+	}
+
+	/**
+	 * The Remote group: one foldable row per device this machine holds a token
+	 * for, that device's open sessions hanging under it, a "Send a prompt…" row
+	 * (the `roam -p` path), and — for devices that are *not* ours — a blocked row
+	 * and the pairing entry point. Discovery itself lives in Settings › Remote;
+	 * this group only lists what is already reachable.
+	 */
+	private renderRemote(): HTMLElement | null {
+		const state = store.remoteState;
+		if (!state) return null;
+		const blocked = state.peers.filter((peer) => peer.state === "blocked");
+		// A peer this machine already controls is drawn as a device row above, and
+		// the machine it lives on can never pair with itself.
+		const unpaired = state.peers.filter((peer) => peer.state === "discovered" && !peer.controlling);
+		if (state.devices.length === 0 && blocked.length === 0 && unpaired.length === 0) return null;
+
+		const box = el("div", "sidebar-remote");
+		const head = el("div", "sidebar-group sidebar-group-remote");
+		head.append(el("span", undefined, t("remote.group")));
+		// The count is the honest one: devices actually controlled, not beacons seen.
+		if (state.devices.length > 0) head.append(el("span", "sidebar-group-count", String(state.devices.length)));
+		box.append(head);
+
+		for (const device of state.devices) box.append(this.renderDevice(device));
+		for (const peer of blocked) box.append(this.renderBlockedPeer(peer.deviceId, peer.name));
+		if (unpaired.length > 0) box.append(this.renderPairRow(unpaired));
+		return box;
+	}
+
+	/** One controlled device: its row, and its open sessions when unfolded. */
+	private renderDevice(device: RemoteKnownDeviceDTO): HTMLElement {
+		const open = this.remoteOpen.has(device.deviceId);
+		const running = device.tabs.filter((tab) => tab.running).length;
+		const row = el("div", "sidebar-item sidebar-peer");
+		if (!device.online) row.classList.add("sidebar-peer-offline");
+
+		const glyph = el("span", "sidebar-item-glyph");
+		glyph.append(icon("monitor", "sm"));
+		row.append(glyph);
+
+		const body = el("div", "sidebar-item-body");
+		const title = el("div", "sidebar-item-title", device.name);
+		if (device.online) title.append(el("span", "sidebar-peer-live"));
+		body.append(title);
+		const sub = device.error
+			? device.error
+			: device.tabs.length === 0
+				? t("remote.peerNoTabs")
+				: t("remote.peerSub", { host: device.host, count: running });
+		body.append(el("div", "sidebar-item-meta", sub));
+		row.append(body);
+
+		const tools = el("div", "sidebar-item-tools");
+		const menuBtn = el("button", "sidebar-tool") as HTMLButtonElement;
+		menuBtn.type = "button";
+		menuBtn.title = t("remote.deviceActions");
+		menuBtn.setAttribute("aria-label", t("remote.deviceActions"));
+		menuBtn.append(icon("dots", "sm"));
+		menuBtn.addEventListener("click", (e) => {
+			e.stopPropagation();
+			this.openDeviceMenu(device, menuBtn);
+		});
+		tools.append(menuBtn);
+		row.append(tools);
+		row.append(icon(open ? "chevron-down" : "chev-right", "sm", "sidebar-peer-chev"));
+
+		row.title = device.address ? `${device.name} · ${device.address}:${device.port}` : device.name;
+		row.addEventListener("click", () => {
+			if (open) this.remoteOpen.delete(device.deviceId);
+			else this.remoteOpen.add(device.deviceId);
+			this.render();
+		});
+
+		const wrap = el("div", "sidebar-peer-group");
+		wrap.append(row);
+		if (!open) return wrap;
+
+		const kids = el("div", "sidebar-kids");
+		for (const tab of device.tabs) kids.append(this.renderRemoteTab(device, tab));
+		// `roam -p` on that machine: a prompt with no tab named. The target opens
+		// (or reuses) a cowork tab of its own and answers there.
+		const add = el("div", "sidebar-item sidebar-kid sidebar-kid-add");
+		const addGlyph = el("span", "sidebar-item-glyph");
+		addGlyph.append(icon("sparkle", "sm"));
+		add.append(addGlyph);
+		const addBody = el("div", "sidebar-item-body");
+		addBody.append(el("div", "sidebar-item-title", t("remote.sendPrompt")));
+		addBody.append(el("div", "sidebar-item-meta", t("remote.sendPromptSub", { device: device.name })));
+		add.append(addBody);
+		add.addEventListener("click", () => this.onPromptDevice?.(device));
+		kids.append(add);
+		wrap.append(kids);
+		return wrap;
+	}
+
+	/** One session running on that device; clicking it opens a tab here. */
+	private renderRemoteTab(device: RemoteKnownDeviceDTO, tab: RemoteTabDTO): HTMLElement {
+		const row = el("div", "sidebar-item sidebar-kid");
+		const localTab = store.remoteTabFor(device.deviceId, tab.remoteTabId);
+		if (localTab?.tabId === store.activeTabId) row.classList.add("sidebar-item-active");
+
+		const glyph = el("span", "sidebar-item-glyph");
+		if (tab.running) {
+			const dot = el("span", "sidebar-dot sidebar-dot-working");
+			dot.title = t("sidebar.workingTip");
+			glyph.append(dot);
+		} else if (localTab) {
+			const dot = el("span", "sidebar-dot");
+			dot.title = t("sidebar.openTip");
+			glyph.append(dot);
+		} else {
+			glyph.append(icon("monitor", "sm"));
+		}
+		row.append(glyph);
+
+		const body = el("div", "sidebar-item-body");
+		body.append(el("div", "sidebar-item-title", tab.title || t("sidebar.emptySession")));
+		const where = tab.kind === "cowork" ? "cowork" : tab.cwd.split(/[/\\]/).filter(Boolean).pop() || tab.cwd;
+		body.append(
+			el("div", "sidebar-item-meta", `${tab.running ? t("remote.running") : t("remote.idle")} · ${where}`),
+		);
+		row.append(body);
+		row.title = tab.kind === "cowork" ? device.name : `${device.name} · ${tab.cwd}`;
+		row.addEventListener("click", () => {
+			// Already open here: just bring its tab forward (the row's active class
+			// follows in the next render).
+			if (localTab) store.setActive(localTab.tabId);
+			else this.onOpenRemote?.(device, tab);
+		});
+		return row;
+	}
+
+	/** A device that refused this machine: it is listed so the block is visible
+	 *  where the user looks, with the one verb that can lift it. */
+	private renderBlockedPeer(deviceId: string, name: string): HTMLElement {
+		const row = el("div", "sidebar-item sidebar-peer sidebar-peer-blocked");
+		const glyph = el("span", "sidebar-item-glyph");
+		glyph.append(icon("shield", "sm"));
+		row.append(glyph);
+		const body = el("div", "sidebar-item-body");
+		body.append(el("div", "sidebar-item-title", name));
+		body.append(el("div", "sidebar-item-meta", t("remote.blockedOnThis")));
+		row.append(body);
+		const tools = el("div", "sidebar-item-tools");
+		const menuBtn = el("button", "sidebar-tool") as HTMLButtonElement;
+		menuBtn.type = "button";
+		menuBtn.title = t("remote.deviceActions");
+		menuBtn.setAttribute("aria-label", t("remote.deviceActions"));
+		menuBtn.append(icon("dots", "sm"));
+		menuBtn.addEventListener("click", (e) => {
+			e.stopPropagation();
+			const menu = openPopover({ anchor: menuBtn, side: "down", width: 210, align: "right" });
+			menu.append(
+				popHead(name),
+				popRow({
+					iconName: "shield",
+					label: t("remote.unblock"),
+					run: () => void window.pi.remoteUnblock(deviceId).then((next) => store.applyRemoteState(next)),
+				}),
+			);
+		});
+		tools.append(menuBtn);
+		row.append(tools);
+		return row;
+	}
+
+	/** Pairing always starts on the machine that wants control, so this row —
+	 *  and only this row — names the devices seen on the network but not ours. */
+	private renderPairRow(peers: RemoteStateDTO["peers"]): HTMLElement {
+		const row = el("div", "sidebar-item sidebar-peer sidebar-peer-pair");
+		const glyph = el("span", "sidebar-item-glyph");
+		glyph.append(icon("plug", "sm"));
+		row.append(glyph);
+		const body = el("div", "sidebar-item-body");
+		body.append(el("div", "sidebar-item-title", t("remote.pairButton")));
+		const count = peers.length;
+		body.append(el("div", "sidebar-item-meta", tn("plural.peers", count)));
+		row.append(body);
+		row.addEventListener("click", () => {
+			const menu = openPopover({ anchor: row, side: "down", width: 268, align: "left" });
+			menu.append(popHead(t("remote.nearby")));
+			for (const peer of peers) {
+				menu.append(
+					popRow({
+						iconName: "monitor",
+						label: peer.name,
+						hint: peer.address,
+						run: () => this.onPair?.(peer.deviceId),
+					}),
+				);
+			}
+		});
+		return row;
+	}
+
+	private openDeviceMenu(device: RemoteKnownDeviceDTO, anchor: HTMLElement): void {
+		const menu = openPopover({ anchor, side: "down", width: 232, align: "right" });
+		menu.append(
+			popHead(device.name),
+			popRow({ iconName: "sparkle", label: t("remote.sendPrompt"), run: () => this.onPromptDevice?.(device) }),
+			popRow({
+				iconName: "refresh",
+				label: t("remote.refresh"),
+				run: () => {
+					// Main re-polls that device; the pushed state carries the new rows.
+					void window.pi.remoteRefreshTabs(device.deviceId);
+				},
+			}),
+			popSep(),
+			popRow({
+				iconName: "trash",
+				label: t("remote.forget"),
+				danger: true,
+				run: () => {
+					void window.pi.remoteForgetDevice(device.deviceId).then((next) => store.applyRemoteState(next));
+				},
+			}),
+		);
 	}
 
 	private renderItem(item: SessionListItemDTO): HTMLElement {

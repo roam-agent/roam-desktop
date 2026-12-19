@@ -3,7 +3,15 @@
  * surface, and owns tab-level actions (new tab, close tab, resume, prompt).
  */
 
-import type { EnsureResult, PermissionMode, SessionListItemDTO, TabKind, ThemeMode } from "../../shared/ipc-types.ts";
+import type {
+	EnsureResult,
+	OpenSessionRequestDTO,
+	PermissionMode,
+	RemoteStateDTO,
+	SessionListItemDTO,
+	TabKind,
+	ThemeMode,
+} from "../../shared/ipc-types.ts";
 import "../styles.css";
 import { ChatView } from "./chat-view.ts";
 import { bootLocale } from "./i18n-boot.ts";
@@ -17,7 +25,7 @@ import { Palette, type PaletteRow } from "./palette.ts";
 import { MessageSearch } from "./message-search.ts";
 import { Rail } from "./rail.ts";
 import { clampSidebarWidth, Sidebar } from "./sidebar.ts";
-import { store, type TabState } from "./store.ts";
+import { isRemoteTab, store, type TabState } from "./store.ts";
 import { TabsBar } from "./tabs.ts";
 import { installTooltip } from "./tooltip.ts";
 import { installInlineCodeCopy, installSelectionCopy, setCodeBaseDir } from "./markdown.ts";
@@ -178,6 +186,14 @@ async function startSession(opts: {
 }
 
 async function closeTab(tabId: string): Promise<void> {
+	const remoteTab = store.tabs.get(tabId);
+	if (isRemoteTab(remoteTab)) {
+		// Nothing to confirm and nothing to abort: the run happens over there.
+		// Main only drops the event stream.
+		await window.pi.remoteDetach(tabId).catch(() => undefined);
+		store.removeTab(tabId);
+		return;
+	}
 	// A running tab must be confirmed first: closing disposes the runtime,
 	// which aborts the in-flight turn.
 	if (store.tabs.get(tabId)?.streaming) {
@@ -186,6 +202,53 @@ async function closeTab(tabId: string): Promise<void> {
 	}
 	await window.pi.closeTab(tabId);
 	store.removeTab(tabId);
+}
+
+/**
+ * An agent asked for a new tab (its `open_session` tool — main/self-tool.ts).
+ * The request goes through the very path a user action takes: folder→profile
+ * resolution, createTab, ensureSession. So an agent-made tab is an ordinary
+ * tab, and the answer reports it (or the reason it could not be opened). The
+ * first prompt is sent after the ack: it is the long leg, and the agent's tool
+ * call does not need to wait for a send to land.
+ */
+async function openSessionFromAgent(req: OpenSessionRequestDTO): Promise<void> {
+	const answer = (payload: { ok: true; tabId: string; cwd: string } | { ok: false; error: string }): void =>
+		window.pi.openSessionAck({ requestId: req.requestId, ...payload });
+	const cowork = req.kind === "cowork" || !req.cwd?.trim();
+	const cwd = cowork ? "" : req.cwd!.trim();
+	try {
+		// A cowork tab has no folder to check or resolve a profile for (the host
+		// mints its workspace). No folder named means cowork: there is no default
+		// project folder to fall back on.
+		if (!cowork && !(await window.pi.folderExists(cwd))) {
+			answer({ ok: false, error: `Folder ${cwd} does not exist.` });
+			return;
+		}
+		// The same profile rule as a hand-opened tab: a folder remembers the
+		// profile it was last launched with, a cowork workspace takes the app default.
+		const profileName = cowork ? await defaultProfileName() : await resolveProfileForDir(cwd);
+		if (!profileName) {
+			answer({ ok: false, error: noDefaultProfileMsg() });
+			return;
+		}
+		const desc = await window.pi.createTab(cowork ? { kind: "cowork", profileName } : { cwd, profileName });
+		const tab = store.addTab(desc);
+		try {
+			store.applyEnsure(tab, await window.pi.ensureSession(tab.tabId));
+		} catch (err) {
+			store.removeTab(tab.tabId);
+			await window.pi.closeTab(tab.tabId);
+			answer({ ok: false, error: errText(err) });
+			return;
+		}
+		answer({ ok: true, tabId: tab.tabId, cwd: tab.cwd });
+		// The tab took the app's default permission mode host-side at creation, so
+		// nothing stands between it and the prompt.
+		if (req.prompt?.trim()) void sendPrompt(req.prompt, [], undefined, tab.tabId);
+	} catch (err) {
+		answer({ ok: false, error: errText(err) });
+	}
 }
 
 /** Sidebar row ✕: confirm, then delete the transcript via the SDK. A session
@@ -430,8 +493,49 @@ function liveTabFor(item: { id: string }): TabState | undefined {
 	return tabId ? store.tabs.get(tabId) : undefined;
 }
 
-async function sendPrompt(text: string, attachments: string[] = [], mode?: "steer" | "followUp"): Promise<void> {
-	const tabId = store.activeTabId;
+/**
+ * Every action that only a *local* session can answer goes through this first.
+ * A remote tab exists in this window only: the session (and its cwd, files,
+ * model and transcript) live on the other machine, so the honest answer is a
+ * notice, not a failed IPC call to a tab main has never heard of.
+ */
+function refuseRemote(tab: TabState | undefined): boolean {
+	if (!isRemoteTab(tab)) return false;
+	dialogs.notify(t("remote.localOnly", { device: tab.remote.deviceName }), "info", 5000);
+	return true;
+}
+
+/**
+ * Open (or re-focus) a tab showing a session that lives on another machine.
+ * The tab is renderer-only: main replays the far branch and opens the event
+ * stream under this tab id, and closing it touches nothing there.
+ */
+async function openRemoteTab(deviceId: string, deviceName: string, remoteTabId: string, title?: string): Promise<void> {
+	const existing = store.remoteTabFor(deviceId, remoteTabId);
+	if (existing) {
+		store.setActive(existing.tabId);
+		return;
+	}
+	const tab = store.addRemoteTab(deviceId, deviceName, remoteTabId);
+	if (title) tab.sessionName = title;
+	store.setActive(tab.tabId);
+	try {
+		store.applyRemoteEnsure(tab.tabId, await window.pi.remoteAttach(tab.tabId, deviceId, remoteTabId));
+	} catch (err) {
+		store.removeTab(tab.tabId);
+		await window.pi.remoteDetach(tab.tabId).catch(() => undefined);
+		dialogs.notify(t("remote.disconnected", { device: deviceName }), "error");
+		console.warn("[remote] attach failed", err);
+	}
+}
+
+async function sendPrompt(
+	text: string,
+	attachments: string[] = [],
+	mode?: "steer" | "followUp",
+	/** Defaults to the active tab; an agent-opened tab names itself. */
+	tabId: string | undefined = store.activeTabId,
+): Promise<void> {
 	if (!tabId) return;
 	// Local echo: the SDK emits no event for user messages. A mode means the
 	// prompt goes to the steering/follow-up queue, so the echo starts out
@@ -439,6 +543,21 @@ async function sendPrompt(text: string, attachments: string[] = [], mode?: "stee
 	// confirms the send (a prompt racing auto-compaction is retried there and can
 	// legitimately miss the queue for seconds), then "queued" under the expanded
 	// text, "delivered" on consumption, or "dropped" if an abort discards it.
+	if (isRemoteTab(store.tabs.get(tabId))) {
+		// The remote tab is prompt-only: attachments and steer/follow-up queues
+		// belong to the machine that owns the session, so a remote send is always
+		// one plain prompt (the host there runs it exactly like `roam -p`).
+		const { echoId } = store.appendUserItem(tabId, text);
+		try {
+			await window.pi.remotePrompt(tabId, text);
+			store.resolveEcho(tabId, echoId);
+		} catch (err) {
+			store.removeEcho(tabId, echoId);
+			composerRef?.restoreAttachments(attachments);
+			dialogs.notify(t("app.sendFailed", { message: errText(err) }), "error");
+		}
+		return;
+	}
 	const { echoId } = store.appendUserItem(tabId, text, attachments, mode);
 	try {
 		const result = await window.pi.prompt(tabId, text, attachments, mode);
@@ -556,6 +675,7 @@ async function pickMessageTarget(tab: TabState, intent: MessagePickerIntent): Pr
 
 const tabActions: TabActions = {
 	rename(tab: TabState): void {
+		if (refuseRemote(tab)) return;
 		void (async () => {
 			const name = await dialogs.promptLocal(t("app.sessionName"), tab.meta?.sessionName ?? "", t("app.sessionNamePlaceholder"));
 			if (name === undefined) return;
@@ -567,9 +687,11 @@ const tabActions: TabActions = {
 		})();
 	},
 	clone(tab: TabState): void {
+		if (refuseRemote(tab)) return;
 		void runCapability(tab.tabId, t("app.actClone"), () => window.pi.clone(tab.tabId));
 	},
 	changeFolder(tab: TabState): void {
+		if (refuseRemote(tab)) return;
 		// The workspace is the point of a cowork tab, and the host refuses /cd there
 		// anyway; asking for a folder first would only throw away the user's pick.
 		if (tab.kind === "cowork") {
@@ -583,6 +705,7 @@ const tabActions: TabActions = {
 		})();
 	},
 	forkMessage(tab: TabState): void {
+		if (refuseRemote(tab)) return;
 		void (async () => {
 			try {
 				const entryId = await pickMessageTarget(tab, {
@@ -599,6 +722,7 @@ const tabActions: TabActions = {
 		})();
 	},
 	rewind(tab: TabState): void {
+		if (refuseRemote(tab)) return;
 		void (async () => {
 			try {
 				const entryId = await pickMessageTarget(tab, {
@@ -621,10 +745,12 @@ const tabActions: TabActions = {
 		})();
 	},
 	createAgentsMd(tab: TabState): void {
+		if (refuseRemote(tab)) return;
 		store.setActive(tab.tabId);
 		void sendPrompt("/init");
 	},
 	exportSession(tab: TabState, outputPath?: string): void {
+		if (refuseRemote(tab)) return;
 		void (async () => {
 			try {
 				const result = await window.pi.exportSession(tab.tabId, outputPath);
@@ -747,6 +873,7 @@ function init(): void {
 	// so the returned snapshot carries the resumed messages (plus a notice line
 	// when the model changed).
 	const switchProfile = (tab: TabState, profileName: string): void => {
+		if (refuseRemote(tab)) return;
 		void (async () => {
 		try {
 			const result = await window.pi.setTabProfile(tab.tabId, profileName);
@@ -820,6 +947,56 @@ function init(): void {
 		return rows;
 	});
 	sidebar.onPalette = () => palette.toggle();
+
+	// ---- Remote group (sidebar.ts) -----------------------------------------
+	sidebar.onOpenRemote = (device, remoteTab) => void openRemoteTab(device.deviceId, device.name, remoteTab.remoteTabId, remoteTab.title);
+
+	// `roam -p`: one prompt, answered by the machine itself. No tab is named, so
+	// that side opens (or reuses) a cowork session and runs it there.
+	sidebar.onPromptDevice = (device) => {
+		void dialogs
+			.promptLocal(t("remote.sendPrompt"), "", t("remote.sendPromptSub", { device: device.name }))
+			.then(async (text) => {
+				const prompt = text?.trim();
+				if (!prompt) return;
+				try {
+					await window.pi.remotePromptDevice(device.deviceId, prompt);
+					dialogs.notify(t("remote.promptSent", { device: device.name }), "ok", 5000);
+				} catch (err) {
+					dialogs.notify(t("app.sendFailed", { message: errText(err) }), "error");
+				}
+			});
+	};
+
+	// Pairing is started here (this is the machine that wants control) and the
+	// other side shows the approval. The request waits up to 3 minutes there.
+	let pairingBusy = false;
+	sidebar.onPair = (deviceId) => {
+		if (pairingBusy) return;
+		pairingBusy = true;
+		const name = store.remoteState?.peers.find((peer) => peer.deviceId === deviceId)?.name ?? t("remote.device");
+		void window.pi
+			.remotePair(deviceId)
+			.then((result) => {
+				if (result.status === "approved") {
+					const count = result.device?.tabs.length ?? 0;
+					dialogs.notify(t("remote.pairApproved", { device: name, count }), "ok", 5000);
+					return;
+				}
+				if (result.status === "cancelled") return;
+				const text: Record<string, string> = {
+					denied: t("remote.pairDenied", { device: name }),
+					blocked: t("remote.pairBlocked", { device: name }),
+					timeout: t("remote.pairTimeout", { device: name }),
+					unreachable: t("remote.pairUnreachable", { device: name }),
+				};
+				dialogs.notify(text[result.status] ?? t("remote.pairDenied", { device: name }), result.status === "timeout" ? "info" : "error", 6000);
+			})
+			.catch((err) => dialogs.notify(t("app.sendFailed", { message: errText(err) }), "error"))
+			.finally(() => {
+				pairingBusy = false;
+			});
+	};
 
 	// Blank launch state: the centered new-chat form replaces chat + composer
 	// until a tab exists. Typed text is sent as the session's first prompt.
@@ -973,6 +1150,11 @@ function init(): void {
 			case "tasks":
 				todoStrip.sync();
 				break;
+			case "remote":
+				// Peers, devices and the pending count live in the sidebar; the pane
+				// (another window) subscribes to the same push on its own.
+				sidebar.render();
+				break;
 			case "history":
 				sidebar.scheduleRefresh();
 				break;
@@ -982,7 +1164,25 @@ function init(): void {
 		messageSearch.schedule();
 	});
 
-	window.pi.onSessionEvent(({ tabId, event }) => store.applyEvent(tabId, event));
+	window.pi.onOpenSessionRequest((req) => void openSessionFromAgent(req));
+	// A remote tab's frames come down the same channel as a local tab's; the
+	// reducer that applies them differs only in what it does with `remote_prompt`.
+	window.pi.onSessionEvent(({ tabId, event }) => {
+		if (store.tabs.get(tabId)?.remote) store.applyRemoteEvent(tabId, event);
+		else store.applyEvent(tabId, event);
+	});
+	// One snapshot per change: peers, controlled devices, pending asks, audit.
+	// The approval card is derived from it too, so it is the single source of
+	// truth for "is somebody waiting on me right now" — no separate channel.
+	const applyRemote = (state: RemoteStateDTO): void => {
+		store.applyRemoteState(state);
+		dialogs.showPairing(state.pending[0]);
+	};
+	window.pi.onRemoteState(applyRemote);
+	void window.pi
+		.remoteState()
+		.then(applyRemote)
+		.catch((err) => console.warn("[remote] state unavailable", err));
 	window.pi.onSessionStatus(({ tabId, isStreaming }) => store.applyStatus(tabId, isStreaming));
 	window.pi.onSessionMeta(({ tabId, meta }) => store.applyMeta(tabId, meta));
 	window.pi.onSessionTasks(({ tabId, tasks }) => store.applyTasks(tabId, tasks));

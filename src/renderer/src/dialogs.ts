@@ -21,7 +21,7 @@
  * fire — and hover selects nothing, it only lights the row it is over.
  */
 
-import type { AskQuestionDTO, DialogRequestDTO } from "../../shared/ipc-types.ts";
+import type { AskQuestionDTO, DialogRequestDTO, RemotePairingAskDTO } from "../../shared/ipc-types.ts";
 import { t } from "../../shared/i18n/index.ts";
 import { commitAtCaret, DictationControl } from "./dictation.ts";
 import { icon } from "./icons.ts";
@@ -653,6 +653,8 @@ export class Dialogs {
 	/** One bridge dialog per tab; only the active tab's overlay is visible. */
 	private bridge = new Map<string, BridgeDialogEntry>();
 	/** Cancels a renderer-initiated local dialog when a bridge request preempts it. */
+	/** The open remote-approval card: one at a time, owned by the pushed state. */
+	private pairCard: { pairingId: string; overlay: HTMLElement; tick: ReturnType<typeof setInterval> } | null = null;
 	private cancelLocal: (() => void) | null = null;
 
 	constructor(root: HTMLElement, getActiveTabId: () => string) {
@@ -791,6 +793,111 @@ export class Dialogs {
 			overlayActivators.set(overlay, () => ok.focus());
 			installYesNoKeys(overlay, finish);
 		}, title).then((value) => value === true);
+	}
+
+	/**
+	 * Remote control approval — the ONE prompt a peer's token request gets here.
+	 *
+	 * Unlike every other dialog this one is pushed, not awaited: main sends the
+	 * pending request with the rest of the remote state, and this reconciles the
+	 * overlay against it (build, keep, or tear down). It is deliberately not
+	 * backdrop-dismissible and ignores Esc — a dropped card would silently let the
+	 * request expire, and Expire is a decision. The countdown is the only thing
+	 * that updates while it stands; a second card can never stack on the first.
+	 */
+	showPairing(ask: RemotePairingAskDTO | undefined): void {
+		if (!ask) {
+			this.closePairing();
+			return;
+		}
+		if (this.pairCard?.pairingId === ask.pairingId) return;
+		this.closePairing();
+
+		const overlay = el("div", "dialog-overlay");
+		const box = el("div", "dialog-box dialog-box-rich dialog-box-pair");
+		const head = el("div", "dialog-head");
+		const tile = el("div", "dialog-tile");
+		tile.append(icon("shield", "sm"));
+		const titles = el("div", "dialog-titles");
+		titles.append(el("div", "dialog-title", t("remote.askTitle", { device: ask.name })));
+		const sub = t(ask.returning ? "remote.askSubRepeat" : "remote.askSub", {
+			host: ask.host,
+			os: ask.os,
+			version: ask.version ?? ask.app ?? "",
+		});
+		titles.append(el("div", "dialog-message", sub));
+
+		// The countdown lives in the head so the card's headline fact — this
+		// request dies in three minutes — never scrolls away from the buttons.
+		const expires = el("div", "pair-count");
+		const paintCount = () => {
+			const left = Math.max(0, ask.expiresAt - Date.now());
+			const mins = Math.floor(left / 60_000);
+			const secs = Math.floor((left % 60_000) / 1000);
+			expires.textContent = t("remote.askExpires", { time: `${mins}:${String(secs).padStart(2, "0")}` });
+			expires.classList.toggle("pair-count-out", left === 0);
+		};
+		paintCount();
+		const tick = setInterval(paintCount, 1000);
+		head.append(tile, titles, expires);
+		box.append(head);
+
+		box.append(el("div", "dialog-message pair-body", t("remote.askBody", { device: ask.name })));
+
+		const kv = el("div", "pair-kv");
+		const kvRow = (label: string, value: string) => {
+			const node = el("div", "pair-kv-row");
+			node.append(el("span", "pair-kv-label", label), el("span", "pair-kv-value", value));
+			kv.append(node);
+		};
+		kvRow(t("remote.askToken"), t("remote.askScopeValue"));
+		kvRow(t("remote.askScope"), t("remote.askScope"));
+		kvRow(t("remote.askLasts"), t("remote.askLastsValue"));
+		box.append(kv);
+		box.append(el("div", "pair-warn", t("remote.askWarn")));
+
+		const answer = (scope: "once" | "remember" | "deny" | "block") => {
+			this.closePairing();
+			void window.pi.remoteAnswerPairing(ask.pairingId, scope).catch(() => undefined);
+			// The card is gone immediately; the outcome arrives on the next state
+			// push, so nothing here has to guess what main decided.
+		};
+		const buttons = el("div", "dialog-buttons");
+		const block = el("button", "dialog-btn dialog-btn-danger", t("remote.askBlock"));
+		block.addEventListener("click", () => answer("block"));
+		const decline = el("button", "dialog-btn", t("common.no"));
+		decline.addEventListener("click", () => answer("deny"));
+		const once = el("button", "dialog-btn", t("remote.askOnce"));
+		once.addEventListener("click", () => answer("once"));
+		const remember = el("button", "dialog-btn dialog-btn-primary", t("remote.askRemember"));
+		remember.addEventListener("click", () => answer("remember"));
+		buttons.append(block, decline, once, remember);
+		box.append(buttons);
+
+		// Enter answers the safest useful thing (remember); there is no Esc answer,
+		// because "nobody clicked" and "declined" must stay distinguishable.
+		overlay.addEventListener("keydown", (event) => {
+			if (event.key === "Enter") {
+				event.preventDefault();
+				answer("remember");
+			}
+		});
+		overlay.append(box);
+		this.root.append(overlay);
+		activateOverlay(overlay);
+		installFocusTrap(box, overlay);
+		remember.focus();
+		this.pairCard = { pairingId: ask.pairingId, overlay, tick };
+	}
+
+	/** Drop the approval card (answered, expired, or the peer withdrew). */
+	closePairing(): void {
+		const card = this.pairCard;
+		if (!card) return;
+		this.pairCard = null;
+		clearInterval(card.tick);
+		closeOverlay(card.overlay);
+		card.overlay.remove();
 	}
 
 	private showLocal<T>(

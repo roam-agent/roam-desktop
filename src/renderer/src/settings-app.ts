@@ -15,6 +15,7 @@ import type { MessageKey } from "../../shared/i18n/en.ts";
 import { LOCALE_INFO, LOCALES, isLocale, type AppLanguage } from "../../shared/i18n/locales.ts";
 import { attachModelPicker, createModelField, openModelRowMenu } from "./model-picker.ts";
 import { buildMcpPane } from "./mcp-pane.ts";
+import { buildRemotePane } from "./remote-pane.ts";
 import { buildPackagesPane } from "./packages-pane.ts";
 import { ProfileForm } from "./profile-form.ts";
 import { ensureSprite } from "./sprite.ts";
@@ -963,6 +964,7 @@ function init(): void {
 	addPane("profiles", "set.pane.profiles", "set.paneSub.profiles", "set.group.sessions", profilesPane);
 	addPane("editors", "set.pane.editors", "set.paneSub.editors", "set.group.sessions", editorsPane);
 	addPane("shortcuts", "set.pane.shortcuts", "set.paneSub.shortcuts", "set.group.sessions", shortcutsPane);
+	addPane("remote", "set.pane.remote", "set.paneSub.remote", "set.group.network", buildRemotePane());
 	addPane("mcp", "set.pane.mcp", "set.paneSub.mcp", "set.group.extensions", buildMcpPane());
 	const packagesPane = buildPackagesPane();
 	addPane(
