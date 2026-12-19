@@ -925,8 +925,9 @@ function init(): void {
 			{ group: t("palette.groupSession"), icon: "import", label: t("palette.loadSession"), run: () => void loadSession() },
 			{ group: t("palette.groupView"), icon: "panel", label: t("palette.toggleHistory"), kbd: "⌘B", run: () => sidebar.toggle() },
 			// Same rule as /cd next to it: the Files panel browses the tab's folder, and
-			// a cowork tab has none, so the row is absent rather than dead.
-			...(tab?.kind === "cowork"
+			// only a project tab has one here — a cowork tab's is minted, a remote tab's
+			// is on the far machine — so the row is absent rather than dead.
+			...(tab?.kind === "cowork" || tab?.kind === "remote"
 				? []
 				: [{ group: t("palette.groupView"), icon: "panel", label: t("palette.toggleFiles"), kbd: "⌘⌥B", run: () => fileTree.toggle() }]),
 			{ group: t("palette.groupView"), icon: "dot", label: t("palette.toggleBlocks"), kbd: "⌘⇧H", run: () => composer.toggleBlocks() },

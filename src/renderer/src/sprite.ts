@@ -53,6 +53,11 @@ const SPRITE = `		<svg class="sprite" aria-hidden="true" focusable="false">
 			<symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13.6 2.8 5.4 13.6h5.3L10.2 21.2l8.2-10.8h-5.3z"/></symbol>
 			<symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.4" fill="currentColor" stroke="none"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4.5h6l-.9 5.2 3 3.3V15H6.9v-2l3-3.3z"/><path d="M12 15v5"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5M14 11v5"/></symbol><symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.2"/><path d="M20 4.5V11h-6.5"/></symbol><symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.2l1.9 5.1 5.1 1.9-5.1 1.9L12 17.2l-1.9-5.1L5 10.2l5.1-1.9z"/><path d="M18.4 15.6l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z"/></symbol>
 			<symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4.6" width="18" height="12.4" rx="2.4"/><path d="M9 20.4h6M12 17v3.4"/></symbol>
+			<!-- A conversation that lives somewhere else: the session's box with an arrow
+			     leaving it. Not the bubble local rows carry — the arrow is the point (this
+			     one runs over there), and the monitor one level up already names the
+			     machine. -->
+			<symbol id="i-remote" viewBox="0 0 24 24"><path d="M11.6 4.4H6.4A3 3 0 0 0 3.4 7.4v9.2a3 3 0 0 0 3 3h9.2a3 3 0 0 0 3-3v-5.2"/><path d="M13.6 10.4 20.8 3.4M15.8 3.4h5v5"/></symbol>
 			<symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17.5l9 5 9-5"/></symbol>
 		</defs>
 		</svg>

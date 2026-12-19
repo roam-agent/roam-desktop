@@ -88,12 +88,14 @@ export class FileTree {
 
 	private loading = false;
 	/**
-	 * The panel may not be shown at all: the active tab is a cowork one, whose cwd
-	 * is a workspace the app minted (`~/.roam-desktop/cowork/…`) rather than a
-	 * folder the user picked. Browsing it would offer attachments out of a scratch
-	 * dir that disappears with the session, so the panel folds itself away and the
-	 * rail button goes flat; `hidden` still means "no tab", and the difference is
-	 * what `isBlocked()` reports.
+	 * The panel may not be shown at all, and the reason is one of two: the active
+	 * tab is a cowork one, whose cwd is a workspace the app minted
+	 * (`~/.roam-desktop/cowork/…`) rather than a folder the user picked, or it is a
+	 * remote one, whose folder is on the other machine and cannot be listed here.
+	 * Browsing either would offer attachments out of a directory this window does
+	 * not own, so the panel folds itself away and the rail button goes flat;
+	 * `hidden` still means "no tab", and the difference is what `isBlocked()`
+	 * reports.
 	 */
 	private blocked = false;
 	/** Bumped on every refresh; renders from a stale pass are dropped. */
@@ -159,8 +161,9 @@ export class FileTree {
 		this.setCollapsed(!this.collapsed, true);
 	}
 
-	/** True while a cowork tab is in front — the panel is unavailable, not just
-	 *  folded, so the rail disables its button instead of un-lighting it. */
+	/** True while the active tab has no folder to browse here (cowork, remote) —
+	 *  the panel is unavailable, not just folded, so the rail disables its button
+	 *  instead of un-lighting it. */
 	isBlocked(): boolean {
 		return this.blocked;
 	}
@@ -198,7 +201,9 @@ export class FileTree {
 	 *  With no tab open the panel hides entirely (not the folded chip). */
 	sync(): void {
 		const tab = store.active;
-		const blocked = tab?.kind === "cowork";
+		// A folder has to be local to be browsed: cowork tabs have none the user
+		// picked, and a remote tab's lives on the far machine.
+		const blocked = tab?.kind === "cowork" || tab?.kind === "remote";
 		if (!tab || blocked) {
 			if (!this.hidden || this.blocked !== blocked) {
 				this.hidden = true;

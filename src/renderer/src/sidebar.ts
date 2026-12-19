@@ -646,7 +646,10 @@ export class Sidebar {
 			dot.title = t("sidebar.openTip");
 			glyph.append(dot);
 		} else {
-			glyph.append(icon("monitor", "sm"));
+			// A session on that machine, not the machine: the monitor one level up is
+			// the device, so this row carries the remote-session mark instead — the
+			// same bubble a local history row has, with its arrow pointing away.
+			glyph.append(icon("remote", "sm"));
 		}
 		row.append(glyph);
 
